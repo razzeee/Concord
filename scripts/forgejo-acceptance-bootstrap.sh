@@ -63,8 +63,7 @@ export FORGEJO_CONTEXT_REPOSITORY_FULL_NAME="$FORGEJO_TEST_USERNAME/$FORGEJO_CON
 export FORGEJO_REVIEW_REPOSITORY_PREFIX="$FORGEJO_TEST_USERNAME/review-repository"
 repositories=("$FORGEJO_CONTEXT_REPOSITORY_FULL_NAME")
 for project in desktop narrow; do
-  forgejo_api "$FORGEJO_TEST_USERNAME" "$FORGEJO_TEST_PASSWORD" POST /user/repos \
-    "{\"name\":\"review-repository-$project\",\"private\":false,\"default_branch\":\"main\"}" >/dev/null
+  create_repository "$FORGEJO_TEST_USERNAME" "$FORGEJO_TEST_PASSWORD" "review-repository-$project" >/dev/null
   repositories+=("$FORGEJO_REVIEW_REPOSITORY_PREFIX-$project")
 done
 docker compose exec -T -u git forgejo forgejo admin user create \

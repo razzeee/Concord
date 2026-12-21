@@ -285,7 +285,7 @@ Run [Release qualification](https://github.com/razzeee/Werkli/actions/workflows/
 
 The install job builds Concord at `de1a3ce6` locally on the Actions runner. It upgrades a populated installation to the published images, then starts a fresh project with the Werkli storage defaults. Separate jobs run the [recovery drill](#disposable-rehearsal), live Penpot tests, live Forgejo tests and desktop and narrow Playwright tests. Browser tests that require additional fixture variables keep their normal skip conditions.
 
-The browser test links a personal account over HTTPS and checks that its private context repository appears in the picker. It publishes through a separate public repository on the disposable Forgejo instance. This run does not qualify private repository publication. At `2494387b`, the worker cannot process private review webhooks without an individual user's repository access.
+The browser test links a personal account over HTTPS and publishes a draft through a private Forgejo repository. The desktop and narrow tests use separate repositories so each workspace receives only its own webhooks.
 
 Select **Include isolation and acceptance** only when a dedicated, ephemeral Linux x64 runner with the `werkli-kvm` label is available. Restrict its runner group to this workflow on `main`. Give the runner user Docker and KVM access, the [guest host tools](runner-host.md#qualify-command-guests), Chromium dependencies and the trusted `WERKLI_WORKBENCH_GUEST_DIR` and `WERKLI_WORKBENCH_GUEST_SHA256` values. The job starts its own disposable PostgreSQL service. A run without this job does not qualify command isolation.
 

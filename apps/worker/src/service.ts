@@ -154,6 +154,7 @@ import {
   indexedContextRelationships,
   jobOutbox,
   repositoryConnections,
+  repositoryAccessSources,
   repositoryRevisions,
   sessionEvents,
   users,
@@ -2242,6 +2243,7 @@ async function persistBranchRevision(
   synchronizedAt: Date,
   guidanceFiles: Awaited<ReturnType<typeof synchronizedSkillFiles>>,
   nextBranchCheckAt?: Date,
+  requester?: ContextReviewOpeningJob,
 ) {
   const { url, ref } = repository;
   if (!url || !ref) throw new Error("Repository connection has no source");
@@ -2283,6 +2285,8 @@ async function persistBranchRevision(
     head.revision,
     repository.kind !== "context" ||
       repository.currentRevision !== head.revision,
+    requester?.requestedByUserId,
+    requester?.action,
   );
   await tx
     .update(contextReviews)
@@ -3243,13 +3247,100 @@ async function beginWebhookDelivery(
   return { delivery, connection, attempt, finish, webhookAdapter };
 }
 
+async function authorizeReviewWebhook(
+  tx: Transaction,
+  repository: typeof repositoryConnections.$inferSelect,
+  review: typeof contextReviews.$inferSelect,
+  encryptionKey: string,
+) {
+  const { workspaceId, url } = repository;
+  if (
+    await verifyRepositoryAccess(tx, undefined, workspaceId, { encryptionKey })
+  )
+    return;
+  if (!url || !repository.externalRepositoryId || repository.pendingUrl)
+    throw new Error("Repository access unavailable");
+  const [record] = await tx
+    .select({ payload: jobOutbox.payload, draft: contextDrafts })
+    .from(jobOutbox)
+    .innerJoin(contextReviews, eq(contextReviews.id, jobOutbox.id))
+    .innerJoin(contextDrafts, eq(contextDrafts.id, contextReviews.draftId))
+    .innerJoin(
+      repositoryAccessSources,
+      and(
+        eq(repositoryAccessSources.workspaceId, workspaceId),
+        eq(repositoryAccessSources.url, url),
+        eq(
+          repositoryAccessSources.externalRepositoryId,
+          repository.externalRepositoryId,
+        ),
+      ),
+    )
+    .where(
+      and(
+        eq(jobOutbox.id, review.id),
+        eq(jobOutbox.queue, "context-review-open"),
+        eq(contextReviews.connectionId, repository.id),
+        eq(contextReviews.targetRevision, review.targetRevision),
+        sql`${contextReviews.headRevision} is not distinct from ${review.headRevision}`,
+        sql`${contextReviews.state} not in ('closed', 'merged')`,
+      ),
+    )
+    .limit(1);
+  const request = contextReviewOpeningJobSchema.safeParse(record?.payload).data;
+  if (
+    !request ||
+    !record ||
+    review.workspaceId !== workspaceId ||
+    review.connectionId !== repository.id ||
+    review.gitForgeConnectionId !== repository.gitForgeConnectionId ||
+    request.workspaceId !== workspaceId ||
+    request.reviewId !== review.id ||
+    request.operationId !== review.operationId ||
+    request.generation !== review.generation ||
+    request.draftId !== review.draftId ||
+    record.draft.workspaceId !== workspaceId ||
+    record.draft.publicationOperationId !== review.operationId ||
+    record.draft.status !== "reviewing" ||
+    !draftSourceMatches(record.draft, repository)
+  )
+    throw new Error("Repository access unavailable");
+  if (
+    record.draft.artifact.type === "story" ||
+    record.draft.path.startsWith("context/product/")
+  )
+    request.action = "product.use";
+  const access = await loadWorkspaceMembership(
+    tx,
+    request.requestedByUserId,
+    workspaceId,
+    { forShare: true },
+  );
+  if (
+    !access ||
+    decideWorkspaceAction(
+      access.roles,
+      access.capabilities,
+      request.action,
+      access.archived,
+    ).outcome !== "allow" ||
+    !(await verifyRepositoryAccess(tx, request.requestedByUserId, workspaceId, {
+      writeUrl: url,
+      encryptionKey,
+    }))
+  )
+    throw new Error("Repository access unavailable");
+  return request;
+}
+
 async function processForgejoReviewWebhookDelivery(
   db: Database,
   data: GitForgeWebhookJob,
   jobId: string,
+  resolver: RepositoryResolver,
   encryptionKey: string,
   reader?: RepositorySnapshotReader,
-) {
+): Promise<void> {
   const prepared = await db.transaction(async (tx) => {
     const pending = await beginWebhookDelivery(tx, data, jobId);
     if (!pending) return null;
@@ -3344,6 +3435,12 @@ async function processForgejoReviewWebhookDelivery(
       await finish("ignored", "superseded_event");
       return null;
     }
+    const requester = await authorizeReviewWebhook(
+      tx,
+      repository,
+      review,
+      encryptionKey,
+    );
     const reviewedHeadMatches =
       event.pullRequest.head.ref === review.headBranch &&
       event.pullRequest.head.revision === review.headRevision &&
@@ -3378,7 +3475,6 @@ async function processForgejoReviewWebhookDelivery(
         : and(
             eq(gitForgeWebhookDeliveries.connectionId, connection.id),
             eq(gitForgeWebhookDeliveries.eventKind, "push"),
-            eq(gitForgeWebhookDeliveries.status, "processed"),
             eq(
               gitForgeWebhookDeliveries.repositoryId,
               String(event.repositoryId),
@@ -3392,19 +3488,16 @@ async function processForgejoReviewWebhookDelivery(
               event.pullRequest.mergeRevision,
             ),
           );
+    const processedPush = eq(gitForgeWebhookDeliveries.status, "processed");
+    const reviewedBase = eq(
+      gitForgeWebhookDeliveries.beforeRevision,
+      review.targetRevision,
+    );
     const [mergePush] = mergePushConditions
       ? await tx
           .select({ id: gitForgeWebhookDeliveries.id })
           .from(gitForgeWebhookDeliveries)
-          .where(
-            and(
-              mergePushConditions,
-              eq(
-                gitForgeWebhookDeliveries.beforeRevision,
-                review.targetRevision,
-              ),
-            ),
-          )
+          .where(and(mergePushConditions, processedPush, reviewedBase))
           .limit(1)
       : [];
     const [anyMergePush] =
@@ -3413,7 +3506,7 @@ async function processForgejoReviewWebhookDelivery(
         : await tx
             .select({ id: gitForgeWebhookDeliveries.id })
             .from(gitForgeWebhookDeliveries)
-            .where(mergePushConditions)
+            .where(and(mergePushConditions, processedPush))
             .limit(1);
     const mergedTargetMatches = Boolean(mergePush);
     if (
@@ -3421,8 +3514,24 @@ async function processForgejoReviewWebhookDelivery(
       event.pullRequest.merged &&
       reviewedHeadMatches &&
       !anyMergePush
-    )
+    ) {
+      if (requester && mergePushConditions && event.pullRequest.mergeRevision) {
+        const [push] = await tx
+          .select({ deliveryId: gitForgeWebhookDeliveries.deliveryId })
+          .from(gitForgeWebhookDeliveries)
+          .where(
+            and(
+              mergePushConditions,
+              reviewedBase,
+              eq(gitForgeWebhookDeliveries.status, "pending"),
+            ),
+          )
+          .limit(1);
+        if (push)
+          return { push, review, revision: event.pullRequest.mergeRevision };
+      }
       return null;
+    }
     if (
       event.action === "closed" &&
       event.pullRequest.merged &&
@@ -3600,6 +3709,18 @@ async function processForgejoReviewWebhookDelivery(
   });
   if (!prepared) return;
   if ("retrySource" in prepared) throw new Error("repository_source_changed");
+  if (prepared.push) {
+    await processForgejoPush(
+      db,
+      { connectionId: data.connectionId, deliveryId: prepared.push.deliveryId },
+      jobId,
+      resolver,
+      encryptionKey,
+      reader,
+      prepared,
+    );
+    return;
+  }
 
   let snapshot: Awaited<ReturnType<RepositorySnapshotReader>>;
   try {
@@ -3826,6 +3947,12 @@ async function processForgejoReviewWebhookDelivery(
         .where(eq(gitForgeWebhookDeliveries.id, delivery.id));
       return;
     }
+    const requester = await authorizeReviewWebhook(
+      tx,
+      repository,
+      review,
+      encryptionKey,
+    );
     const mergedAt = mergeTimestamp;
     const content = snapshot.files.find(
       (file) => file.path === draft.path,
@@ -3845,6 +3972,10 @@ async function processForgejoReviewWebhookDelivery(
       })
       .where(eq(contextReviews.id, review.id));
     await recordPublishedContextDraft(tx, repository, {
+      ...(requester && {
+        requestedByUserId: requester.requestedByUserId,
+        action: requester.action,
+      }),
       draftId: draft.id,
       branch: review.headBranch,
       revision: mergeRevision,
@@ -3901,7 +4032,6 @@ export async function processForgejoWebhookDelivery(
       event: gitForgeWebhookDeliveries.event,
       rawBody: gitForgeWebhookDeliveries.rawBody,
       provider: gitForgeConnections.provider,
-      workspaceId: gitForgeConnections.workspaceId,
     })
     .from(gitForgeWebhookDeliveries)
     .innerJoin(
@@ -3916,12 +4046,6 @@ export async function processForgejoWebhookDelivery(
     )
     .limit(1);
   if (queued) {
-    if (
-      !(await verifyRepositoryAccess(db, undefined, queued.workspaceId, {
-        encryptionKey,
-      }))
-    )
-      throw new Error("Repository access unavailable");
     let parsedPayload: unknown;
     try {
       parsedPayload = JSON.parse(queued.rawBody) as unknown;
@@ -3936,11 +4060,24 @@ export async function processForgejoWebhookDelivery(
         db,
         data,
         jobId,
+        resolver,
         encryptionKey,
         reader,
       );
     }
   }
+  return processForgejoPush(db, data, jobId, resolver, encryptionKey, reader);
+}
+
+async function processForgejoPush(
+  db: Database,
+  data: GitForgeWebhookJob,
+  jobId: string,
+  resolver: RepositoryResolver,
+  encryptionKey: string,
+  reader?: RepositorySnapshotReader,
+  merge?: { review: typeof contextReviews.$inferSelect; revision: string },
+): Promise<void> {
   const prepared = await db.transaction(async (tx) => {
     const pending = await beginWebhookDelivery(tx, data, jobId);
     if (!pending) return null;
@@ -4008,9 +4145,80 @@ export async function processForgejoWebhookDelivery(
       );
       return null;
     }
-    return { attempt, connection, delivery, event, eventKind, repository };
+    const prepared = {
+      attempt,
+      connection,
+      delivery,
+      event,
+      eventKind,
+      repository,
+    };
+    if (merge) {
+      if (
+        eventKind !== "push" ||
+        event.before !== merge.review.targetRevision ||
+        event.after !== merge.revision ||
+        event.ref !== `refs/heads/${merge.review.targetBranch}` ||
+        repository.id !== merge.review.connectionId
+      )
+        throw new Error("Repository access unavailable");
+      await authorizeReviewWebhook(tx, repository, merge.review, encryptionKey);
+    } else if (
+      !(await verifyRepositoryAccess(tx, undefined, connection.workspaceId, {
+        encryptionKey,
+      }))
+    ) {
+      if (
+        eventKind !== "push" ||
+        repository.kind !== "context" ||
+        !event.before ||
+        !event.after
+      )
+        throw new Error("Repository access unavailable");
+      const [candidate] = await tx
+        .select({ id: contextReviews.id })
+        .from(contextReviews)
+        .where(
+          and(
+            eq(contextReviews.connectionId, repository.id),
+            eq(contextReviews.gitForgeConnectionId, connection.id),
+            eq(
+              contextReviews.targetBranch,
+              event.ref.replace(/^refs\/heads\//, ""),
+            ),
+            eq(contextReviews.targetRevision, event.before),
+            sql`${contextReviews.state} not in ('closed', 'merged')`,
+          ),
+        )
+        .limit(1);
+      if (!candidate) throw new Error("Repository access unavailable");
+      await tx
+        .update(gitForgeWebhookDeliveries)
+        .set({
+          eventKind,
+          repositoryId: String(event.repositoryId),
+          ref: event.ref,
+          beforeRevision: event.before,
+          afterRevision: event.after,
+        })
+        .where(eq(gitForgeWebhookDeliveries.id, delivery.id));
+      return { ...prepared, waiting: true };
+    }
+    return prepared;
   });
   if (!prepared) return;
+  if ("waiting" in prepared) {
+    await reconcilePendingMerges(
+      db,
+      prepared.connection,
+      prepared.event,
+      jobId,
+      resolver,
+      encryptionKey,
+      reader,
+    );
+    return;
+  }
   const selectionIsCurrent = (
     connection: typeof prepared.connection | undefined,
     repository: typeof prepared.repository | undefined,
@@ -4096,16 +4304,17 @@ export async function processForgejoWebhookDelivery(
       credential,
     });
     sourceTimestamp = new Date(resolved.sourceTimestamp);
-    guidanceFiles = await synchronizedSkillFiles(
-      db,
-      prepared.repository,
-      reader,
-      {
-        url: prepared.repository.url!,
-        revision: resolved.revision,
-        credential,
-      },
-    );
+    if (!merge || resolved.revision === merge.revision)
+      guidanceFiles = await synchronizedSkillFiles(
+        db,
+        prepared.repository,
+        reader,
+        {
+          url: prepared.repository.url!,
+          revision: resolved.revision,
+          credential,
+        },
+      );
     if (!Number.isFinite(sourceTimestamp.getTime()))
       throw new Error("invalid_source_timestamp");
   } catch (error) {
@@ -4343,9 +4552,21 @@ export async function processForgejoWebhookDelivery(
       });
       return false;
     }
-    if (!repositoryObservationMatches(repository!, prepared.repository))
-      return deferChangedObservation(tx);
     if (
+      !repositoryObservationMatches(repository!, prepared.repository) ||
+      (merge && resolved.revision !== merge.revision)
+    )
+      return deferChangedObservation(tx);
+    const requester = merge
+      ? await authorizeReviewWebhook(
+          tx,
+          repository!,
+          merge.review,
+          encryptionKey,
+        )
+      : undefined;
+    if (
+      !merge &&
       !(await verifyRepositoryAccess(
         tx,
         undefined,
@@ -4361,6 +4582,8 @@ export async function processForgejoWebhookDelivery(
       prepared.delivery.id,
       synchronizedAt,
       guidanceFiles,
+      undefined,
+      requester,
     );
     await tx
       .update(gitForgeConnections)
@@ -4432,9 +4655,28 @@ export async function processForgejoWebhookDelivery(
   });
   if (synchronized === "retry") throw new Error("repository_source_changed");
   if (!synchronized || !reader) return;
+  await reconcilePendingMerges(
+    db,
+    prepared.connection,
+    prepared.event,
+    jobId,
+    resolver,
+    encryptionKey,
+    reader,
+  );
+}
 
+async function reconcilePendingMerges(
+  db: Database,
+  connection: typeof gitForgeConnections.$inferSelect,
+  push: { repositoryId: number; ref: string; after: string | null },
+  jobId: string,
+  resolver: RepositoryResolver,
+  encryptionKey: string,
+  reader?: RepositorySnapshotReader,
+) {
   const webhookAdapter = getGitForgeWebhookAdapter(
-    parseGitForgeType(prepared.connection.provider),
+    parseGitForgeType(connection.provider),
   );
   const pendingDeliveries = await db
     .select({
@@ -4445,7 +4687,7 @@ export async function processForgejoWebhookDelivery(
     .from(gitForgeWebhookDeliveries)
     .where(
       and(
-        eq(gitForgeWebhookDeliveries.connectionId, prepared.connection.id),
+        eq(gitForgeWebhookDeliveries.connectionId, connection.id),
         eq(gitForgeWebhookDeliveries.status, "pending"),
         sql`(${gitForgeWebhookDeliveries.eventKind} = 'pull_request' or (${gitForgeWebhookDeliveries.eventKind} is null and ${gitForgeWebhookDeliveries.event} = 'pull_request'))`,
       ),
@@ -4466,18 +4708,18 @@ export async function processForgejoWebhookDelivery(
       continue;
     }
     if (
-      event.repositoryId === prepared.event.repositoryId &&
-      event.pullRequest.base.ref ===
-        prepared.event.ref.replace(/^refs\/heads\//, "") &&
-      event.pullRequest.mergeRevision === prepared.event.after
+      event.repositoryId === push.repositoryId &&
+      event.pullRequest.base.ref === push.ref.replace(/^refs\/heads\//, "") &&
+      event.pullRequest.mergeRevision === push.after
     ) {
       await processForgejoReviewWebhookDelivery(
         db,
         {
-          connectionId: prepared.connection.id,
+          connectionId: connection.id,
           deliveryId: pending.deliveryId,
         },
         jobId,
+        resolver,
         encryptionKey,
         reader,
       );
