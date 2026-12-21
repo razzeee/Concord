@@ -8499,7 +8499,7 @@ integration("walking-skeleton API", () => {
     );
   }
 
-  test("the personal inbox reads the signed Story delivered by a followed workspace", async () => {
+  test("the personal inbox keeps the newest signed Story update from a followed workspace", async () => {
     const publisher = await followedWorkspace();
     const domain = "reader.example.test";
     const reader = await socialServer(publisher.lookup, domain);
@@ -8516,8 +8516,7 @@ integration("walking-skeleton API", () => {
       payload: { handle: "ada", enabled: true, previous: null },
     });
     expect(identity.statusCode, identity.body).toBe(200);
-    publisher.peer.mockImplementation(async (input, init) => {
-      const request = new Request(input, init);
+    async function route(request: Request) {
       const url = new URL(request.url);
       const server = url.host === domain ? reader : publisher.server;
       const result = await server.inject({
@@ -8531,7 +8530,10 @@ integration("walking-skeleton API", () => {
         ...(request.body ? { payload: await request.text() } : {}),
       });
       return new Response(result.body, { status: result.statusCode });
-    });
+    }
+    publisher.peer.mockImplementation((input, init) =>
+      route(new Request(input, init)),
+    );
     const url = `${personalPath}/following`;
     const lookup = await reader.inject({
       method: "POST",
@@ -8568,7 +8570,8 @@ integration("walking-skeleton API", () => {
     expect((await publisher.approve(approval)).statusCode).toBe(200);
     await publisher.deliverPost();
     expect((await publisher.share()).delivery.sent).toBe(1);
-    expect(await list()).toMatchObject([
+    const original = await list();
+    expect(original).toMatchObject([
       {
         workspace,
         stories: [
@@ -8581,6 +8584,41 @@ integration("walking-skeleton API", () => {
         ],
       },
     ]);
+    const delayed: Request[] = [];
+    publisher.peer.mockImplementationOnce(async (input, init) => {
+      delayed.push(new Request(input, init));
+      return new Response(null, { status: 202 });
+    });
+    for (const summary of ["Pay later.", "Pay tomorrow & save."]) {
+      await publisher.revise(summary);
+      expect(await list()).toEqual(original);
+      const { update } = await publisher.share();
+      expect((await publisher.approve(update.approval)).statusCode).toBe(200);
+      await publisher.deliverPost();
+      expect((await publisher.share()).delivery.sent).toBe(1);
+    }
+    const latest = await list();
+    expect(latest).toMatchObject([
+      {
+        workspace,
+        stories: [
+          {
+            objectUri: original[0].stories[0].objectUri,
+            title: "Installments",
+            summary: "Pay tomorrow & save.",
+            permalink: (await publisher.share()).permalink,
+          },
+        ],
+      },
+    ]);
+    expect(delayed).toHaveLength(1);
+    expect(await delayed[0]!.clone().json()).toMatchObject({
+      type: "Update",
+      object: { id: original[0].stories[0].objectUri },
+    });
+    expect((await route(delayed[0]!.clone())).status).toBe(202);
+    expect((await route(delayed[0]!)).status).toBe(202);
+    expect(await list()).toEqual(latest);
   }, 30000);
 
   test("remote workspace discovery, signed delivery and acknowledgements stay with the initiating account", async () => {
