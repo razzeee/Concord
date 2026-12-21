@@ -63063,6 +63063,33 @@
                         ],
                         "additionalProperties": false
                       },
+                      "stories": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "objectUri": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "summary": {
+                              "type": "string"
+                            },
+                            "permalink": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "objectUri",
+                            "title",
+                            "summary",
+                            "permalink"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
                       "status": {
                         "type": "string",
                         "enum": [
@@ -63084,6 +63111,7 @@
                     "required": [
                       "id",
                       "workspace",
+                      "stories",
                       "status",
                       "delivery"
                     ],
@@ -63272,6 +63300,33 @@
                         ],
                         "additionalProperties": false
                       },
+                      "stories": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "objectUri": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "summary": {
+                              "type": "string"
+                            },
+                            "permalink": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "objectUri",
+                            "title",
+                            "summary",
+                            "permalink"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
                       "status": {
                         "type": "string",
                         "enum": [
@@ -63293,6 +63348,7 @@
                     "required": [
                       "id",
                       "workspace",
+                      "stories",
                       "status",
                       "delivery"
                     ],

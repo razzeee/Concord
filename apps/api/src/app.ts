@@ -37,6 +37,7 @@ import {
   storyDeliveries,
   federationConsents,
   remoteWorkspaceFollows as follows,
+  remoteStories,
   workspaceFollows,
 } from "@werkli/database";
 import { resolveWorkspace } from "./remote-workspaces.js";
@@ -7496,6 +7497,11 @@ export async function createApp(options: AppOptions) {
             },
             status: follows.status,
             delivery: follows.delivery,
+            stories: sql`coalesce((select jsonb_agg(${remoteStories.story} order by ${remoteStories.version} desc, ${remoteStories.objectUri})
+              from ${remoteStories}
+              where ${remoteStories.followId} = ${follows.id}
+                and ${remoteStories.userId} = ${user.id}
+                and ${remoteStories.story} is not null), '[]'::jsonb)`,
           })
           .from(follows)
           .where(mine)

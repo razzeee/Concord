@@ -1026,7 +1026,7 @@ function FederationSection({ workspaceId }: { workspaceId: string }) {
               <strong>
                 @{status.handle}@{status.domain}
               </strong>
-              <div className="w-full space-y-1">
+              <div className="flex w-full flex-col gap-1">
                 <p className="font-medium">
                   Followers: {status.followers.length}
                 </p>
