@@ -7950,6 +7950,7 @@ integration("walking-skeleton API", () => {
       server,
       base,
       admin,
+      headers,
       share,
       approve,
       send,
@@ -7962,10 +7963,10 @@ integration("walking-skeleton API", () => {
     } = await followedWorkspace();
     const email = "manager@example.com";
     const cookie = await signIn(email);
-    const member = await server.inject({
+    const member = await app.inject({
       method: "POST",
       url: `${base}/members`,
-      headers: admin,
+      headers,
       payload: { email, roles: ["admin"] },
     });
     expect(member.statusCode).toBe(201);
@@ -7982,10 +7983,10 @@ integration("walking-skeleton API", () => {
     expect((await read(path)).statusCode).toBe(200);
     expect(
       (
-        await server.inject({
+        await app.inject({
           method: "DELETE",
           url: `${base}/members/${member.json().id}`,
-          headers: admin,
+          headers,
         })
       ).statusCode,
     ).toBe(204);
