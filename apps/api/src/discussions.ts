@@ -16,6 +16,7 @@ import {
   storyComments as comments,
   storyReplyDeliveries as deliveries,
   commentDecisions as decisions,
+  replyChanges,
   federationHandles as handles,
   users,
   workspaces,
@@ -156,7 +157,17 @@ export function registerDiscussions(
             ),
           )
           .orderBy(desc(decisions.sequence));
-        const version = history[0]?.id ?? null;
+        const latest = history[0]?.id;
+        const [edit] =
+          moderator && latest && operation !== "post"
+            ? await tx
+                .select({ version: replyChanges.version })
+                .from(replyChanges)
+                .where(eq(replyChanges.decisionId, latest))
+                .orderBy(desc(replyChanges.sequence))
+                .limit(1)
+            : [];
+        const version = edit?.version ?? latest ?? null;
         const rule = history.find(
           (row) => row.change.action === "policy",
         )?.change;

@@ -8648,8 +8648,251 @@ integration("walking-skeleton API", () => {
         },
       };
     }
-    return { ...fixture, read, reply, parent };
+    async function decide(change: object, version: string) {
+      return (
+        await server.inject({
+          url: `${url}/moderation`,
+          method: "POST",
+          headers: admin,
+          payload: { version, reason: "Community rules", change },
+        })
+      ).statusCode;
+    }
+    return { ...fixture, read, reply, parent, decide };
   }
+
+  test.each(["first-post", "review-all"])(
+    "signed public replies need fresh approval after each edit under %s",
+    async (policy) => {
+      const { read, reply, send, decide, restart } = await sharedDiscussion();
+      expect(
+        await decide(
+          { action: "remote-policy", policy },
+          (await read()).moderation.version,
+        ),
+      ).toBe(204);
+      const first = reply("First");
+      await send(first);
+      const { moderation } = await read();
+      const commentId = moderation.queue[0].id;
+      const approve = { action: "approve", commentId };
+      expect(await decide(approve, moderation.version)).toBe(204);
+      await send(reply("Child", first.object.id));
+      const before = await read();
+      expect(before.comments).toHaveLength(policy === "first-post" ? 2 : 1);
+      const edit = {
+        ...first,
+        type: "Update",
+        id: `${first.id}/edit`,
+        object: { ...first.object, content: "Revised" },
+      };
+      expect((await send(edit)).statusCode).toBe(202);
+      const pending = await read();
+      expect(pending.comments).toHaveLength(before.comments.length - 1);
+      if (policy === "first-post")
+        expect(pending.comments[0]).not.toHaveProperty("replyTo");
+      expect(pending.moderation.queue[0]).toMatchObject({
+        id: commentId,
+        text: "Revised",
+        status: "pending",
+      });
+      expect(await decide(approve, before.moderation.version)).toBe(409);
+      await send({
+        ...edit,
+        id: `${edit.id}/again`,
+        object: { ...edit.object, content: "Latest" },
+      });
+      expect(await decide(approve, pending.moderation.version)).toBe(409);
+      expect(await decide(approve, (await read()).moderation.version)).toBe(
+        204,
+      );
+      const restarted = await restart();
+      await send(edit);
+      const restored = await read(restarted);
+      expect(restored.comments[0]).toMatchObject({
+        id: commentId,
+        text: "Latest",
+      });
+      if (policy === "first-post")
+        expect(restored.comments[1].replyTo).toBe(commentId);
+    },
+  );
+
+  test("signed public replies lose deleted parents even with posting disabled", async () => {
+    const {
+      read,
+      send,
+      server,
+      publication,
+      proxy,
+      reply,
+      decide,
+      setPause,
+      restart,
+    } = await sharedDiscussion();
+    const parent = reply("Can I use a gift card?");
+    await send(parent);
+    await send(reply("Yes, at checkout.", parent.object.id));
+    const { comments, moderation } = await read();
+    const commentId = comments[0].id;
+    expect(comments[1].replyTo).toBe(commentId);
+    const page = async (instance = server) =>
+      (
+        await instance.inject({
+          url: `${publication.url}?revision=${publication.revision}`,
+          headers: proxy,
+        })
+      ).body;
+    expect(await page()).toContain(`href="#comment-${commentId}"`);
+    const remove = {
+      type: "Delete",
+      actor: parent.actor,
+      id: `${parent.id}/delete`,
+      object: { type: "Tombstone", id: parent.object.id },
+    };
+    expect((await send(remove, parent)).statusCode).toBe(403);
+    expect(
+      await decide(
+        { action: "remote-policy", policy: "disabled" },
+        moderation.version,
+      ),
+    ).toBe(204);
+    await setPause(true);
+    const stale = (await read()).moderation.version;
+    expect((await send(remove)).statusCode).toBe(202);
+    expect(await decide({ action: "approve", commentId }, stale)).toBe(409);
+    expect((await read()).moderation.queue).toHaveLength(1);
+    await setPause(false);
+    expect(
+      await decide(
+        { action: "remote-policy", policy: "immediate" },
+        (await read()).moderation.version,
+      ),
+    ).toBe(204);
+    const restarted = await restart();
+    await send(remove);
+    await send({
+      ...remove,
+      id: `${remove.id}/again`,
+      object: parent.object.id,
+    });
+    await send({ ...parent, type: "Update", id: `${parent.id}/late` });
+    await send({ ...parent, id: `${parent.id}/replay` });
+    const remaining = await read(restarted);
+    expect(remaining.comments).toMatchObject([
+      { id: comments[1].id, text: "Yes, at checkout." },
+    ]);
+    expect(remaining.comments[0]).not.toHaveProperty("replyTo");
+    expect(remaining.moderation.queue).toHaveLength(1);
+    const html = await page(restarted);
+    expect(html).toContain("Yes, at checkout.");
+    expect(html).not.toContain("Can I use a gift card?");
+    expect(html).not.toContain(commentId);
+  });
+
+  test("signed public replies recheck immediate edits and reject stale activity", async () => {
+    const {
+      read,
+      reply,
+      send,
+      decide,
+      setPause,
+      actor,
+      server,
+      admin,
+      url,
+      peer,
+      key,
+    } = await sharedDiscussion();
+    const first = reply("First");
+    await send(first);
+    const edit = (content: string, updated?: string) => ({
+      ...first,
+      type: "Update",
+      id: `${actor}/updates/${crypto.randomUUID()}`,
+      object: { ...first.object, content, updated },
+    });
+    const forged = edit("Forged");
+    const other = `${actor}/other`;
+    const impersonation = {
+      ...forged,
+      actor: other,
+      object: { ...forged.object, attributedTo: other },
+    };
+    for (const activity of [
+      impersonation,
+      {
+        type: "Delete",
+        id: `${other}/delete`,
+        actor: other,
+        object: first.object.id,
+      },
+    ]) {
+      peer.mockResolvedValueOnce(
+        Response.json({
+          id: other,
+          type: "Person",
+          inbox: `${other}/inbox`,
+          publicKey: { ...key, id: `${other}#main-key`, owner: other },
+        }),
+      );
+      expect((await send(activity, activity, other)).statusCode).toBe(403);
+    }
+    expect(
+      (
+        await send({
+          ...forged,
+          object: { ...forged.object, attributedTo: other },
+        })
+      ).statusCode,
+    ).toBe(403);
+    await send({ ...forged, object: { ...forged.object, to: [actor] } });
+    expect((await send(edit("<script>bad()</script>"))).statusCode).toBe(400);
+    const moderate = async (action: string) =>
+      expect(await decide({ action }, (await read()).moderation.version)).toBe(
+        204,
+      );
+    await moderate("lock");
+    await send(edit("Locked"));
+    await moderate("unlock");
+    const blocked = edit("Blocked");
+    for (const active of [true, false]) {
+      const endpoint = `${url}/blocks`;
+      const previous = (
+        await server.inject({ url: endpoint, headers: admin })
+      ).json().version;
+      expect(
+        (
+          await server.inject({
+            url: endpoint,
+            method: "PUT",
+            headers: admin,
+            payload: {
+              kind: "actor",
+              target: actor,
+              blocked: active,
+              previous,
+              reason: "Spam",
+            },
+          })
+        ).statusCode,
+      ).toBe(200);
+      if (active) expect((await send(blocked)).statusCode).toBe(403);
+    }
+    expect((await read()).comments[0].text).toBe("First");
+    await setPause(true);
+    const paused = edit("Paused");
+    expect((await send(paused)).statusCode).toBe(403);
+    await send(first);
+    await setPause(false);
+    await send(paused);
+    expect((await read()).comments[0].text).toBe("First");
+    await send(
+      edit("<p>Latest<script>bad()</script></p>", "2030-01-02T00:00:00Z"),
+    );
+    await send(edit("Late", "2030-01-01T00:00:00Z"));
+    expect((await read()).comments[0].text).toBe("Latest");
+  });
 
   test.each(["workspace", "installation"])(
     "signed public replies skipped during %s pause cannot replay after resume",

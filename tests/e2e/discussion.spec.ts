@@ -122,7 +122,7 @@ test("review remote replies separately and report a published reply privately", 
     remoteRevision: revision,
   };
   const moderation = {
-    version: null,
+    version: null as string | null,
     remotePolicy: "disabled",
     blockedAuthors: [],
     history: [],
@@ -224,6 +224,35 @@ test("review remote replies separately and report a published reply privately", 
   await page.getByRole("button", { name: "Restore" }).click();
   await confirm();
   await expect(reader.getByText(comment.text)).toBeVisible();
+  const child = {
+    ...comment,
+    id: "20000000-0000-4000-8000-000000000004",
+    text: "Yes, at checkout.",
+  };
+  const nested = { ...child, replyTo: comment.id };
+  discussion.comments = [comment, nested];
+  const link = reader.getByRole("link", { name: "In reply to" });
+  await expect(link).toHaveAttribute("href", `#comment-${comment.id}`);
+  const original = comment.text;
+  comment.text = "Can I use two gift cards?";
+  moderation.version = "20000000-0000-4000-8000-000000000005";
+  moderation.queue = [{ ...comment, authorId: null, status: "pending" }];
+  discussion.comments = [child];
+  await expect(page.getByText("Awaiting review")).toBeVisible();
+  await expect(reader.getByText(original)).toHaveCount(0);
+  await expect(reader.getByText(comment.text)).toHaveCount(0);
+  await expect(link).toHaveCount(0);
+  await expect(reader.getByText(child.text)).toBeVisible();
+  await page.getByRole("button", { name: "Approve" }).click();
+  await confirm();
+  discussion.comments = [comment, nested];
+  await expect(reader.getByText(comment.text)).toBeVisible();
+  await expect(link).toBeVisible();
+  moderation.queue = [];
+  discussion.comments = [child];
+  await expect(reader.getByText(comment.text)).toHaveCount(0);
+  await expect(link).toHaveCount(0);
+  await expect(reader.getByText(child.text)).toBeVisible();
   await policy.selectOption("disabled");
   await confirm();
   await expect(enable).toBeVisible();

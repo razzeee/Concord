@@ -101,7 +101,7 @@ export async function registerWorkspaceInbox(
         const enabled = and(
           eq(handles.workspaceId, workspaceId),
           eq(handles.origin, settings.origin),
-          eq(handles.enabled, true),
+          type === "Delete" ? undefined : eq(handles.enabled, true),
         );
         const [target] = await db
           .select({ id: handles.workspaceId })
@@ -129,7 +129,7 @@ export async function registerWorkspaceInbox(
         )
           return reply.code(403).send();
         const destination = peer.inbox;
-        if (parsed.data.type === "Create")
+        if (parsed.data.type !== "Follow" && parsed.data.type !== "Undo")
           return reply
             .code(
               await receiveReply(

@@ -339,6 +339,7 @@ export async function storyRecipient(
 
 export function availableComment() {
   return sql`(${comments.postId} is null or (
+    ${comments.remoteDeletedAt} is null and
     exists (select from federated_stories p where p.id = ${comments.postId} and p.retired_at is null)
     and not exists (
       select from federation_blocks b
