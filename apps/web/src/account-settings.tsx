@@ -1,4 +1,5 @@
 import * as werkli from "@/api/generated/werkli";
+import { PersonalIdentity } from "@/personal-identity";
 import { Link } from "@tanstack/react-router";
 import { useDocumentTitle, pagePad, pageTitle } from "@/lib/page-primitives";
 import { RouteNotFound } from "@/components/error-page";
@@ -545,6 +546,7 @@ export function AccountSettingsPage({
 
                 {!isImpersonating && (
                   <>
+                    <PersonalIdentity key={user.id} userId={user.id} />
                     <Separator />
                     <DeleteAccount email={user.email} />
                   </>

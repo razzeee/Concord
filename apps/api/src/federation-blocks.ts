@@ -42,7 +42,7 @@ function scope(workspaceId: string | null) {
 
 export async function peerBlocked(
   db: Pick<Database, "select">,
-  workspaceId: string,
+  workspaceId: string | null,
   actor: string,
 ) {
   const target = blockTarget("actor", actor);
@@ -52,7 +52,7 @@ export async function peerBlocked(
     .from(blocks)
     .where(
       and(
-        or(scope(null), scope(workspaceId)),
+        workspaceId ? or(scope(null), scope(workspaceId)) : scope(null),
         or(
           and(eq(blocks.kind, "actor"), eq(blocks.target, target)),
           and(

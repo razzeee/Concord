@@ -494,6 +494,10 @@ export const federationBlocks = pgTable(
 export const federationHandles = pgTable("federation_handles", {
   handle: text("handle").primaryKey(),
   origin: text("origin").notNull(),
+  userId: uuid("user_id")
+    .unique()
+    .references(() => users.id, { onDelete: "set null" }),
+  personalActorId: uuid("personal_actor_id").unique(),
   workspaceId: uuid("workspace_id")
     .unique()
     .references(() => workspaces.id, { onDelete: "set null" }),
@@ -501,6 +505,20 @@ export const federationHandles = pgTable("federation_handles", {
   version: uuid("version").notNull().defaultRandom(),
   signingKeyEncrypted: text("signing_key_encrypted").notNull(),
 });
+
+export const federationConsents = pgTable(
+  "federation_consents",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    grantId: uuid("grant_id").notNull().unique().defaultRandom(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.workspaceId] })],
+);
 
 export const publicProjectRevisions = pgTable(
   "public_project_revisions",
