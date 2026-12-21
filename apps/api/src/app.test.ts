@@ -7763,6 +7763,16 @@ integration("walking-skeleton API", () => {
       key,
       deliveries,
       publication: publication.json(),
+      revise: async (markdown: string) => {
+        await database.db
+          .update(indexedContextArtifacts)
+          .set({ title: "Installments", markdown })
+          .where(eq(indexedContextArtifacts.id, story.id));
+        const approval = (await preview({ selection })).json().fingerprint;
+        const result = await publish({ selection, approval, confirm: true });
+        expect(result.statusCode).toBe(200);
+        return result.json().revision;
+      },
       restart: async () => {
         await server.close();
         server = await start();
@@ -7836,6 +7846,166 @@ integration("walking-skeleton API", () => {
     expect(deliveries).toEqual([]);
   });
 
+  test("a Story update needs a fresh preview and exactly one approval", async () => {
+    const {
+      share,
+      approve,
+      revise,
+      read,
+      deliverPost,
+      deliveries,
+      send,
+      follow,
+      server,
+      proxy,
+    } = await followedWorkspace();
+    await send(follow);
+    const original = await share();
+    await approve(original.approval);
+    await deliverPost();
+    const path = new URL((await deliveries[0]!.json()).object.id).pathname;
+    await revise("Pay later.");
+    const preview = await share();
+    expect(preview).toMatchObject({
+      summary: "Pay now.",
+      permalink: original.permalink,
+      update: {
+        title: "Installments",
+        summary: "Pay later.",
+        approval: expect.any(String),
+      },
+    });
+    const latest = await revise("Pay tomorrow.");
+    expect((await approve(preview.update.approval)).statusCode).toBe(409);
+    expect((await read(path)).json().url).toBe(original.permalink);
+    const link = new URL(original.permalink);
+    const page = await server.inject({
+      url: link.pathname + link.search,
+      headers: proxy,
+    });
+    expect(page.statusCode).toBe(200);
+    expect(page.body).toContain("Pay now.");
+    expect(page.body).not.toContain("Pay tomorrow.");
+    const { update } = await share();
+    expect(update.permalink).toBe(
+      `${link.origin}${link.pathname}?revision=${latest}`,
+    );
+    const results = await Promise.all([
+      approve(update.approval),
+      approve(update.approval),
+    ]);
+    expect(results.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+    expect(await share()).toMatchObject({
+      summary: "Pay tomorrow.",
+      permalink: update.permalink,
+      approval: null,
+      delivery: { pending: 1 },
+    });
+    expect((await read(path)).json().url).toBe(update.permalink);
+  });
+
+  async function signedStoryActivity(request: Request, publicKey: string) {
+    const signature = request.headers.get("signature")!;
+    const message = /headers="([^"]+)"/
+      .exec(signature)![1]!
+      .split(" ")
+      .map(
+        (name) =>
+          `${name}: ${name === "(request-target)" ? "post /users/ada/inbox" : request.headers.get(name)}`,
+      )
+      .join("\n");
+    expect(
+      verify(
+        "sha256",
+        Buffer.from(message),
+        publicKey,
+        Buffer.from(/signature="([^"]+)"/.exec(signature)![1]!, "base64"),
+      ),
+    ).toBe(true);
+    const body = await request.text();
+    expect(request.headers.get("digest")).toBe(
+      `SHA-256=${createHash("sha256").update(body).digest("base64")}`,
+    );
+    return JSON.parse(body);
+  }
+
+  test("signed Story updates keep the thread and supersede unacknowledged edits", async () => {
+    const {
+      share,
+      approve,
+      revise,
+      send,
+      follow,
+      server,
+      proxy,
+      path,
+      read,
+      deliverPost,
+      deliveries,
+      peer,
+      restart,
+    } = await followedWorkspace();
+    await send(follow);
+    const key = (await server.inject({ url: path, headers: proxy })).json()
+      .publicKey.publicKeyPem;
+    await approve((await share()).approval);
+    await deliverPost();
+    const created = await signedStoryActivity(deliveries[0]!, key);
+    const threads = new Map([
+      [created.object.id, { note: created.object, replies: ["When?"] }],
+    ]);
+    async function edit(summary: string) {
+      await revise(summary);
+      const { update } = await share();
+      expect((await approve(update.approval)).statusCode).toBe(200);
+      await deliverPost();
+      const activity = await signedStoryActivity(deliveries.at(-1)!, key);
+      const url = update.permalink;
+      expect(activity).toEqual({
+        ...created,
+        type: "Update",
+        id: expect.stringMatching(/^https:/),
+        object: {
+          ...created.object,
+          name: "Installments",
+          content: `<p>Installments</p><p>${summary}</p><p><a href="${url}">${url}</a></p>`,
+          url,
+          updated: expect.any(String),
+        },
+      });
+      return activity;
+    }
+    peer.mockImplementationOnce(async (url, init) => {
+      deliveries.push(new Request(url, init));
+      throw new Error("Lost acknowledgement");
+    });
+    const earlier = await edit("Pay later.");
+    expect((await share()).delivery.retrying).toBe(1);
+    await restart();
+    const latest = await edit("Pay tomorrow.");
+    expect(new Set([created.id, earlier.id, latest.id]).size).toBe(3);
+    expect(Date.parse(latest.object.updated)).toBeGreaterThan(
+      Date.parse(earlier.object.updated),
+    );
+    for (const { object } of [latest, earlier, latest]) {
+      const thread = threads.get(object.id)!;
+      if (
+        Date.parse(object.updated) >
+        Date.parse(thread.note.updated ?? thread.note.published)
+      )
+        thread.note = object;
+    }
+    expect([...threads.values()]).toEqual([
+      { note: latest.object, replies: ["When?"] },
+    ]);
+    expect(
+      (await read(new URL(created.object.id).pathname)).json(),
+    ).toMatchObject(latest.object);
+    expect((await share()).delivery.sent).toBe(1);
+    await deliverPost();
+    expect(deliveries).toHaveLength(3);
+  });
+
   test("a signed Story Create survives lost acknowledgement and restart until unfollow", async () => {
     const {
       share,
@@ -7873,28 +8043,10 @@ integration("walking-skeleton API", () => {
     );
     const posts = new Map();
     for (const request of deliveries) {
-      const signature = request.headers.get("signature")!;
-      const message = /headers="([^"]+)"/
-        .exec(signature)![1]!
-        .split(" ")
-        .map(
-          (name) =>
-            `${name}: ${name === "(request-target)" ? "post /users/ada/inbox" : request.headers.get(name)}`,
-        )
-        .join("\n");
-      expect(
-        verify(
-          "sha256",
-          Buffer.from(message),
-          profile.publicKey.publicKeyPem,
-          Buffer.from(/signature="([^"]+)"/.exec(signature)![1]!, "base64"),
-        ),
-      ).toBe(true);
-      const body = await request.text();
-      expect(request.headers.get("digest")).toBe(
-        `SHA-256=${createHash("sha256").update(body).digest("base64")}`,
+      const activity = await signedStoryActivity(
+        request,
+        profile.publicKey.publicKeyPem,
       );
-      const activity = JSON.parse(body);
       expect(activity).toEqual({
         "@context": "https://www.w3.org/ns/activitystreams",
         type: "Create",
@@ -7945,61 +8097,80 @@ integration("walking-skeleton API", () => {
     expect((await read(url)).statusCode).toBe(404);
   });
 
-  test("removing the approving administrator stops Story reads and retries", async () => {
-    const {
-      server,
-      base,
-      admin,
-      headers,
-      share,
-      approve,
-      send,
-      follow,
-      deliverPost,
-      deliveries,
-      read,
-      url,
-      publication,
-    } = await followedWorkspace();
-    const email = "manager@example.com";
-    const cookie = await signIn(email);
-    const member = await app.inject({
-      method: "POST",
-      url: `${base}/members`,
-      headers,
-      payload: { email, roles: ["admin"] },
-    });
-    expect(member.statusCode).toBe(201);
-    expect((await send(follow)).statusCode).toBe(202);
-    const preview = await server.inject({
-      url: `${url}/stories/${publication.id}`,
-      headers: { ...admin, cookie },
-    });
-    expect((await approve(preview.json().approval, cookie)).statusCode).toBe(
-      200,
-    );
-    await deliverPost();
-    const path = new URL((await deliveries[0]!.json()).object.id).pathname;
-    expect((await read(path)).statusCode).toBe(200);
-    expect(
-      (
-        await app.inject({
-          method: "DELETE",
-          url: `${base}/members/${member.json().id}`,
-          headers,
-        })
-      ).statusCode,
-    ).toBe(204);
-    expect((await read(path)).statusCode).toBe(404);
-    await vi.waitFor(
-      async () => {
+  test.each(["Create", "Update"])(
+    "removing the approving administrator stops Story reads and %s retries",
+    async (activity) => {
+      const {
+        server,
+        base,
+        admin,
+        headers,
+        share,
+        approve,
+        send,
+        follow,
+        deliverPost,
+        deliveries,
+        read,
+        url,
+        publication,
+        revise,
+        peer,
+      } = await followedWorkspace();
+      const email = "manager@example.com";
+      const cookie = await signIn(email);
+      const member = await app.inject({
+        method: "POST",
+        url: `${base}/members`,
+        headers,
+        payload: { email, roles: ["admin"] },
+      });
+      expect(member.statusCode).toBe(201);
+      expect((await send(follow)).statusCode).toBe(202);
+      if (activity === "Update") {
+        await approve((await share()).approval);
         await deliverPost();
-        expect((await share()).delivery.cancelled).toBe(1);
-      },
-      { timeout: 3500, interval: 250 },
-    );
-    expect(deliveries).toHaveLength(1);
-  });
+        await revise("Pay later.");
+        peer.mockImplementationOnce(async (url, init) => {
+          deliveries.push(new Request(url, init));
+          return new Response(null, { status: 503 });
+        });
+      }
+      const preview = await server.inject({
+        url: `${url}/stories/${publication.id}`,
+        headers: { ...admin, cookie },
+      });
+      const approval =
+        activity === "Update"
+          ? preview.json().update.approval
+          : preview.json().approval;
+      expect((await approve(approval, cookie)).statusCode).toBe(200);
+      await deliverPost();
+      const attempt = await deliveries.at(-1)!.json();
+      expect(attempt.type).toBe(activity);
+      expect((await share()).delivery.retrying).toBe(1);
+      const path = new URL(attempt.object.id).pathname;
+      expect((await read(path)).statusCode).toBe(200);
+      expect(
+        (
+          await app.inject({
+            method: "DELETE",
+            url: `${base}/members/${member.json().id}`,
+            headers,
+          })
+        ).statusCode,
+      ).toBe(204);
+      expect((await read(path)).statusCode).toBe(404);
+      await vi.waitFor(
+        async () => {
+          await deliverPost();
+          expect((await share()).delivery.cancelled).toBe(1);
+        },
+        { timeout: 3500, interval: 250 },
+      );
+      expect(deliveries).toHaveLength(activity === "Update" ? 2 : 1);
+    },
+  );
 
   test.each(["block", "withdraw", "disable", "refollow"])(
     "a queued Story stops before delivery on %s",
@@ -8329,7 +8500,7 @@ integration("walking-skeleton API", () => {
     );
   }
 
-  test("the personal inbox reads the signed Story delivered by a followed workspace", async () => {
+  test("the personal inbox keeps the newest signed Story update from a followed workspace", async () => {
     const publisher = await followedWorkspace();
     const domain = "reader.example.test";
     const reader = await socialServer(publisher.lookup, domain);
@@ -8346,8 +8517,7 @@ integration("walking-skeleton API", () => {
       payload: { handle: "ada", enabled: true, previous: null },
     });
     expect(identity.statusCode, identity.body).toBe(200);
-    publisher.peer.mockImplementation(async (input, init) => {
-      const request = new Request(input, init);
+    async function route(request: Request) {
       const url = new URL(request.url);
       const server = url.host === domain ? reader : publisher.server;
       const result = await server.inject({
@@ -8361,7 +8531,10 @@ integration("walking-skeleton API", () => {
         ...(request.body ? { payload: await request.text() } : {}),
       });
       return new Response(result.body, { status: result.statusCode });
-    });
+    }
+    publisher.peer.mockImplementation((input, init) =>
+      route(new Request(input, init)),
+    );
     const url = `${personalPath}/following`;
     const lookup = await reader.inject({
       method: "POST",
@@ -8398,7 +8571,8 @@ integration("walking-skeleton API", () => {
     expect((await publisher.approve(approval)).statusCode).toBe(200);
     await publisher.deliverPost();
     expect((await publisher.share()).delivery.sent).toBe(1);
-    expect(await list()).toMatchObject([
+    const original = await list();
+    expect(original).toMatchObject([
       {
         workspace,
         stories: [
@@ -8411,6 +8585,41 @@ integration("walking-skeleton API", () => {
         ],
       },
     ]);
+    const delayed: Request[] = [];
+    publisher.peer.mockImplementationOnce(async (input, init) => {
+      delayed.push(new Request(input, init));
+      return new Response(null, { status: 202 });
+    });
+    for (const summary of ["Pay later.", "Pay tomorrow & save."]) {
+      await publisher.revise(summary);
+      expect(await list()).toEqual(original);
+      const { update } = await publisher.share();
+      expect((await publisher.approve(update.approval)).statusCode).toBe(200);
+      await publisher.deliverPost();
+      expect((await publisher.share()).delivery.sent).toBe(1);
+    }
+    const latest = await list();
+    expect(latest).toMatchObject([
+      {
+        workspace,
+        stories: [
+          {
+            objectUri: original[0].stories[0].objectUri,
+            title: "Installments",
+            summary: "Pay tomorrow & save.",
+            permalink: (await publisher.share()).permalink,
+          },
+        ],
+      },
+    ]);
+    expect(delayed).toHaveLength(1);
+    expect(await delayed[0]!.clone().json()).toMatchObject({
+      type: "Update",
+      object: { id: original[0].stories[0].objectUri },
+    });
+    expect((await route(delayed[0]!.clone())).status).toBe(202);
+    expect((await route(delayed[0]!)).status).toBe(202);
+    expect(await list()).toEqual(latest);
   }, 30000);
 
   test("remote workspace discovery, signed delivery and acknowledgements stay with the initiating account", async () => {

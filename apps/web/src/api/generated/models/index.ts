@@ -476,6 +476,7 @@ export * from './getApiWorkspacesWorkspaceIdFederationBlocks200HistoryItemKind';
 export * from './getApiWorkspacesWorkspaceIdFederationStoriesStoryId200';
 export * from './getApiWorkspacesWorkspaceIdFederationStoriesStoryId200Audience';
 export * from './getApiWorkspacesWorkspaceIdFederationStoriesStoryId200Delivery';
+export * from './getApiWorkspacesWorkspaceIdFederationStoriesStoryId200Update';
 export * from './getApiWorkspacesWorkspaceIdForgeIssues200';
 export * from './getApiWorkspacesWorkspaceIdForgeIssues200IssuesItem';
 export * from './getApiWorkspacesWorkspaceIdForgeIssuesKind';
@@ -1599,6 +1600,7 @@ export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdResolveBodyArtifactTyp
 export * from './postApiWorkspacesWorkspaceIdFederationStoriesStoryId200';
 export * from './postApiWorkspacesWorkspaceIdFederationStoriesStoryId200Audience';
 export * from './postApiWorkspacesWorkspaceIdFederationStoriesStoryId200Delivery';
+export * from './postApiWorkspacesWorkspaceIdFederationStoriesStoryId200Update';
 export * from './postApiWorkspacesWorkspaceIdFederationStoriesStoryIdBody';
 export * from './postApiWorkspacesWorkspaceIdGaps201';
 export * from './postApiWorkspacesWorkspaceIdGapsBody';

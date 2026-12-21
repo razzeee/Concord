@@ -64670,6 +64670,32 @@
                         "null"
                       ]
                     },
+                    "update": {
+                      "type": "object",
+                      "properties": {
+                        "approval": {
+                          "type": "string",
+                          "minLength": 64,
+                          "maxLength": 64
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "summary": {
+                          "type": "string"
+                        },
+                        "permalink": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "approval",
+                        "title",
+                        "summary",
+                        "permalink"
+                      ],
+                      "additionalProperties": false
+                    },
                     "delivery": {
                       "anyOf": [
                         {
@@ -64878,6 +64904,32 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "update": {
+                      "type": "object",
+                      "properties": {
+                        "approval": {
+                          "type": "string",
+                          "minLength": 64,
+                          "maxLength": 64
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "summary": {
+                          "type": "string"
+                        },
+                        "permalink": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "approval",
+                        "title",
+                        "summary",
+                        "permalink"
+                      ],
+                      "additionalProperties": false
                     },
                     "delivery": {
                       "anyOf": [
