@@ -196,7 +196,7 @@ export function RemoteWorkspaces({
                 )
               )}
               {stories.length > 0 && (
-                <ul className="w-full min-w-0 space-y-3">
+                <ul className="flex w-full min-w-0 flex-col gap-3">
                   {stories.map(({ objectUri, title, summary, permalink }) => (
                     <li
                       key={objectUri}
