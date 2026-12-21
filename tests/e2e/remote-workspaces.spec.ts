@@ -21,6 +21,13 @@ for (const colorScheme of ["light", "dark"] as const) {
     let id: string | null = null;
     let status = "pending";
     let delivery = "queued";
+    const story = {
+      objectUri: `${actor}/stories/${crypto.randomUUID()}`,
+      title: "Safer crossings",
+      summary: "Walk & ride across the river.",
+      permalink: `https://peer.example/api/public/stories/${crypto.randomUUID()}?revision=${crypto.randomUUID()}`,
+    };
+    const stories = [story];
     let release!: () => void;
     const wait = new Promise<void>((resolve) => {
       release = resolve;
@@ -72,7 +79,17 @@ for (const colorScheme of ["light", "dark"] as const) {
             : "queued";
       }
       return route.fulfill({
-        json: id ? [{ id, status, delivery, workspace }] : [],
+        json: id
+          ? [
+              {
+                id,
+                status,
+                delivery,
+                workspace,
+                stories: status === "accepted" ? stories : [],
+              },
+            ]
+          : [],
       });
     });
     await page.goto("/-/settings/profile");
@@ -108,6 +125,19 @@ for (const colorScheme of ["light", "dark"] as const) {
     status = "accepted";
     await expect(section.getByText("Accepted")).toBeVisible({ timeout: 10000 });
     await capture("accepted");
+    const revision = section.getByRole("link", { name: story.title });
+    await expect(revision).toHaveAttribute("href", story.permalink);
+    await expect(section.getByText(story.summary)).toBeVisible();
+    await revision.focus();
+    await expect(revision).toBeFocused();
+    story.summary = "The crossing now has a cycle lane.";
+    await expect(section.getByText(story.summary)).toBeVisible({
+      timeout: 10000,
+    });
+    await capture("updated");
+    stories.pop();
+    await expect(revision).toHaveCount(0, { timeout: 10000 });
+    await capture("removed");
     await click("Unfollow");
     await expect(section.getByText("Unfollowed")).toBeVisible();
     await capture("unfollowed");

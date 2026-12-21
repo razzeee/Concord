@@ -309,6 +309,7 @@ export async function storyRecipient(
     summary,
     permalink: url,
     approvedAt,
+    updatedAt,
   } = row.post;
   const escape = (text: string) =>
     text
@@ -326,6 +327,7 @@ export async function storyRecipient(
     content,
     url,
     published: approvedAt.toISOString(),
+    ...(updatedAt ? { updated: updatedAt.toISOString() } : {}),
   };
   return { note, follow: row.follow, key: row.key };
 }
@@ -376,8 +378,10 @@ export async function deliverStory(
       const { note, follow, key } = recipient;
       const body = JSON.stringify({
         "@context": "https://www.w3.org/ns/activitystreams",
-        id: `${note.id}/create`,
-        type: "Create",
+        id: pending.delivery.isUpdate
+          ? `${note.id}/updates/${note.updated}`
+          : `${note.id}/create`,
+        type: pending.delivery.isUpdate ? "Update" : "Create",
         actor: note.attributedTo,
         to: note.to,
         object: note,

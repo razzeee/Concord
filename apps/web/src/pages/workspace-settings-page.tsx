@@ -1038,7 +1038,7 @@ function FederationSection({
               <strong>
                 @{status.handle}@{status.domain}
               </strong>
-              <div className="w-full space-y-1">
+              <div className="flex w-full flex-col gap-1">
                 <p className="font-medium">
                   Followers: {status.followers.length}
                 </p>
@@ -1152,6 +1152,7 @@ function StoryPost({
     mutation: { gcTime: 0, onSettled: () => preview.refetch() },
   });
   const post = preview.data;
+  const approval = post?.update?.approval ?? post?.approval;
   if (!open)
     return (
       <Button
@@ -1174,6 +1175,9 @@ function StoryPost({
           <p className="text-muted-foreground">
             {post.handle} ({post.audience})
           </p>
+          {post.update ? (
+            <p className="text-muted-foreground">Current post</p>
+          ) : null}
           <strong>{post.title}</strong>
           <p>{post.summary}</p>
           <a className="underline underline-offset-4" href={post.permalink}>
@@ -1192,25 +1196,47 @@ function StoryPost({
               keep copies even after you withdraw the story.
             </p>
           )}
+          {post.update ? (
+            <div className="flex w-full flex-col gap-2 border-t pt-3 motion-safe:animate-in motion-safe:fade-in">
+              <p className="text-muted-foreground">Update preview</p>
+              <strong>{post.update.title}</strong>
+              <p>{post.update.summary}</p>
+              <a
+                className="underline underline-offset-4"
+                href={post.update.permalink}
+              >
+                {post.update.permalink}
+              </a>
+              <p>
+                This will replace the public post and keep its discussion. Other
+                servers can keep copies of both versions.
+              </p>
+            </div>
+          ) : null}
         </>
       ) : (
         <p role="status">Loading post…</p>
       )}
       {share.isError ? <RequestErrorAlert error={share.error} /> : null}
       <div className="flex flex-wrap gap-2">
-        {post?.approval && !preview.isError ? (
+        {approval && !preview.isError ? (
           <Button
             disabled={paused || share.isPending || preview.isFetching}
             onClick={() => {
-              if (post.approval)
-                share.mutate({
-                  workspaceId,
-                  storyId,
-                  data: { approval: post.approval },
-                });
+              share.mutate({
+                workspaceId,
+                storyId,
+                data: { approval },
+              });
             }}
           >
-            {share.isPending ? "Sharing…" : "Share publicly"}
+            {post?.update
+              ? share.isPending
+                ? "Updating…"
+                : "Update publicly"
+              : share.isPending
+                ? "Sharing…"
+                : "Share publicly"}
           </Button>
         ) : null}
         <Button

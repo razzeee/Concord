@@ -63063,6 +63063,33 @@
                         ],
                         "additionalProperties": false
                       },
+                      "stories": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "objectUri": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "summary": {
+                              "type": "string"
+                            },
+                            "permalink": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "objectUri",
+                            "title",
+                            "summary",
+                            "permalink"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
                       "status": {
                         "type": "string",
                         "enum": [
@@ -63084,6 +63111,7 @@
                     "required": [
                       "id",
                       "workspace",
+                      "stories",
                       "status",
                       "delivery"
                     ],
@@ -63272,6 +63300,33 @@
                         ],
                         "additionalProperties": false
                       },
+                      "stories": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "objectUri": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "summary": {
+                              "type": "string"
+                            },
+                            "permalink": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "objectUri",
+                            "title",
+                            "summary",
+                            "permalink"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
                       "status": {
                         "type": "string",
                         "enum": [
@@ -63293,6 +63348,7 @@
                     "required": [
                       "id",
                       "workspace",
+                      "stories",
                       "status",
                       "delivery"
                     ],
@@ -64352,6 +64408,32 @@
                         "null"
                       ]
                     },
+                    "update": {
+                      "type": "object",
+                      "properties": {
+                        "approval": {
+                          "type": "string",
+                          "minLength": 64,
+                          "maxLength": 64
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "summary": {
+                          "type": "string"
+                        },
+                        "permalink": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "approval",
+                        "title",
+                        "summary",
+                        "permalink"
+                      ],
+                      "additionalProperties": false
+                    },
                     "delivery": {
                       "anyOf": [
                         {
@@ -64560,6 +64642,32 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "update": {
+                      "type": "object",
+                      "properties": {
+                        "approval": {
+                          "type": "string",
+                          "minLength": 64,
+                          "maxLength": 64
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "summary": {
+                          "type": "string"
+                        },
+                        "permalink": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "approval",
+                        "title",
+                        "summary",
+                        "permalink"
+                      ],
+                      "additionalProperties": false
                     },
                     "delivery": {
                       "anyOf": [

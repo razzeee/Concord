@@ -70,6 +70,7 @@ async function loadKey(id: URL, lookup: SafeExternalUrlOptions["lookup"]) {
   return {
     key: new CryptographicKey({ id, owner, publicKey }),
     inbox: actor.inbox,
+    type: actor.type,
   };
 }
 
@@ -158,7 +159,7 @@ export async function verifyPeer(
       documentLoader: deny,
     });
     return verified?.ownerId?.href === owner
-      ? { owner, inbox: peer.inbox }
+      ? { owner, inbox: peer.inbox, type: peer.type }
       : null;
   } catch {
     return null;

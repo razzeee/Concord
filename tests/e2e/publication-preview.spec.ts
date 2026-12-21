@@ -17,6 +17,14 @@ test("an admin previews, publishes and withdraws a Story", async ({
   const loadPost = Promise.withResolvers<void>();
   const sendPost = Promise.withResolvers<void>();
   let stalePost = true;
+  const replacement = {
+    title: "Installments",
+    summary: "Pay later.",
+    permalink: `https://social.example.test${publication.url}?revision=two`,
+  };
+  const sendUpdate = Promise.withResolvers<void>();
+  let updateAvailable = false;
+  let updated = false;
   let delivery: {
     pending: number;
     retrying: number;
@@ -115,7 +123,20 @@ test("an admin previews, publishes and withdraws a Story", async ({
     }
     if (path === `${base}/federation/stories/checkout`) {
       await loadPost.promise;
-      if (request.method() === "POST") {
+      if (request.method() === "POST" && updateAvailable) {
+        expect(request.postDataJSON()).toEqual({ approval: "replacement" });
+        await sendUpdate.promise;
+        if (stalePost)
+          return route.fulfill({
+            status: 409,
+            json: {
+              error: { message: "Check the latest story and sharing status." },
+            },
+          });
+        updated = true;
+        updateAvailable = false;
+        delivery = { pending: 1, retrying: 0, sent: 0, cancelled: 0 };
+      } else if (request.method() === "POST") {
         expect(request.postDataJSON()).toEqual({ approval: "reviewed" });
         expect(delivery).toBeNull();
         await sendPost.promise;
@@ -136,6 +157,10 @@ test("an admin previews, publishes and withdraws a Story", async ({
           handle: "@billing@social.example.test",
           actor: `https://social.example.test/api/federation/actors/${id}`,
           audience: "Public",
+          ...(updated ? replacement : {}),
+          update: updateAvailable
+            ? { ...replacement, approval: "replacement" }
+            : undefined,
           approval: delivery ? null : "reviewed",
           delivery,
         },
@@ -541,6 +566,35 @@ test("an admin previews, publishes and withdraws a Story", async ({
   await expect(
     post.getByRole("button", { name: "Share publicly" }),
   ).toHaveCount(0);
+  updateAvailable = true;
+  await page.clock.fastForward(11000);
+  await expect(post.getByText("Pay later.")).toBeVisible();
+  await expect(post.getByText("Pay now.")).toBeVisible();
+  await expect(
+    post.getByRole("link", { name: replacement.permalink }),
+  ).toHaveAttribute("href", replacement.permalink);
+  await expect(post.getByText(/copies/)).toBeVisible();
+  await post.getByRole("button", { name: "Close" }).click();
+  await share.press("Enter");
+  stalePost = true;
+  const update = post.getByRole("button", { name: "Update publicly" });
+  await pauseButton.press("Enter");
+  await expect(update).toBeDisabled();
+  await resumeButton.click();
+  await expect(update).toBeEnabled();
+  await update.press("Enter");
+  await expect(post.getByRole("button", { name: "Updating…" })).toBeDisabled();
+  sendUpdate.resolve();
+  await expect(post.getByRole("alert")).toBeVisible();
+  stalePost = false;
+  await update.click();
+  await expect(post.getByText("Pay now.")).toHaveCount(0);
+  await expect(post.getByText("Pending: 1")).toBeVisible();
+  await expect(post.getByRole("link")).toHaveAttribute(
+    "href",
+    replacement.permalink,
+  );
+  await expect(update).toHaveCount(0);
   await page.getByRole("button", { name: "Disable discovery" }).click();
   await expect(
     page.getByRole("button", { name: "Enable discovery" }),
