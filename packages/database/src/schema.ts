@@ -842,6 +842,8 @@ export const storyComments = pgTable(
       .references(() => publicStoryRevisions.id, { onDelete: "cascade" }),
     authorId: uuid("author_id").references(() => users.id),
     remoteActor: text("remote_actor"),
+    remoteUpdatedAt: timestamp("remote_updated_at", { withTimezone: true }),
+    remoteDeletedAt: timestamp("remote_deleted_at", { withTimezone: true }),
     objectUri: text("object_uri").unique(),
     activityUri: text("activity_uri").unique(),
     postId: uuid("post_id").references(() => federatedStories.id, {
@@ -877,6 +879,24 @@ export const commentDecisions = pgTable(
       .notNull(),
   },
   (t) => [index("comment_decisions_workspace").on(t.workspaceId, t.sequence)],
+);
+
+export const replyChanges = pgTable(
+  "reply_changes",
+  {
+    commentId: uuid("comment_id")
+      .notNull()
+      .references(() => storyComments.id, { onDelete: "cascade" }),
+    sequence: bigint("sequence", { mode: "number" })
+      .primaryKey()
+      .generatedAlwaysAsIdentity(),
+    activityUri: text("activity_uri").notNull().unique(),
+    decisionId: uuid("decision_id").references(() => commentDecisions.id, {
+      onDelete: "cascade",
+    }),
+    version: uuid("version").defaultRandom().notNull(),
+  },
+  (t) => [index("reply_changes_decision").on(t.decisionId, t.sequence)],
 );
 
 export const abuseReports = pgTable("abuse_reports", {
