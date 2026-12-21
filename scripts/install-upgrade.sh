@@ -6,34 +6,28 @@ previous=${1:?Supply the previous release commit}
 candidate=${2:?Supply the candidate commit}
 [[ $previous =~ ^[0-9a-f]{40}$ && $candidate =~ ^[0-9a-f]{40}$ && $previous != "$candidate" ]]
 git merge-base --is-ancestor "$previous" "$candidate"
-brand() {
-  if git grep -q WERKLI_IMAGE_TAG "$1" -- compose.yaml; then echo werkli; else echo concord; fi
-}
 for revision in "$previous" "$candidate"; do
-  release_brand=$(brand "$revision")
   for service in api worker runner web; do
-    image="ghcr.io/razzeee/$release_brand-$service:$revision"
+    image="ghcr.io/razzeee/werkli-$service:$revision"
     actual=$("$engine" image inspect --format '{{index .Config.Labels "org.opencontainers.image.source"}}:{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")
-    [[ $actual == "https://github.com/razzeee/Werkli:$revision" || ( $release_brand == concord && $actual == "https://github.com/razzeee/Concord:$revision" ) ]]
+    [[ $actual == "https://github.com/razzeee/Werkli:$revision" ]]
     echo "$image $("$engine" image inspect --format '{{.Id}} {{.RepoDigests}}' "$image")"
   done
 done
 
-storage=werkli
-if git grep -q /var/lib/concord-runner "$previous" -- compose.yaml; then storage=concord; fi
+storage=concord
 dir=$(mktemp -d)
 project=install-$(openssl rand -hex 12)
 compose() {
   env -i PATH="$PATH" HOME="$HOME" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-}" \
-    PODMAN_COMPOSE_WARNING_LOGS=false "${release_brand^^}_IMAGE_TAG=$revision" "$engine" compose -p "$project" \
-    --env-file "$dir/settings" -f "$dir/compose.yaml" "${image_files[@]}" \
-    -f "$dir/private.yaml" -f "$dir/worker.yaml" "$@"
+    PODMAN_COMPOSE_WARNING_LOGS=false WERKLI_IMAGE_TAG="$revision" "$engine" compose -p "$project" \
+    --env-file "$dir/settings" -f "$dir/compose.yaml" -f "$dir/private.yaml" "$@"
 }
 cleanup() {
   compose down -v
   rm -rf -- "$dir"
 }
-cat >"$dir/template.yaml" <<'YAML'
+cat >"$dir/private.yaml" <<'YAML'
 networks:
   default:
     internal: true
@@ -54,14 +48,13 @@ services:
     tmpfs:
       - /run:mode=1777
   model:
-    image: ghcr.io/razzeee/${MODEL_PREFIX}-api:${MODEL_TAG}
+    image: ghcr.io/razzeee/werkli-api:${MODEL_TAG}
     command: ["node", "--input-type=module", "-e", "await import('data:text/javascript;base64,${MODEL_SCRIPT}')"]
 YAML
 cat >"$dir/settings" <<EOF
 WERKLI_STORAGE_PREFIX=$storage
 MODEL_TAG=$previous
-MODEL_PREFIX=$(brand "$previous")
-$(brand "$previous" | tr '[:lower:]' '[:upper:]')_DB_PASSWORD=$(openssl rand -hex 32)
+WERKLI_DB_PASSWORD=$(openssl rand -hex 32)
 MODEL_SCRIPT=$(openssl base64 -A -in scripts/install-model.mjs)
 RUNNER_TOKEN=$(openssl rand -hex 32)
 RUNNER_SIGNING_KEY=$(openssl rand -base64 32)
@@ -71,23 +64,7 @@ RUNNER_ALLOW_LOCAL_REPOSITORIES=true
 EOF
 release() {
   revision=$1
-  release_brand=$(brand "$revision")
-  sed -e "s/WERKLI_/${release_brand^^}_/g" -e "s/-U werkli -d werkli/-U $release_brand -d $release_brand/" "$dir/template.yaml" >"$dir/private.yaml"
   git show "$revision:compose.yaml" >"$dir/compose.yaml"
-  image_files=()
-  if git cat-file -e "$revision:compose.ghcr.yaml" 2>/dev/null; then
-    git show "$revision:compose.ghcr.yaml" >"$dir/compose.ghcr.yaml"
-    image_files=(-f "$dir/compose.ghcr.yaml")
-  fi
-  echo 'services: {}' >"$dir/worker.yaml"
-  if git grep -q RUNNER_VERIFICATION_TOKEN "$revision" -- apps/worker/src/worker.ts; then
-    cat >"$dir/worker.yaml" <<'YAML'
-services:
-  worker:
-    environment:
-      RUNNER_VERIFICATION_TOKEN: ${RUNNER_VERIFICATION_TOKEN}
-YAML
-  fi
 }
 up() {
   compose up --wait --no-build --pull never "$@" >/dev/null
@@ -133,14 +110,6 @@ release "$previous"
 trap cleanup EXIT
 start
 compose stop web api runner
-if [[ $release_brand == concord && $(brand "$candidate") == werkli ]]; then
-  compose exec -T postgres psql -X -U concord -d postgres <scripts/rename-concord.sql
-  if ! grep -q CONCORD_DB_PASSWORD "$dir/compose.yaml"; then
-    sed -i 's/^CONCORD_DB_PASSWORD=.*/CONCORD_DB_PASSWORD=concord/' "$dir/settings"
-  fi
-  compose stop postgres
-  sed -i 's/^CONCORD_/WERKLI_/' "$dir/settings"
-fi
 release "$candidate"
 resume
 compose down -v

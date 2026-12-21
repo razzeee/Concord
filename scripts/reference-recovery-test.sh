@@ -6,7 +6,7 @@ export CONTAINER_ENGINE=${CONTAINER_ENGINE:-docker}
 engine=$CONTAINER_ENGINE
 image=${RECOVERY_IMAGE:-postgres:17}
 dir=$(mktemp -d)
-src="concord_recovery_${RANDOM}_$$"
+src="werkli_recovery_${RANDOM}_$$"
 dst="${src}_restored"
 orphan=
 volumes=(postgres-data artifact-data forgejo-data runner-cache worktree-data agentsview-data agentsview-12345678-0000-4000-8000-000000000001 penpot-db penpot-assets)
@@ -26,19 +26,15 @@ cleanup() {
 }
 trap cleanup EXIT
 base="$dir/previous"
-previous=e21bc3c9d884d62094ea5ecdc76de91d0e1dca9e
+previous=2494387bb9645d2b4a73cb03d7490c1226e559da
 echo "Recovery drill: $previous to $(git rev-parse HEAD)"
 mkdir -p "$base/scripts"
 git archive "$previous" -- apps/api apps/worker apps/runner packages tsconfig.json package.json pnpm-workspace.yaml | tar -x -C "$base"
 ln -s "$PWD/node_modules" "$base/node_modules"
 for package in apps/api apps/worker apps/runner packages/*; do
   if [[ -d $package/node_modules ]]; then cp -a "$package/node_modules" "$base/$package/"; fi
-  modules="$base/$package/node_modules"
-  if [[ -d $modules/@werkli && ! -e $modules/@concord ]]; then
-    ln -s @werkli "$modules/@concord"
-  fi
 done
-pnpm --dir "$base" --filter @concord/api... --filter @concord/worker... --filter @concord/runner... build
+pnpm --dir "$base" --filter @werkli/api... --filter @werkli/worker... --filter @werkli/runner... build
 cp scripts/reference-recovery-{artifacts,workbench}-test.mjs "$base/scripts/"
 gpg --batch --passphrase '' --quick-gen-key 'Werkli restore fixture' default default 1d
 fingerprint=$(gpg --with-colons --list-secret-keys | awk -F: '$1=="fpr" && !found {print $10; found=1}')
@@ -125,7 +121,7 @@ schema() {
 }
 migrate "$src" "$base"
 baseline=$(schema "$src")
-[[ $baseline == 1797047175408 ]]
+[[ $baseline == 1797349333236 ]]
 "$engine" exec -i "$src" psql -X -v ON_ERROR_STOP=1 -v checksum="$checksum" -v size="$(wc -c < "$dir/design.json")" -v file_id="$file_id" -v encrypted="$encrypted" -v pin="$pin" -v url="$dir/recovered/context.git" -U postgres <<'SQL'
 BEGIN;
 INSERT INTO users (name,email,password_hash) VALUES ('Reviewer','reviewer@example.test','fixture') RETURNING id AS uid \gset
@@ -155,13 +151,12 @@ INSERT INTO story_design_links (workspace_id,story_artifact_id,penpot_source_id,
  VALUES (:'wid','refunds',:'source',:'file_id','file','Refund dialog','https://design.example',:'snapshot',:'uid');
 COMMIT;
 SQL
-DATABASE_URL="postgres://postgres:fixture@${port}/postgres" WERKLI_ARTIFACT_DIR="$dir/source-artifacts" CONCORD_ARTIFACT_DIR="$dir/source-artifacts" \
+DATABASE_URL="postgres://postgres:fixture@${port}/postgres" WERKLI_ARTIFACT_DIR="$dir/source-artifacts" \
   node "$base/scripts/reference-recovery-artifacts-test.mjs" seed "$dir"
 "$engine" cp "$dir/source-artifacts/." "$src:/artifacts/"
 export WERKLI_WORKTREE_ROOT="$dir/worktrees"
-export CONCORD_WORKTREE_ROOT="$WERKLI_WORKTREE_ROOT"
 workbench() {
-  WERKLI_ARTIFACT_DIR="$dir/$2-artifacts" CONCORD_ARTIFACT_DIR="$dir/$2-artifacts" FIXTURE_FORGE_URL="$forgejo_url" \
+  WERKLI_ARTIFACT_DIR="$dir/$2-artifacts" FIXTURE_FORGE_URL="$forgejo_url" \
     DATABASE_URL="postgres://postgres:fixture@$("$engine" port "$1" 5432/tcp)/postgres" \
     node --env-file="$dir/$2.env" "$4/scripts/reference-recovery-workbench-test.mjs" "$3" "$dir"
 }
@@ -222,7 +217,7 @@ start_db "$dst"
 [[ $(schema "$dst") == "$baseline" ]]
 "$engine" cp "$dst:/artifacts" "$dir/restored-artifacts"
 verify_artifacts() {
-  DATABASE_URL="postgres://postgres:fixture@$("$engine" port "$dst" 5432/tcp)/postgres" WERKLI_ARTIFACT_DIR="$dir/restored-artifacts" CONCORD_ARTIFACT_DIR="$dir/restored-artifacts" \
+  DATABASE_URL="postgres://postgres:fixture@$("$engine" port "$dst" 5432/tcp)/postgres" WERKLI_ARTIFACT_DIR="$dir/restored-artifacts" \
     node "$1/scripts/reference-recovery-artifacts-test.mjs" verify "$dir"
 }
 verify_artifacts "$base"

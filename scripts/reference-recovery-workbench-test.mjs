@@ -237,7 +237,9 @@ try {
       );
     if (phase === "park") {
       assert.deepEqual(await issues(), []);
-      await assert.rejects(submit(), /Lost Forgejo response/);
+      const result = await submit();
+      assert.equal(result.unconfirmed, true);
+      assert.equal(result.requestId, input.requestId);
     }
     const receipts = async () =>
       (
@@ -258,11 +260,9 @@ try {
     const remote = await issues();
     assert.equal(remote.length, 1);
     assert.ok(
-      ["werkli", "concord"].some((prefix) =>
-        remote[0].body
-          .trimEnd()
-          .endsWith(`<!-- ${prefix}-request:${input.requestId} -->`),
-      ),
+      remote[0].body
+        .trimEnd()
+        .endsWith(`<!-- werkli-request:${input.requestId} -->`),
     );
     if (phase !== "park") {
       const result = await submit();
@@ -463,10 +463,7 @@ try {
     await checkWrite(saved.context, saved.input);
     async function checkPending(request) {
       const { pendingQuestions } = await view(request);
-      assert.deepEqual(
-        pendingQuestions.map((question) => ({ factual: false, ...question })),
-        [{ factual: false, ...saved.pending }],
-      );
+      assert.deepEqual(pendingQuestions, [saved.pending]);
     }
     if (phase === "upgrade" || phase === "rollback") {
       const request = await workbenchRequest(session, ["workbench:read"]);

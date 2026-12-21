@@ -37,7 +37,7 @@ function client() {
     });
     const session = response.headers
       .getSetCookie()
-      .find((c) => /^(?:werkli|concord)_session=/.test(c));
+      .find((c) => c.startsWith("werkli_session="));
     if (session) cookie = session.split(";")[0];
     const data = response.status === 204 ? undefined : await response.json();
     assert.ok(
@@ -105,7 +105,7 @@ if (park) {
       ].map(([user, role]) => ({
         workspaceId,
         userId: user.id,
-        ...("roles" in workspaceMemberships ? { roles: [role] } : { role }),
+        roles: [role],
       })),
     );
     const baseUrl = "http://forgejo:3000";
@@ -378,7 +378,7 @@ async function workspaceAccess(request) {
   const [workspace] = workspaces;
   return {
     id: workspace.id,
-    roles: workspace.roles ?? [workspace.role],
+    roles: workspace.roles,
     actions: workspace.actions.sort(),
   };
 }
