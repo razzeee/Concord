@@ -16,7 +16,7 @@ import {
   test,
   vi,
 } from "vitest";
-import { createHmac, generateKeyPairSync } from "node:crypto";
+import { createHmac, generateKeyPairSync, sign } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7323,6 +7323,258 @@ integration("walking-skeleton API", () => {
       workspaceId,
     };
   }
+
+  test("workspace moderators cannot reverse installation blocks or replay decisions", async () => {
+    const { headers, base } = await publicationFixture();
+    const other = await publicationFixture("other");
+    const url = `${base}/federation/blocks`;
+    const installation = "/api/admin/federation/blocks";
+    const moderator = await signIn("moderator@example.com");
+    await database.db
+      .update(users)
+      .set({ isAdministrator: false })
+      .where(eq(users.email, "moderator@example.com"));
+    const local = { ...headers, cookie: moderator };
+    expect((await app.inject({ url, headers: local })).statusCode).toBe(404);
+    const membership = await app.inject({
+      method: "POST",
+      url: `${base}/members`,
+      headers,
+      payload: { email: "moderator@example.com", roles: ["admin"] },
+    });
+    expect(membership.statusCode).toBe(201);
+    const block = {
+      kind: "actor",
+      target: "https://peer.example/users/ada",
+      blocked: true,
+      reason: "Spam",
+      previous: 0,
+    };
+    const change = (path: string, payload: object, auth = local) =>
+      app.inject({ method: "PUT", url: path, headers: auth, payload });
+    expect((await change(installation, block)).statusCode).toBe(403);
+    expect((await change(url, { ...block, reason: " " })).statusCode).toBe(400);
+    expect(
+      (await change(url, { ...block, target: "http://peer.example/users/ada" }))
+        .statusCode,
+    ).toBe(400);
+    const results = await Promise.all([change(url, block), change(url, block)]);
+    expect(results.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+    const first = results.find((r) => r.statusCode === 200)!.json();
+    expect(first.active).toMatchObject([
+      { scope: "workspace", target: block.target },
+    ]);
+    expect(
+      (
+        await app.inject({ url: `${other.base}/federation/blocks`, headers })
+      ).json().active,
+    ).toEqual([]);
+    const domain = {
+      ...block,
+      kind: "domain",
+      target: "PEER.example",
+      reason: "Private report",
+    };
+    const global = (await change(installation, domain, headers)).json();
+    expect(global.history).toMatchObject([
+      {
+        target: "peer.example",
+        reason: domain.reason,
+        actorId: expect.any(String),
+        at: expect.any(String),
+        blocked: true,
+      },
+    ]);
+    const undo = {
+      ...block,
+      blocked: false,
+      previous: first.version,
+      reason: "Reviewed",
+    };
+    expect((await change(url, undo)).statusCode).toBe(409);
+    const current = await app.inject({ url, headers: local });
+    expect(current.body).not.toContain(domain.reason);
+    const restored = (
+      await change(url, { ...undo, previous: current.json().version })
+    ).json();
+    expect(restored.active).toEqual([
+      { scope: "installation", kind: "domain", target: "peer.example" },
+    ]);
+    expect(restored.history).toMatchObject([
+      { blocked: false, reason: "Reviewed" },
+      { blocked: true, reason: "Spam" },
+    ]);
+    expect(
+      (
+        await change(url, {
+          ...domain,
+          blocked: false,
+          previous: restored.version,
+        })
+      ).statusCode,
+    ).toBe(409);
+    expect(
+      (
+        await change(
+          installation,
+          { ...domain, blocked: false, previous: global.version },
+          headers,
+        )
+      ).json().active,
+    ).toEqual([]);
+    const final = (await app.inject({ url, headers: local })).json();
+    expect(final.active).toEqual([]);
+    expect(
+      (
+        await app.inject({
+          method: "PATCH",
+          url: `${base}/members/${membership.json().id}`,
+          headers,
+          payload: { roles: ["viewer"], expectedRoles: ["admin"] },
+        })
+      ).statusCode,
+    ).toBe(200);
+    expect(
+      (await change(url, { ...block, previous: final.version })).statusCode,
+    ).toBe(403);
+    expect((await app.inject({ url, headers: local })).statusCode).toBe(403);
+  });
+
+  test("signed actor reads honor both block scopes and bind the signature to the external host", async () => {
+    const webOrigin = "https://social.example.test";
+    const actor = "https://peer.example/users/ada";
+    const { privateKey, publicKey } = generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+    });
+    const key = {
+      owner: actor,
+      id: `${actor}#main-key`,
+      publicKeyPem: publicKey.export({ type: "spki", format: "pem" }),
+    };
+    const fetchPeer = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (url, init) => {
+        expect(url).toBe(actor);
+        expect(init?.redirect).toBe("error");
+        return Response.json({ id: actor, type: "Person", publicKey: key });
+      });
+    onTestFinished(() => {
+      fetchPeer.mockRestore();
+    });
+    const server = await createApp({
+      databaseUrl: databaseUrl!,
+      webOrigin,
+      cookieSecure: true,
+      logger: false,
+      repositoryEncryptionKey: Buffer.alloc(32, 7).toString("base64"),
+      federation: {
+        enabled: true,
+        trustedProxy: "127.0.0.1",
+        lookup: async (host) => [
+          {
+            address: host === "peer.example" ? "93.184.216.34" : "10.0.0.1",
+            family: 4,
+          },
+        ],
+      },
+    });
+    onTestFinished(async () => server.close());
+    const proxy = { host: "social.example.test", "x-forwarded-proto": "https" };
+    async function enable(handle: string) {
+      const { preview, publish, story, headers, base, workspaceId } =
+        await publicationFixture(handle);
+      const selection = [story.id];
+      const approval = (await preview({ selection })).json().fingerprint;
+      expect(
+        (await publish({ selection, approval, confirm: true })).statusCode,
+      ).toBe(200);
+      expect(
+        (
+          await server.inject({
+            method: "PUT",
+            url: `${base}/federation`,
+            headers: { ...proxy, cookie: headers.cookie, origin: webOrigin },
+            payload: { handle, enabled: true, previous: null },
+          })
+        ).statusCode,
+      ).toBe(200);
+      return { headers, base, path: `/api/federation/actors/${workspaceId}` };
+    }
+    const first = await enable("roads");
+    const second = await enable("trails");
+    function read(url: string, host = proxy.host, owner = actor) {
+      const date = new Date().toUTCString();
+      const accept = "application/activity+json";
+      const message = `(request-target): get ${url}\naccept: ${accept}\nhost: ${host}\ndate: ${date}`;
+      const signature = sign(
+        "sha256",
+        Buffer.from(message),
+        privateKey,
+      ).toString("base64");
+      return server.inject({
+        url,
+        headers: {
+          ...proxy,
+          date,
+          accept,
+          signature: `keyId="${owner}#main-key",algorithm="rsa-sha256",headers="(request-target) accept host date",signature="${signature}"`,
+        },
+      });
+    }
+    expect(
+      (await read(first.path, proxy.host, "https://internal.example/user"))
+        .statusCode,
+    ).toBe(403);
+    expect(fetchPeer).not.toHaveBeenCalled();
+    expect((await read(first.path, "forged.example")).statusCode).toBe(403);
+    fetchPeer.mockResolvedValueOnce(
+      Response.redirect("https://127.0.0.1/private"),
+    );
+    expect((await read(first.path)).statusCode).toBe(403);
+    fetchPeer.mockResolvedValueOnce(
+      Response.json({
+        id: actor,
+        type: "Person",
+        publicKey: { ...key, owner: "https://victim.example" },
+      }),
+    );
+    expect((await read(first.path)).statusCode).toBe(403);
+    fetchPeer.mockResolvedValueOnce(new Response("x".repeat(131073)));
+    expect((await read(first.path)).statusCode).toBe(403);
+    expect((await read(first.path)).statusCode).toBe(200);
+    const url = `${first.base}/federation/blocks`;
+    const installation = "/api/admin/federation/blocks";
+    async function update(path: string, blocked: boolean) {
+      const { headers } = first;
+      const previous = (await app.inject({ url: path, headers })).json()
+        .version;
+      const target =
+        path === installation
+          ? { kind: "domain", target: "peer.example" }
+          : { kind: "actor", target: actor };
+      expect(
+        (
+          await app.inject({
+            method: "PUT",
+            url: path,
+            headers,
+            payload: { ...target, previous, blocked, reason: "Review" },
+          })
+        ).statusCode,
+      ).toBe(200);
+    }
+    await update(url, true);
+    expect((await read(first.path)).statusCode).toBe(403);
+    expect((await read(second.path)).statusCode).toBe(200);
+    await update(installation, true);
+    await update(url, false);
+    fetchPeer.mockClear();
+    expect((await read(first.path)).statusCode).toBe(403);
+    expect((await read(second.path)).statusCode).toBe(403);
+    expect(fetchPeer).not.toHaveBeenCalled();
+    await update(installation, false);
+    expect((await read(first.path)).statusCode).toBe(200);
+  });
 
   test("federation requires both approvals and a public revision behind the trusted proxy", async () => {
     const { preview, publish, story, headers, base, workspaceId } =

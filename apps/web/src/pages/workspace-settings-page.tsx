@@ -8,6 +8,7 @@ import {
 } from "@werkli/contracts";
 import * as werkli from "@/api/generated/werkli";
 import { SuggestionReviews } from "./suggestion-reviews";
+import { FederationBlocks } from "./federation-blocks";
 import { useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -693,6 +694,14 @@ export function WorkspaceSettingsPage({
               workspaceId={workspaceId}
             />
             <FederationSection key={workspaceId} workspaceId={workspaceId} />
+            {session.data && !session.data.impersonation && (
+              <SettingsSection
+                title="Fediverse blocks"
+                description="Block a remote actor or an exact domain in this workspace. Only an installation administrator can remove an installation block."
+              >
+                <FederationBlocks key={workspaceId} workspaceId={workspaceId} />
+              </SettingsSection>
+            )}
           </>
         ) : null}
 

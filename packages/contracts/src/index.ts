@@ -1532,6 +1532,34 @@ export const publicProjectSchema = z.object({
   revision: idSchema,
   url: z.string(),
 });
+const federationBlock = z.object({
+  kind: z.enum(["actor", "domain"]),
+  target: z.string().trim().min(1).max(2048),
+});
+export const changeFederationBlockSchema = z.strictObject({
+  ...federationBlock.shape,
+  blocked: z.boolean(),
+  previous: z.number().int().nonnegative(),
+  reason: z.string().trim().min(1).max(500),
+});
+export const federationBlocksSchema = z.object({
+  version: z.number().int().nonnegative(),
+  active: z.array(
+    federationBlock.extend({
+      scope: z.enum(["workspace", "installation"]),
+    }),
+  ),
+  history: z.array(
+    federationBlock.extend({
+      actorId: idSchema.nullable(),
+      name: z.string().nullable(),
+      reason: z.string(),
+      blocked: z.boolean(),
+      at: z.string(),
+    }),
+  ),
+});
+
 export const federationStatusSchema = z.object({
   operatorEnabled: z.boolean(),
   originReady: z.boolean(),

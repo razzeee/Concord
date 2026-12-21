@@ -21,6 +21,9 @@ import { idSchema } from "@werkli/contracts";
 import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { visibleProject } from "./public-projects.js";
+import type { SafeExternalUrlOptions } from "@werkli/git";
+import { verifyPeer } from "./federation-peer.js";
+import { peerBlocked } from "./federation-blocks.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 
@@ -45,13 +48,18 @@ export async function workspaceIsPublic(
 
 export function federationSettings(
   origin: string,
-  config?: { enabled: boolean; trustedProxy: string | undefined },
+  config?: {
+    enabled: boolean;
+    trustedProxy: string | undefined;
+    lookup?: SafeExternalUrlOptions["lookup"];
+  },
 ) {
   const url = URL.parse(origin);
   const domain = url?.host ?? null;
   const proxy = config?.trustedProxy;
   return {
     origin,
+    lookup: config?.lookup,
     domain,
     operatorEnabled: config?.enabled === true,
     originReady:
@@ -168,6 +176,24 @@ export function registerDiscovery(
       { contextData: undefined },
     );
     if (!response.ok) return reply.code(response.status).send();
+    if (
+      request.headers.signature !== undefined ||
+      request.headers["signature-input"] !== undefined ||
+      request.headers.authorization !== undefined
+    ) {
+      const { identifier } = request.params as { identifier?: string };
+      if (!identifier || request.method !== "GET")
+        return reply.code(401).send();
+      const blocked = (actor: string) => peerBlocked(db, identifier, actor);
+      const actor = await verifyPeer(
+        settings.origin,
+        request.url,
+        request.headers,
+        settings.lookup,
+        blocked,
+      );
+      if (!actor || (await blocked(actor))) return reply.code(403).send();
+    }
     return reply
       .type(response.headers.get("content-type")!)
       .send(await response.text());
@@ -175,7 +201,10 @@ export function registerDiscovery(
   app.get("/.well-known/webfinger", { schema: { hide: true } }, discover);
   app.get(
     "/api/federation/actors/:identifier",
-    { schema: { hide: true } },
+    {
+      schema: { hide: true },
+      config: { rateLimit: { max: 60, timeWindow: "1 minute" } },
+    },
     discover,
   );
 }

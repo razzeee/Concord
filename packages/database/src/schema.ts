@@ -478,6 +478,19 @@ export const workspaces = pgTable(
   ],
 );
 
+export const federationBlocks = pgTable(
+  "federation_blocks",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    workspaceId: uuid("workspace_id").references(() => workspaces.id, {
+      onDelete: "cascade",
+    }),
+    kind: text("kind").$type<"actor" | "domain">().notNull(),
+    target: text("target").notNull(),
+  },
+  (t) => [unique().on(t.workspaceId, t.kind, t.target).nullsNotDistinct()],
+);
+
 export const federationHandles = pgTable("federation_handles", {
   handle: text("handle").primaryKey(),
   origin: text("origin").notNull(),
@@ -920,6 +933,11 @@ export const auditEvents = pgTable(
   },
   (table) => [
     index("audit_workspace_created_idx").on(table.workspaceId, table.createdAt),
+    index("audit_federation_blocks_idx")
+      .on(table.targetType, table.workspaceId, table.id)
+      .where(
+        sql`${table.targetType} in ('workspace_federation_block', 'installation_federation_block')`,
+      ),
   ],
 );
 

@@ -13,6 +13,8 @@ test("an admin previews, publishes and withdraws a Story", async ({
     url: "/api/public/stories/checkout",
   };
   let published = false;
+  let blocked = false;
+  let blockVersion = 0;
   let identity: {
     enabled: boolean;
     handle: string | null;
@@ -58,6 +60,30 @@ test("an admin previews, publishes and withdraws a Story", async ({
     if (!path.startsWith("/api/")) return route.continue();
     if (path === `${base}/events`)
       return route.fulfill({ contentType: "text/event-stream", body: "" });
+    if (path === `${base}/federation/blocks`) {
+      const target = "https://peer.example/users/ada";
+      if (request.method() === "PUT") {
+        expect(request.postDataJSON()).toEqual({
+          kind: "actor",
+          target,
+          previous: blockVersion,
+          blocked: !blocked,
+          reason: blocked ? "Reviewed" : "Spam",
+        });
+        blocked = !blocked;
+        blockVersion++;
+      }
+      return route.fulfill({
+        json: {
+          version: blockVersion,
+          active: [
+            { scope: "installation", kind: "domain", target: "peer.example" },
+            ...(blocked ? [{ scope: "workspace", kind: "actor", target }] : []),
+          ],
+          history: [],
+        },
+      });
+    }
     if (path === `${base}/federation`) {
       if (request.method() === "PUT") {
         const change = request.postDataJSON();
@@ -377,6 +403,18 @@ test("an admin previews, publishes and withdraws a Story", async ({
   const handle = page.getByLabel("Workspace handle");
   await handle.fill("billing");
   await handle.press("Enter");
+  const blocks = page.getByRole("region", { name: "Workspace blocks" });
+  await expect(blocks.getByText("Installation: peer.example")).toBeVisible();
+  await blocks.getByLabel("Actor URL").fill("https://peer.example/users/ada");
+  const reason = blocks.getByLabel("Reason");
+  await reason.fill("Spam");
+  await reason.press("Enter");
+  await blocks.getByRole("button", { name: "Unblock" }).click();
+  await expect(reason).toHaveValue("");
+  await reason.fill("Reviewed");
+  await blocks.getByRole("button", { name: "Confirm unblock" }).click();
+  await expect(blocks.getByRole("button", { name: "Unblock" })).toHaveCount(0);
+  await expect(blocks.getByText("Installation: peer.example")).toBeVisible();
   await expect(
     page.getByText("@billing@social.example.test", { exact: true }),
   ).toBeVisible();

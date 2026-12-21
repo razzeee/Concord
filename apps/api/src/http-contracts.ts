@@ -493,6 +493,12 @@ export const publicContracts: Record<string, HttpContract> = {
     c.moderateDiscussionSchema,
   ),
   "POST /api/reports": response(204, z.null(), c.submitReportSchema),
+  "GET /api/admin/federation/blocks": read(c.federationBlocksSchema),
+  "PUT /api/admin/federation/blocks": response(
+    200,
+    c.federationBlocksSchema,
+    c.changeFederationBlockSchema,
+  ),
   "GET /api/admin/reports": read(z.array(c.abuseReportSchema)),
   "GET /api/admin/suspensions": read(z.array(c.moderationScopeSchema)),
   "POST /api/admin/suspensions": response(
@@ -768,6 +774,12 @@ export const workspaceContracts: Record<string, HttpContract> = {
   ),
   "DELETE /public-project/:revision": noContent,
   "GET /public-stories": read(z.array(c.publicStorySchema)),
+  "GET /federation/blocks": read(c.federationBlocksSchema),
+  "PUT /federation/blocks": response(
+    200,
+    c.federationBlocksSchema,
+    c.changeFederationBlockSchema,
+  ),
   "GET /federation": read(c.federationStatusSchema),
   "PUT /federation": response(
     200,

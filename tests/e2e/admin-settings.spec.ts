@@ -95,6 +95,61 @@ test("private abuse reports require reasons from both participants", async ({
   await expect(uphold).toHaveCount(0);
 });
 
+test("operators block and restore a domain from Reports", async ({ page }) => {
+  const user = await mockSession(page, true);
+  await page.route("**/api/admin/reports", (route) =>
+    route.fulfill({ json: [] }),
+  );
+  let version = 0;
+  const target = "peer.example";
+  await page.route("**/api/admin/federation/blocks", (route) => {
+    if (route.request().method() === "PUT") {
+      expect(route.request().postDataJSON()).toEqual({
+        kind: "domain",
+        target,
+        previous: version,
+        blocked: version === 0,
+        reason: version ? "Reviewed" : "Spam",
+      });
+      version++;
+    }
+    return route.fulfill({
+      json: {
+        version,
+        active:
+          version === 1
+            ? [{ scope: "installation", kind: "domain", target }]
+            : [],
+        history: version
+          ? [
+              {
+                kind: "domain",
+                target,
+                actorId: user.id,
+                name: user.name,
+                blocked: version === 1,
+                reason: version === 1 ? "Spam" : "Reviewed",
+                at: new Date().toISOString(),
+              },
+            ]
+          : [],
+      },
+    });
+  });
+  await page.goto("/admin/reports");
+  await page.getByText("Installation blocks", { exact: true }).click();
+  await page.getByLabel("Domain", { exact: true }).check();
+  await page.getByLabel("Domain name").fill(target);
+  await page.getByLabel("Reason").fill("Spam");
+  await page.getByRole("button", { name: "Block domain" }).click();
+  await page.getByText("Recent changes").click();
+  await expect(page.getByText(/Ada blocked peer.example/)).toBeVisible();
+  await page.getByRole("button", { name: "Unblock" }).click();
+  await page.getByLabel("Reason").fill("Reviewed");
+  await page.getByRole("button", { name: "Confirm unblock" }).click();
+  await expect(page.getByText(/Ada unblocked peer.example/)).toBeVisible();
+});
+
 test("administrators suspend and restore a workspace from Reports", async ({
   page,
 }, info) => {

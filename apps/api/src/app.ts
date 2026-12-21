@@ -16,7 +16,11 @@ import {
   reserveSigningKey,
   workspaceIsPublic,
 } from "./federation.js";
-import { changeFederationSchema } from "@werkli/contracts";
+import {
+  changeFederationSchema,
+  changeFederationBlockSchema,
+} from "@werkli/contracts";
+import { blockStatus, blockTarget, changeBlock } from "./federation-blocks.js";
 import { federationHandles } from "@werkli/database";
 import { visibleWorkspaceAnalysisSessions } from "./analysis-session-visibility.js";
 import { generateModelText } from "@werkli/agents/pi-durable";
@@ -440,7 +444,7 @@ export type AppOptions = {
   commandArtifacts?: CommandArtifactStore | undefined;
   browserRunnerReady?: () => Promise<boolean>;
   webOrigin: string;
-  federation?: { enabled: boolean; trustedProxy: string | undefined };
+  federation?: Parameters<typeof federationSettings>[1];
   publicApiUrl?: string;
   provisioningEnabled?: boolean;
   allowDeterministicFallback?: boolean;
@@ -792,6 +796,7 @@ export async function createApp(options: AppOptions) {
         routeUrl.startsWith("/api/discussions/") ||
         (!isRead && routeUrl.startsWith("/api/account/")) ||
         routeUrl.endsWith("/git-forge/personal") ||
+        routeUrl.endsWith("/federation/blocks") ||
         (!isRead && routeUrl.endsWith("/federation")) ||
         routeUrl.endsWith("/schedules/:scheduleId/webhook") ||
         (!isRead &&
@@ -845,6 +850,7 @@ export async function createApp(options: AppOptions) {
 
     app.setErrorHandler((error, request, reply) => {
       const privateParticipation =
+        request.routeOptions.url?.endsWith("/federation/blocks") ||
         request.routeOptions.url ===
           "/api/workspaces/:workspaceId/federation" ||
         request.routeOptions.url === "/api/federation/actors/:identifier" ||
@@ -7413,6 +7419,90 @@ export async function createApp(options: AppOptions) {
       registerDiscovery(app, db, settings, options.repositoryEncryptionKey);
     app.get(federationPath, federationStatus);
     app.put(federationPath, federationStatus);
+    for (const workspace of [true, false]) {
+      const path = workspace
+        ? `${federationPath}/blocks`
+        : "/api/admin/federation/blocks";
+      app.get(path, moderate);
+      app.put(path, moderate);
+      async function moderate(request: FastifyRequest, reply: FastifyReply) {
+        reply.header("Cache-Control", "private, no-store");
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const workspaceId = workspace
+          ? idSchema
+              .parse((request.params as { workspaceId: string }).workspaceId)
+              .toLowerCase()
+          : null;
+        const change =
+          request.method === "PUT"
+            ? changeFederationBlockSchema.parse(request.body)
+            : null;
+        return db.transaction(async (tx) => {
+          if (workspaceId) {
+            const access = await authorizeWorkspace(
+              tx,
+              user.id,
+              workspaceId,
+              "workspace.setup",
+              { indexedRead: true, forShare: !!change },
+            );
+            if (!access.capabilities.includes("product"))
+              throw new HttpError(
+                403,
+                "federation_disabled",
+                "Federation is unavailable.",
+              );
+          } else {
+            const [current] = await tx
+              .select({ admin: users.isAdministrator })
+              .from(users)
+              .where(
+                and(
+                  eq(users.id, user.id),
+                  eq(users.suspended, false),
+                  isNull(users.deactivatedAt),
+                ),
+              )
+              .for("share");
+            if (
+              !current ||
+              decideSystemAction(current.admin, "system.operate").outcome !==
+                "allow"
+            )
+              throw new HttpError(
+                403,
+                "administrator_required",
+                "Administrator access is required.",
+              );
+          }
+          if (change) {
+            const target = blockTarget(change.kind, change.target);
+            if (!target)
+              throw new HttpError(
+                400,
+                "invalid_target",
+                "Enter an HTTPS actor URL or a domain.",
+              );
+            if (
+              !(await changeBlock(
+                tx,
+                workspaceId,
+                { ...change, target },
+                user.id,
+                request.id,
+              ))
+            )
+              throw new HttpError(
+                409,
+                "blocks_changed",
+                "Check the current blocks before trying again.",
+              );
+          }
+          return blockStatus(tx, workspaceId);
+        });
+      }
+    }
     async function federationStatus(
       request: FastifyRequest,
       reply: FastifyReply,

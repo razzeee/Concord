@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { FederationBlocks } from "./federation-blocks";
 import { Link, Navigate } from "@tanstack/react-router";
 import type { AbuseReport } from "@werkli/contracts";
 import * as werkli from "@/api/generated/werkli";
@@ -372,6 +373,7 @@ function Suspensions({ refresh }: { refresh: () => void }) {
 }
 
 export function ReportsPage() {
+  const [blocksOpen, setBlocksOpen] = useState(false);
   const [managing, setManaging] = useState(false);
   const [openOnly, setOpenOnly] = useState(false);
   useDocumentTitle("Reports");
@@ -404,6 +406,18 @@ export function ReportsPage() {
         </Button>
       </div>
       {managing && <Suspensions refresh={() => void reports.refetch()} />}
+      <details
+        className="my-4 max-w-2xl text-sm"
+        onToggle={(event) => setBlocksOpen(event.currentTarget.open)}
+      >
+        <summary className="cursor-pointer font-medium">
+          Installation blocks
+        </summary>
+        <p className="my-3 text-muted-foreground">
+          Block a remote actor or an exact domain across all workspaces.
+        </p>
+        {blocksOpen && <FederationBlocks />}
+      </details>
       <p className="mt-2 text-sm text-muted-foreground">
         Decisions close reports. They do not change access or remove content.
       </p>
