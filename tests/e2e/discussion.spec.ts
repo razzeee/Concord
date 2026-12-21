@@ -144,6 +144,7 @@ test("review remote replies separately and report a published reply privately", 
     await tab.route("**/api/**", (route) => {
       const request = route.request();
       const path = new URL(request.url()).pathname;
+      if (!path.startsWith("/api/")) return route.continue();
       if (path === "/api/session")
         return route.fulfill({
           json: {
