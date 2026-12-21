@@ -27,6 +27,7 @@ import {
   changePersonalIdentitySchema,
   workspaceLookupSchema,
   changeFollowingSchema,
+  sendRemoteReplySchema,
 } from "@werkli/contracts";
 import {
   blockStatus,
@@ -41,9 +42,11 @@ import {
   federationConsents,
   remoteWorkspaceFollows as follows,
   remoteStories,
+  remoteReplies,
   workspaceFollows,
 } from "@werkli/database";
 import { resolveWorkspace } from "./remote-workspaces.js";
+import { queueReply, thread as homeThread } from "./home-replies.js";
 import { visibleWorkspaceAnalysisSessions } from "./analysis-session-visibility.js";
 import { generateModelText } from "@werkli/agents/pi-durable";
 import { contracts, discoverCatalog } from "./remote-catalog.js";
@@ -7472,6 +7475,32 @@ export async function createApp(options: AppOptions) {
         options.repositoryEncryptionKey,
       );
     const followingPath = "/api/account/federation/following";
+    app.post(
+      "/api/account/federation/replies",
+      { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } },
+      async (request, reply) => {
+        reply.header("Cache-Control", "private, no-store");
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const input = sendRemoteReplySchema.parse(request.body);
+        const status =
+          settings.operatorEnabled &&
+          settings.originReady &&
+          settings.trusted(request)
+            ? await db.transaction(async (tx) => {
+                await lockAccount(tx, request, user.id);
+                return queueReply(tx, user.id, settings.origin, input);
+              })
+            : 403;
+        if (status !== 200)
+          throw new HttpError(
+            status,
+            "reply_unavailable",
+            "Check your personal identity and refresh the discussion.",
+          );
+        return { id: input.id };
+      },
+    );
     app.get(followingPath, following);
     app.put(
       followingPath,
@@ -7500,7 +7529,7 @@ export async function createApp(options: AppOptions) {
             },
             status: follows.status,
             delivery: follows.delivery,
-            stories: sql`coalesce((select jsonb_agg(${remoteStories.story} order by ${remoteStories.version} desc, ${remoteStories.objectUri})
+            stories: sql`coalesce((select jsonb_agg(${remoteStories.story} || ${homeThread} order by ${remoteStories.version} desc, ${remoteStories.objectUri})
               from ${remoteStories}
               where ${remoteStories.followId} = ${follows.id}
                 and ${remoteStories.userId} = ${user.id}
@@ -7743,6 +7772,21 @@ export async function createApp(options: AppOptions) {
                 "Check your current workspace choices.",
               );
           } else if (!change.enabled) {
+            await tx
+              .update(remoteReplies)
+              .set({ delivery: "failed" })
+              .where(
+                and(
+                  eq(remoteReplies.delivery, "queued"),
+                  inArray(
+                    remoteReplies.followId,
+                    tx
+                      .select({ id: follows.id })
+                      .from(follows)
+                      .where(eq(follows.userId, user.id)),
+                  ),
+                ),
+              );
             await tx
               .update(follows)
               .set({ delivery: "failed" })

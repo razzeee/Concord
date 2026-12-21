@@ -4,10 +4,12 @@
  * Werkli API
  * OpenAPI spec version: 1.0
  */
+import type { GetApiAccountFederationFollowing200ItemStoriesItemRepliesItem } from './getApiAccountFederationFollowing200ItemStoriesItemRepliesItem';
 
 export type GetApiAccountFederationFollowing200ItemStoriesItem = {
   objectUri: string;
   title: string;
   summary: string;
   permalink: string;
+  replies: GetApiAccountFederationFollowing200ItemStoriesItemRepliesItem[];
 };

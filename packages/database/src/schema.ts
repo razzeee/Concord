@@ -540,6 +540,39 @@ export const remoteStories = pgTable(
   ],
 );
 
+export const remoteReplies = pgTable(
+  "remote_story_replies",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    followId: uuid("follow_id")
+      .notNull()
+      .references(() => remoteWorkspaceFollows.id, { onDelete: "cascade" }),
+    storyUri: text("story_uri").notNull(),
+    objectUri: text("object_uri").notNull(),
+    activity: text("activity").notNull(),
+    parent: text("parent").notNull(),
+    author: text("author").notNull(),
+    content: text("content").notNull(),
+    mentioned: boolean("mentioned").default(false).notNull(),
+    delivery: text("delivery").$type<"queued" | "failed" | "sent">(),
+    attempt: uuid("attempt"),
+    availableAt: timestamp("available_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .default(sql`clock_timestamp()`)
+      .notNull(),
+  },
+  (t) => [
+    uniqueIndex("remote_reply_object").on(t.followId, t.objectUri),
+    uniqueIndex("remote_reply_activity").on(t.followId, t.activity),
+    index("remote_reply_thread").on(t.followId, t.storyUri, t.createdAt),
+    index("queued_remote_replies")
+      .on(t.availableAt)
+      .where(sql`${t.delivery} = 'queued'`),
+  ],
+);
+
 export const remoteStoryActivities = pgTable(
   "remote_story_activities",
   {

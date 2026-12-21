@@ -6,7 +6,7 @@ import {
   remoteStoryActivities,
 } from "@werkli/database";
 import { and, eq, isNotNull, lt } from "drizzle-orm";
-import { parseFragment } from "parse5";
+import { type DefaultTreeAdapterMap, parseFragment } from "parse5";
 import { z } from "zod";
 import { publicStoryRevisionPath } from "./public-pages.js";
 
@@ -54,18 +54,21 @@ function summary(content: string) {
   );
   const paragraph = paragraphs[1];
   if (!paragraph || !("childNodes" in paragraph)) return null;
-  const nodes = [...paragraph.childNodes].reverse();
+  return Array.from(plainText(paragraph.childNodes)).slice(0, 280).join("");
+}
+
+export function plainText(children: DefaultTreeAdapterMap["childNode"][]) {
+  const nodes = [...children].reverse();
   let text = "";
   while (nodes.length) {
     const node = nodes.pop()!;
     if ("value" in node) text += node.value;
-    if (
-      "tagName" in node &&
-      ["strong", "em", "b", "i", "a", "span"].includes(node.tagName)
-    )
+    if (!("tagName" in node)) continue;
+    if (node.tagName === "br" || node.tagName === "p") text += "\n";
+    if (["p", "strong", "em", "b", "i", "a", "span"].includes(node.tagName))
       nodes.push(...[...node.childNodes].reverse());
   }
-  return Array.from(text.trim()).slice(0, 280).join("");
+  return text.trim();
 }
 
 type Database = ReturnType<typeof createDatabase>["db"];

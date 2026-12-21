@@ -12,6 +12,7 @@ import { peerBlocked } from "./federation-blocks.js";
 import { verifyPeer } from "./federation-peer.js";
 import type { federationSettings } from "./federation.js";
 import { receiveStory, storyActivity } from "./remote-stories.js";
+import { answerActivity, receiveAnswer } from "./home-replies.js";
 
 const uri = z.string().max(2048).url();
 const acknowledgement = z.object({
@@ -63,7 +64,17 @@ export async function registerPersonalInbox(
         } catch {
           return reply.code(400).send();
         }
-        const parsed = z.union([acknowledgement, storyActivity]).safeParse(raw);
+        const parsed = z
+          .union([
+            acknowledgement,
+            storyActivity,
+            answerActivity.transform((answer) => ({
+              actor: answer.actor,
+              id: answer.id,
+              answer,
+            })),
+          ])
+          .safeParse(raw);
         if (!parsed.success) return reply.code(400).send();
         const activity = parsed.data;
         const { actor, id } = activity;
@@ -95,6 +106,8 @@ export async function registerPersonalInbox(
                 eq(handles.origin, settings.origin),
                 eq(handles.enabled, true),
                 isNull(users.deactivatedAt),
+                isNull(users.deletedAt),
+                eq(users.suspended, false),
               ),
             )
             .for("share");
@@ -103,6 +116,15 @@ export async function registerPersonalInbox(
             sql`select pg_advisory_xact_lock_shared(hashtext('federation_blocks'))`,
           );
           if (await peerBlocked(tx, null, actor)) return 403;
+          if ("answer" in activity)
+            return peer.type === "Person"
+              ? receiveAnswer(
+                  tx,
+                  owner.id,
+                  settings.origin + path,
+                  activity.answer,
+                )
+              : 403;
           if (
             activity.type === "Create" ||
             activity.type === "Update" ||

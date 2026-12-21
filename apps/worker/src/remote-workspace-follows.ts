@@ -4,6 +4,8 @@ import { passphrase } from "@werkli/auth/federation";
 import {
   type createDatabase,
   remoteWorkspaceFollows as follows,
+  remoteReplies as replies,
+  remoteStories as stories,
   federationHandles as handles,
   federationBlocks as blocks,
   users,
@@ -12,7 +14,7 @@ import {
   fetchPinnedExternalUrl,
   type SafeExternalUrlOptions,
 } from "@werkli/git";
-import { and, eq, isNull, lte, or, sql } from "drizzle-orm";
+import { and, eq, isNull, isNotNull, lte, or, sql } from "drizzle-orm";
 
 export type FollowDeliveryOptions = {
   origin: string;
@@ -39,21 +41,48 @@ export async function deliverRemoteFollow(
       .orderBy(follows.availableAt)
       .limit(1)
       .for("update", { skipLocked: true });
-    if (!row) return;
+    if (!row) {
+      const [next] = await tx
+        .select({ reply: replies, follow: follows })
+        .from(replies)
+        .innerJoin(follows, eq(follows.id, replies.followId))
+        .where(
+          and(
+            eq(replies.delivery, "queued"),
+            lte(replies.availableAt, sql`now()`),
+          ),
+        )
+        .orderBy(replies.availableAt)
+        .limit(1)
+        .for("update", { skipLocked: true });
+      if (!next) return;
+      await tx
+        .update(replies)
+        .set({ attempt, availableAt: sql`now()+interval '30 seconds'` })
+        .where(eq(replies.id, next.reply.id));
+      return next;
+    }
     await tx
       .update(follows)
       .set({ attempt, availableAt: sql`now()+interval '30 seconds'` })
       .where(eq(follows.id, row.id));
-    return row;
+    return { follow: row, reply: null };
   });
   if (!claim) return;
-  const owned = and(
-    eq(follows.id, claim.id),
-    eq(follows.attempt, attempt),
-    eq(follows.delivery, "queued"),
-  );
+  const { follow: destination, reply } = claim;
+  const owned = reply
+    ? and(
+        eq(replies.id, reply.id),
+        eq(replies.attempt, attempt),
+        eq(replies.delivery, "queued"),
+      )
+    : and(
+        eq(follows.id, destination.id),
+        eq(follows.attempt, attempt),
+        eq(follows.delivery, "queued"),
+      );
   async function send() {
-    const { actor, inbox, userId, status, id } = claim!;
+    const { actor, inbox, userId, status, id } = destination;
     if (
       new URL(origin).protocol !== "https:" ||
       new URL(actor).origin !== new URL(inbox).origin ||
@@ -73,6 +102,8 @@ export async function deliverRemoteFollow(
           eq(handles.origin, origin),
           eq(handles.enabled, true),
           isNull(users.deactivatedAt),
+          isNull(users.deletedAt),
+          eq(users.suspended, false),
         ),
       );
     if (!identity?.person) return false;
@@ -86,11 +117,57 @@ export async function deliverRemoteFollow(
       object: actor,
       to: [actor],
     };
-    const body = JSON.stringify(
+    let body = JSON.stringify(
       status === "unfollowed"
         ? { ...follow, id: `${follow.id}/undo`, type: "Undo", object: follow }
         : follow,
     );
+    let recipient = actor;
+    if (reply) {
+      if (reply.author !== person) return false;
+      if (reply.parent !== reply.storyUri) {
+        const [parent] = await db
+          .select()
+          .from(replies)
+          .where(
+            and(
+              eq(replies.followId, id),
+              eq(replies.storyUri, reply.storyUri),
+              eq(replies.objectUri, reply.parent),
+            ),
+          );
+        if (!parent) return false;
+        if (parent.author !== person) recipient = parent.author;
+      }
+      const to = [
+        ...new Set([
+          "https://www.w3.org/ns/activitystreams#Public",
+          actor,
+          recipient,
+        ]),
+      ];
+      const text = reply.content
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;");
+      body = JSON.stringify({
+        "@context": follow["@context"],
+        type: "Create",
+        id: reply.activity,
+        actor: person,
+        to,
+        object: {
+          type: "Note",
+          id: reply.objectUri,
+          attributedTo: person,
+          to,
+          inReplyTo: reply.parent,
+          content: `<p>${text}</p>`,
+          published: reply.createdAt.toISOString(),
+          tag: [{ type: "Mention", href: recipient }],
+        },
+      });
+    }
     const key = createPrivateKey({
       key: identity.key,
       passphrase: passphrase(secret, identifier),
@@ -117,7 +194,11 @@ export async function deliverRemoteFollow(
           or(
             and(
               eq(blocks.kind, "actor"),
-              or(eq(blocks.target, actor), eq(blocks.target, inbox)),
+              or(
+                eq(blocks.target, actor),
+                eq(blocks.target, inbox),
+                eq(blocks.target, recipient),
+              ),
             ),
             and(
               eq(blocks.kind, "domain"),
@@ -128,10 +209,30 @@ export async function deliverRemoteFollow(
       )
       .limit(1);
     if (blocked) return false;
-    const [active] = await db
-      .select({ id: follows.id })
-      .from(follows)
-      .where(owned);
+    const [active] = reply
+      ? await db
+          .select({ id: replies.id })
+          .from(replies)
+          .innerJoin(follows, eq(follows.id, replies.followId))
+          .innerJoin(
+            stories,
+            and(
+              eq(stories.followId, follows.id),
+              eq(stories.objectUri, replies.storyUri),
+            ),
+          )
+          .innerJoin(handles, eq(handles.userId, follows.userId))
+          .where(
+            and(
+              owned,
+              eq(handles.enabled, true),
+              eq(handles.personalActorId, identity.person),
+              eq(follows.current, true),
+              eq(follows.status, "accepted"),
+              isNotNull(stories.story),
+            ),
+          )
+      : await db.select({ id: follows.id }).from(follows).where(owned);
     if (!active) return false;
     const response = await fetchPinnedExternalUrl(
       inbox,
@@ -147,6 +248,13 @@ export async function deliverRemoteFollow(
     return response.ok && !response.redirected;
   }
   const sent = await send().catch(() => false);
+  if (reply) {
+    await db
+      .update(replies)
+      .set({ delivery: sent ? "sent" : "failed" })
+      .where(owned);
+    return;
+  }
   await db
     .update(follows)
     .set({ delivery: sent ? "sent" : "failed", changedAt: new Date() })

@@ -210,6 +210,8 @@ import type {
   PostApiAccountDeleteBody,
   PostApiAccountFederationFollowing200,
   PostApiAccountFederationFollowingBody,
+  PostApiAccountFederationReplies200,
+  PostApiAccountFederationRepliesBody,
   PostApiAccountGithubLink200,
   PostApiAccountGithubLinkBody,
   PostApiAccountGithubUnlinkBody,
@@ -21743,6 +21745,74 @@ export function useGetApiPublicStoriesStoryIdRevisionAttachmentsIndex<TData = Aw
 
 
 
+
+export const getPostApiAccountFederationRepliesUrl = () => {
+
+
+
+
+  return `/api/account/federation/replies`
+}
+
+export const postApiAccountFederationReplies = async (postApiAccountFederationRepliesBody: PostApiAccountFederationRepliesBody, options?: Parameters<typeof werkliFetch>[1]): Promise<PostApiAccountFederationReplies200> => {
+
+  return werkliFetch<PostApiAccountFederationReplies200>(getPostApiAccountFederationRepliesUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiAccountFederationRepliesBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiAccountFederationRepliesMutationKey = () => ['postApiAccountFederationReplies'] as const;
+
+export const getPostApiAccountFederationRepliesMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAccountFederationReplies>>, TError,PostApiAccountFederationRepliesMutationVariables, TContext>, request?: SecondParameter<typeof werkliFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiAccountFederationReplies>>, TError,PostApiAccountFederationRepliesMutationVariables, TContext> => {
+
+const mutationKey = getPostApiAccountFederationRepliesMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiAccountFederationReplies>>, PostApiAccountFederationRepliesMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  postApiAccountFederationReplies(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiAccountFederationRepliesMutationResult = NonNullable<Awaited<ReturnType<typeof postApiAccountFederationReplies>>>
+    export type PostApiAccountFederationRepliesMutationBody = PostApiAccountFederationRepliesBody
+    export type PostApiAccountFederationRepliesMutationError = ErrorType<ApiError>
+    export type PostApiAccountFederationRepliesMutationVariables = {data: PostApiAccountFederationRepliesBody}
+
+    export const usePostApiAccountFederationReplies = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAccountFederationReplies>>, TError,PostApiAccountFederationRepliesMutationVariables, TContext>, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiAccountFederationReplies>>,
+        TError,
+        PostApiAccountFederationRepliesMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiAccountFederationRepliesMutationOptions(options), queryClient);
+    }
 
 export const getGetApiAccountFederationFollowingUrl = () => {
 

@@ -8291,7 +8291,7 @@ integration("walking-skeleton API", () => {
       logger: false,
     });
 
-  function deliverFollow(domain: string, fail = false) {
+  function deliverFollow(domain: string, fail: boolean | "reject" = false) {
     return JSON.parse(
       execFileSync(
         process.execPath,
@@ -8308,6 +8308,7 @@ integration("walking-skeleton API", () => {
         globalThis.fetch=async (url,init)=>{
           sent.push({url,body:init.body,headers:Object.fromEntries(init.headers)});
           if(process.argv[1]==="fail")throw new Error("Peer disconnected");
+          if(process.argv[1]==="reject")return new Response(null,{status:403});
           return new Response(null,{status:202});
         };
         await deliverRemoteFollow(db,Buffer.alloc(32,7).toString("base64"),{
@@ -8316,7 +8317,7 @@ integration("walking-skeleton API", () => {
         await pool.end();
         console.log(JSON.stringify(sent));
       `,
-          fail ? "fail" : "ok",
+          fail === "reject" ? "reject" : fail ? "fail" : "ok",
           `https://${domain}`,
         ],
         {
@@ -8564,7 +8565,7 @@ integration("walking-skeleton API", () => {
         },
         tamper,
       );
-    const send = (activity: unknown, tamper = false) => {
+    const send = (activity: unknown, tamper = false, signer = key.id) => {
       const payload = JSON.stringify(activity);
       const digest = `SHA-256=${createHash("sha256").update(payload).digest("base64")}`;
       const date = new Date().toUTCString();
@@ -8583,7 +8584,7 @@ integration("walking-skeleton API", () => {
           date,
           digest,
           "content-type": "application/activity+json",
-          signature: `keyId="${key.id}",algorithm="rsa-sha256",headers="(request-target) host date digest",signature="${signature}"`,
+          signature: `keyId="${signer}",algorithm="rsa-sha256",headers="(request-target) host date digest",signature="${signature}"`,
         },
       });
     };
@@ -8619,7 +8620,13 @@ integration("walking-skeleton API", () => {
     expect((await send(create)).statusCode).toBe(202);
     const stories = async () => (await list(cookie))[0].stories;
     expect(await stories()).toEqual([
-      { objectUri, title: "Crossings", summary: "Walk & ride", permalink },
+      {
+        objectUri,
+        title: "Crossings",
+        summary: "Walk & ride",
+        permalink,
+        replies: [],
+      },
     ]);
     const other = {
       ...socialProxy,
@@ -8689,6 +8696,7 @@ integration("walking-skeleton API", () => {
       {
         objectUri,
         title: "Bridges",
+        replies: [],
         summary: "Walk across the river.",
         permalink: newRevision.href,
       },
@@ -8711,6 +8719,187 @@ integration("walking-skeleton API", () => {
       object: { ...note, updated: note.published },
     });
     expect(await stories()).toEqual(edited);
+    const message = {
+      followId: third.id,
+      parent: objectUri,
+      identity: `@ada@${socialDomain}`,
+      audience: "public",
+      text: "Which crossing?",
+      id: crypto.randomUUID(),
+    };
+    const reply = (payload: object, auth = headers) =>
+      server.inject({
+        method: "POST",
+        url: `${personalPath}/replies`,
+        headers: auth,
+        payload,
+      });
+    expect((await reply({ ...message, audience: "private" })).statusCode).toBe(
+      400,
+    );
+    expect(
+      (await reply({ ...message, identity: "@eve@example.test" })).statusCode,
+    ).toBe(403);
+    expect((await reply(message, other)).statusCode).toBe(403);
+    expect(
+      (await reply({ ...message, parent: `${objectUri}/fake` })).statusCode,
+    ).toBe(409);
+    expect((await reply(message)).statusCode).toBe(200);
+    expect((await reply(message)).statusCode).toBe(200);
+    const thread = async () => (await stories())[0].replies;
+    expect(await thread()).toMatchObject([
+      {
+        parent: objectUri,
+        author: person,
+        text: message.text,
+        delivery: "queued",
+      },
+    ]);
+    const [attempt] = deliver(true);
+    expect(attempt.url).toBe(inbox);
+    const signature = attempt.headers.signature;
+    expect(signature).toContain(`${person}#main-key`);
+    const profile = await server.inject({
+      url: new URL(person).pathname,
+      headers: { ...socialProxy, accept: "application/activity+json" },
+    });
+    const signed = /headers="([^"]+)"/
+      .exec(signature)![1]!
+      .split(" ")
+      .map(
+        (name) =>
+          `${name}: ${name === "(request-target)" ? "post /groups/roads/inbox" : attempt.headers[name]}`,
+      )
+      .join("\n");
+    expect(
+      verify(
+        "sha256",
+        Buffer.from(signed),
+        profile.json().publicKey.publicKeyPem,
+        Buffer.from(/signature="([^"]+)"/.exec(signature)![1]!, "base64"),
+      ),
+    ).toBe(true);
+    expect(attempt.headers.digest).toBe(
+      `SHA-256=${createHash("sha256").update(attempt.body).digest("base64")}`,
+    );
+    const posted = JSON.parse(attempt.body);
+    expect(posted).toMatchObject({
+      type: "Create",
+      actor: person,
+      to: [to, actor],
+      object: {
+        type: "Note",
+        attributedTo: person,
+        inReplyTo: objectUri,
+        to: [to, actor],
+        content: "<p>Which crossing?</p>",
+      },
+    });
+    expect(await thread()).toMatchObject([{ delivery: "failed" }]);
+    expect((await reply({ ...message, retry: true })).statusCode).toBe(200);
+    expect(deliver().map((entry: { body: string }) => entry.body)).toEqual([
+      attempt.body,
+    ]);
+    expect(await thread()).toMatchObject([{ delivery: "sent" }]);
+    const author = "https://peer.example/users/grace";
+    const answerKey = `${author}#main-key`;
+    const answer = {
+      type: "Create",
+      id: `${author}/activities/1`,
+      actor: author,
+      to: [to, person],
+      object: {
+        type: "Note",
+        id: `${author}/notes/1`,
+        attributedTo: author,
+        to: [to, person],
+        inReplyTo: posted.object.id,
+        content: "<p>The <b>east</b> crossing.</p><script>hidden</script>",
+      },
+    };
+    const receive = (value: object) => {
+      fetchPeer.mockResolvedValueOnce(
+        Response.json({
+          id: author,
+          type: "Person",
+          publicKey: { ...key, id: answerKey, owner: author },
+        }),
+      );
+      return send(value, false, answerKey);
+    };
+    for (const invalid of [
+      { ...answer.object, attributedTo: actor },
+      { ...answer.object, inReplyTo: objectUri },
+      { ...answer.object, inReplyTo: `${posted.object.id}/fake` },
+      { ...answer.object, to: [person], cc: [to] },
+      { ...answer.object, to: [to] },
+      { ...answer.object, id: `${person}/spoof` },
+    ])
+      expect(
+        (await receive({ ...answer, object: invalid })).statusCode,
+      ).toBeGreaterThanOrEqual(400);
+    expect(await thread()).toHaveLength(1);
+    expect((await receive(answer)).statusCode).toBe(202);
+    await receive(answer);
+    await receive({ ...answer, id: `${author}/activities/2` });
+    const mention = {
+      ...answer,
+      id: `${author}/activities/3`,
+      object: {
+        ...answer.object,
+        id: `${author}/notes/3`,
+        inReplyTo: answer.object.id,
+        tag: [{ type: "Mention", href: person }],
+        content: "<p>Ready &amp; open.</p>",
+      },
+    };
+    expect((await receive(mention)).statusCode).toBe(202);
+    expect(await stories()).toHaveLength(1);
+    expect(await thread()).toMatchObject([
+      { delivery: "sent" },
+      { parent: posted.object.id, author, text: "The east crossing." },
+      {
+        parent: answer.object.id,
+        author,
+        mentioned: true,
+        text: "Ready & open.",
+      },
+    ]);
+    expect(await list(other.cookie)).toEqual([]);
+    expect(deliver()).toEqual([]);
+    const nested = {
+      ...message,
+      parent: answer.object.id,
+      id: crypto.randomUUID(),
+    };
+    expect((await reply(nested)).statusCode).toBe(200);
+    const [rejected] = deliverFollow(socialDomain, "reject");
+    expect(JSON.parse(rejected.body).object).toMatchObject({
+      inReplyTo: answer.object.id,
+      to: [to, actor, author],
+    });
+    expect((await thread()).at(-1).delivery).toBe("failed");
+    expect((await reply({ ...nested, retry: true })).statusCode).toBe(200);
+    const toggle = async (enabled: boolean) => {
+      const previous = (
+        await server.inject({ url: personalPath, headers })
+      ).json().version;
+      expect(
+        (
+          await server.inject({
+            method: "PUT",
+            url: personalPath,
+            headers,
+            payload: { previous, handle: "ada", enabled },
+          })
+        ).statusCode,
+      ).toBe(200);
+    };
+    await toggle(false);
+    expect((await reply({ ...nested, retry: true })).statusCode).toBe(403);
+    await toggle(true);
+    expect(deliver()).toEqual([]);
+    expect((await thread()).at(-1).delivery).toBe("failed");
     const remove = {
       ...create,
       type: "Delete",

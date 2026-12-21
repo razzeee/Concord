@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
+import { RemoteDiscussion } from "./remote-discussion";
 
 export function RemoteWorkspaces({
   userId,
@@ -197,21 +198,28 @@ export function RemoteWorkspaces({
               )}
               {stories.length > 0 && (
                 <ul className="flex w-full min-w-0 flex-col gap-3">
-                  {stories.map(({ objectUri, title, summary, permalink }) => (
+                  {stories.map((story) => (
                     <li
-                      key={objectUri}
+                      key={story.objectUri}
                       className="border-s-2 ps-3 wrap-anywhere"
                     >
                       <a
-                        href={permalink}
+                        href={story.permalink}
                         rel="noreferrer"
                         className="font-semibold underline underline-offset-4"
                       >
-                        <bdi>{title}</bdi>
+                        <bdi>{story.title}</bdi>
                       </a>
                       <p dir="auto" className="mt-1 text-muted-foreground">
-                        {summary}
+                        {story.summary}
                       </p>
+                      <RemoteDiscussion
+                        story={story}
+                        followId={id}
+                        handle={handle}
+                        active={status === "accepted"}
+                        refresh={list.refetch}
+                      />
                     </li>
                   ))}
                 </ul>
