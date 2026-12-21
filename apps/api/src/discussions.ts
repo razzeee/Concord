@@ -374,15 +374,13 @@ export function registerDiscussions(
             }
             if (!context.recipients.size)
               context.recipients.set(context.post.actor, null);
-            await tx
-              .insert(deliveries)
-              .values(
-                [...context.recipients].map(([actor, inbox]) => ({
-                  commentId: inserted.id,
-                  actor,
-                  inbox,
-                })),
-              );
+            await tx.insert(deliveries).values(
+              [...context.recipients].map(([actor, inbox]) => ({
+                commentId: inserted.id,
+                actor,
+                inbox,
+              })),
+            );
           }
           return { status: 201, body: { approved } };
         }
