@@ -222,6 +222,7 @@ export function DocumentsPage({
     {
       query: {
         enabled: canEditDrafts,
+        refetchInterval: search.tab === "reviews" ? 5000 : false,
       },
     },
   );
@@ -371,6 +372,7 @@ export function DocumentsPage({
         {activeTab === "reviews" ? (
           <ContextReviewList
             workspaceSlug={workspaceSlug}
+            query={drafts}
             drafts={nonStoryDrafts}
             search={navigation}
           />

@@ -10822,12 +10822,12 @@ function MembersPage() {
 
 function StoryReviewList({
   workspaceId,
-  drafts,
+  query,
   reviewerId,
   search,
 }: {
   workspaceId: string;
-  drafts: ContextDraft[];
+  query: UseQueryResult<{ drafts: ContextDraft[] }>;
   reviewerId: string | undefined;
   search: ReturnType<typeof productSearch>;
 }) {
@@ -10836,7 +10836,8 @@ function StoryReviewList({
   return (
     <ContextReviewList
       workspaceSlug={workspaceSlug}
-      drafts={drafts}
+      query={query}
+      drafts={query.data?.drafts ?? []}
       search={search}
     >
       {suggestions.isLoading ? (
@@ -11263,7 +11264,7 @@ function ProductStories({
               ? session.data?.user.id
               : undefined
           }
-          drafts={allDrafts}
+          query={drafts}
           search={filters}
         />
       ) : (
