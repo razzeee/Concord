@@ -42,7 +42,12 @@ export function productSearch(search: Record<string, unknown>) {
   return {
     ...storyFilters(search),
     ...(sort && { sort }),
-    ...(search.tab === "reviews" ? { tab: "reviews" as const } : {}),
+    ...(search.tab === "reviews" || search.tab === "next"
+      ? { tab: search.tab as "reviews" | "next" }
+      : {}),
+    ...(search.tab === "next" && typeof search.goal === "string" && search.goal
+      ? { goal: search.goal }
+      : {}),
   };
 }
 
