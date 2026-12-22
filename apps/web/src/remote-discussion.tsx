@@ -84,7 +84,14 @@ export function RemoteDiscussion({
                   value={current.text}
                   disabled={send.isPending}
                   onChange={(event) =>
-                    setDraft({ ...current, text: event.target.value })
+                    setDraft({
+                      ...current,
+                      id:
+                        send.variables?.data.id === current.id
+                          ? crypto.randomUUID()
+                          : current.id,
+                      text: event.target.value,
+                    })
                   }
                 />
               </Field>

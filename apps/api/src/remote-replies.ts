@@ -20,6 +20,7 @@ import {
 } from "@werkli/database";
 import { peerBlocked } from "./federation-blocks.js";
 import { pauseStatus } from "./federation-pause.js";
+import { replyDeleted } from "./reply-tombstones.js";
 
 const audience = z.union([z.string(), z.array(z.string())]);
 const isPublic = (to: z.infer<typeof audience>) =>
@@ -117,6 +118,19 @@ export async function receiveReply(
               ),
             );
     if (current && current.remoteActor !== actor) return 403;
+    if (
+      !current &&
+      activity.type !== "Update" &&
+      (await replyDeleted(
+        tx,
+        "workspace",
+        workspaceId,
+        actor,
+        objectUri,
+        activity.type,
+      ))
+    )
+      return 202;
     if (current?.remoteDeletedAt || (!current && activity.type !== "Create"))
       return 202;
     if (!current) {
@@ -177,14 +191,20 @@ export async function receiveReply(
         and(
           eq(comments.workspaceId, workspaceId),
           eq(comments.objectUri, note.inReplyTo),
-          eq(comments.status, "approved"),
-          publicStoryVisible(),
-          availableComment(),
+          current
+            ? undefined
+            : and(
+                eq(comments.status, "approved"),
+                publicStoryVisible(),
+                availableComment(),
+              ),
         ),
       );
+    const postId = current?.postId ?? parent?.postId;
     const [post] = await tx
       .select({
         id: posts.id,
+        objectUri: posts.objectUri,
         storyId: posts.storyId,
         revision: posts.revision,
         approvedBy: posts.approvedBy,
@@ -195,9 +215,7 @@ export async function receiveReply(
       .innerJoin(users, eq(users.id, posts.approvedBy))
       .where(
         and(
-          parent?.postId
-            ? eq(posts.id, parent.postId)
-            : eq(posts.objectUri, note.inReplyTo),
+          postId ? eq(posts.id, postId) : eq(posts.objectUri, note.inReplyTo),
           eq(revisions.workspaceId, workspaceId),
           isNull(posts.retiredAt),
           isNull(users.deactivatedAt),
@@ -287,6 +305,7 @@ export async function receiveReply(
     if (current) {
       if (
         current.postId !== post.id ||
+        (!current.replyTo && note.inReplyTo !== post.objectUri) ||
         current.replyTo !== (parent?.id ?? null)
       )
         return 403;

@@ -690,6 +690,8 @@ export function WorkspaceSettingsPage({
               </SettingsSection>
             )}
           </>
+        ) : canSetup ? (
+          <StoryRemovals workspaceId={workspaceId} />
         ) : null}
 
         {!isArchived && workspace?.actions.includes("product.use") ? (
@@ -953,7 +955,7 @@ function FederationSection({
     workspaceId,
     {
       query: {
-        enabled: Boolean(ready && status?.enabled),
+        enabled: Boolean(ready && status?.handle),
         gcTime: 0,
         refetchInterval: 10000,
       },
@@ -1088,7 +1090,7 @@ function FederationSection({
         <FederationPause workspaceId={workspaceId} query={pause} />
       )}
       {ready &&
-      status.enabled &&
+      status.handle &&
       !identity.isError &&
       (stories.isError || stories.data?.length) ? (
         <div className="mt-4 flex min-w-0 flex-col items-start gap-3 border-t pt-4 text-sm wrap-anywhere">
@@ -1100,6 +1102,7 @@ function FederationSection({
                 key={`${story.revision}-${status.version}`}
                 workspaceId={workspaceId}
                 storyId={story.id}
+                discovery={status.enabled}
                 paused={pause.isError || pause.data?.paused !== false}
                 pauseVersion={pause.data?.version}
                 title={story.title}
@@ -1131,6 +1134,7 @@ function StoryRemovals({ workspaceId }: { workspaceId: string }) {
     werkli.usePostApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals({
       mutation: { gcTime: 0, onSettled: () => history.refetch() },
     });
+  if (history.error?.code === "federation_disabled") return null;
   if (history.isError) return <RequestErrorAlert error={history.error} />;
   if (!history.data?.length) return null;
   return (
@@ -1191,12 +1195,14 @@ function StoryRemovals({ workspaceId }: { workspaceId: string }) {
 
 function StoryPost({
   workspaceId,
+  discovery,
   paused,
   pauseVersion,
   storyId,
   title,
 }: {
   workspaceId: string;
+  discovery: boolean;
   paused: boolean;
   pauseVersion: string | undefined;
   storyId: string;
@@ -1255,7 +1261,7 @@ function StoryPost({
         className="h-auto min-h-9 max-w-full whitespace-normal"
         onClick={() => setOpen(true)}
       >
-        Preview post for {title}
+        {discovery ? "Preview post" : "Check post"} for {title}
       </Button>
     );
   return (
@@ -1265,6 +1271,8 @@ function StoryPost({
     >
       {preview.isError ? (
         <RequestErrorAlert error={preview.error} />
+      ) : post && !discovery && !post.postId ? (
+        <p>This story has no active post.</p>
       ) : post ? (
         <>
           <p className="text-muted-foreground">
@@ -1342,7 +1350,7 @@ function StoryPost({
                 : "Remove post"}
           </Button>
         ) : null}
-        {approval && !confirming && !preview.isError ? (
+        {discovery && approval && !confirming && !preview.isError ? (
           <Button
             disabled={
               paused ||

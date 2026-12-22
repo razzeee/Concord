@@ -105,9 +105,7 @@ export async function registerPersonalInbox(
               and(
                 eq(handles.personalActorId, person),
                 eq(handles.origin, settings.origin),
-                "type" in activity &&
-                  activity.type === "Delete" &&
-                  peer.type === "Person"
+                "type" in activity && activity.type === "Delete"
                   ? undefined
                   : eq(handles.enabled, true),
                 isNull(users.deactivatedAt),

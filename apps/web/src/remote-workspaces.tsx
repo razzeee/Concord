@@ -123,8 +123,14 @@ export function RemoteWorkspaces({
           <p className="text-muted-foreground">{verified.actor}</p>
           {known &&
           known.status !== "rejected" &&
-          known.status !== "unfollowed" ? (
-            <p>This workspace is in your list.</p>
+          !(known.status === "unfollowed" && known.delivery === "sent") ? (
+            <p>
+              {known.status === "unfollowed"
+                ? known.delivery === "failed"
+                  ? "Select Retry below to unfollow this workspace."
+                  : "Your unfollow request is pending."
+                : "This workspace is in your list."}
+            </p>
           ) : (
             <Button
               size="sm"

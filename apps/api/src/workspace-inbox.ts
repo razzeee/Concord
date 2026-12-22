@@ -181,10 +181,26 @@ export async function registerWorkspaceInbox(
           );
           const same = and(owner, eq(follows.activity, activity));
           const [existing] = await tx
-            .select({ active: follows.active })
+            .select({
+              active: follows.active,
+              cancelled: follows.acceptanceCancelled,
+            })
             .from(follows)
             .where(same);
-          if (existing && active) return existing.active ? 202 : 409;
+          if (existing && active) {
+            if (!existing.active) return 409;
+            if (existing.cancelled)
+              await tx
+                .update(follows)
+                .set({
+                  acceptanceCancelled: false,
+                  attempts: 0,
+                  nextAttempt: sql`now()`,
+                  inbox: destination,
+                })
+                .where(same);
+            return 202;
+          }
           if (existing || active)
             await tx
               .update(follows)

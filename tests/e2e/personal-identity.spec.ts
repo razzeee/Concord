@@ -89,7 +89,9 @@ for (const colorScheme of ["light", "dark"] as const) {
         exact: true,
       }),
     ).toBeVisible();
-    const allow = section.getByRole("checkbox", { name: "Checkout" });
+    const allow = section
+      .getByRole("group", { name: "Where to use this handle" })
+      .getByRole("checkbox", { name: "Checkout" });
     await expect(allow).not.toBeChecked();
     await allow.press("Space");
     await expect(allow).toBeChecked();

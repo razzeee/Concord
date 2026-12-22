@@ -95,8 +95,9 @@ export async function resolveWorkspace(
   )
     throw invalid;
   await check(inbox);
-  await assertSafeExternalUrl(inbox, options);
+  await assertSafeExternalUrl(inbox, options, signal);
   await check(actor);
+  signal.throwIfAborted();
   return remoteWorkspaceSchema.parse({
     actor,
     inbox,

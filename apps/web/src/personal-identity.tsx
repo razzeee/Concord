@@ -2,7 +2,12 @@ import { useState } from "react";
 import * as werkli from "@/api/generated/werkli";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Field, FieldLabel } from "@/components/ui/field";
+import {
+  Field,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { RemoteWorkspaces } from "./remote-workspaces";
@@ -114,11 +119,12 @@ export function PersonalIdentity({ userId }: { userId: string }) {
           </Button>
         </form>
         {status.enabled && (
-          <>
+          <FieldSet>
+            <FieldLegend>Where to use this handle</FieldLegend>
             <p>
-              Choose where to use this handle. You decide which replies to send.
-              Disabling your identity clears these choices. Other servers can
-              keep earlier replies.
+              You decide which replies to send in each workspace. Disabling your
+              identity clears these choices. Other servers can keep earlier
+              replies.
             </p>
             {status.workspaces.length === 0 && (
               <p className="text-muted-foreground">
@@ -141,7 +147,7 @@ export function PersonalIdentity({ userId }: { userId: string }) {
                 )}
               </div>
             ))}
-          </>
+          </FieldSet>
         )}
         <div role="status">
           {change.isPending ? (

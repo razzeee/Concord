@@ -1,8 +1,10 @@
 import { expect, test } from "@playwright/test";
+import { execFileSync } from "node:child_process";
 
 for (const colorScheme of ["light", "dark"] as const) {
   test(`follow a remote workspace in ${colorScheme} mode`, async ({
     page,
+    browser,
   }, info) => {
     test.setTimeout(60000);
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
@@ -31,15 +33,17 @@ for (const colorScheme of ["light", "dark"] as const) {
       delivery: string | null;
       mentioned: boolean;
     }[] = [];
+    const storyId = crypto.randomUUID();
+    const revisionId = crypto.randomUUID();
     const story = {
       replies,
       objectUri: `${actor}/stories/${crypto.randomUUID()}`,
       title: "Safer crossings",
       summary: "Walk & ride across the river.",
-      permalink: `https://peer.example/api/public/stories/${crypto.randomUUID()}?revision=${crypto.randomUUID()}`,
+      permalink: `https://peer.example/api/public/stories/${storyId}?revision=${revisionId}`,
     };
     const stories = [story];
-    let rejectReply = true;
+    const attempts: string[] = [];
     let releaseReply!: () => void;
     const sending = new Promise<void>((resolve) => {
       releaseReply = resolve;
@@ -73,10 +77,10 @@ for (const colorScheme of ["light", "dark"] as const) {
           audience: "public",
           followId: id,
           parent: story.objectUri,
-          text: "Can I cycle across?",
+          text: attempts.length < 2 ? "Can I cross?" : "Can I cycle across?",
         });
-        if (rejectReply) {
-          rejectReply = false;
+        attempts.push(data.id);
+        if (attempts.length <= 2) {
           await sending;
           return route.fulfill({
             status: 409,
@@ -136,11 +140,14 @@ for (const colorScheme of ["light", "dark"] as const) {
         expect(change.previous).toBe(id);
         expect(change.workspace).toEqual(workspace);
         if (change.action === "follow") id = crypto.randomUUID();
-        status = change.action === "unfollow" ? "unfollowed" : "pending";
+        if (change.action !== "retry")
+          status = change.action === "unfollow" ? "unfollowed" : "pending";
         delivery =
-          change.action === "retry" || status === "unfollowed"
+          change.action === "retry"
             ? "sent"
-            : "queued";
+            : status === "unfollowed"
+              ? "failed"
+              : "queued";
       }
       return route.fulfill({
         json: id
@@ -191,6 +198,40 @@ for (const colorScheme of ["light", "dark"] as const) {
     await capture("accepted");
     const revision = section.getByRole("link", { name: story.title });
     await expect(revision).toHaveAttribute("href", story.permalink);
+    const anonymous = await browser.newContext({
+      javaScriptEnabled: false,
+      colorScheme,
+      viewport: page.viewportSize(),
+    });
+    try {
+      const reader = await anonymous.newPage();
+      await reader.route(story.permalink, (route) => {
+        expect(route.request().headers().cookie).toBeUndefined();
+        return route.fulfill({
+          contentType: "text/html",
+          body: execFileSync(
+            process.execPath,
+            [
+              "--import",
+              "tsx",
+              "test/public-revision.ts",
+              storyId,
+              revisionId,
+              story.title,
+              story.summary,
+            ],
+            { cwd: "apps/api" },
+          ),
+        });
+      });
+      await reader.goto((await revision.getAttribute("href"))!);
+      await expect(
+        reader.getByRole("heading", { name: story.title }),
+      ).toBeVisible();
+      await expect(reader.getByText(story.summary)).toBeVisible();
+    } finally {
+      await anonymous.close();
+    }
     await expect(section.getByText(story.summary)).toBeVisible();
     await revision.focus();
     await expect(revision).toBeFocused();
@@ -203,7 +244,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await click("Cancel");
     await expect(composer).toHaveCount(0);
     await click("Reply");
-    await composer.fill("Can I cycle across?");
+    await composer.fill("Can I cross?");
     await capture("draft");
     await click("Send publicly");
     await expect(section.getByText("Sending reply...")).toBeVisible();
@@ -212,10 +253,15 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(section.getByRole("alert")).toContainText(
       "Check your personal identity",
     );
-    await expect(composer).toHaveValue("Can I cycle across?");
+    await expect(composer).toHaveValue("Can I cross?");
     await capture("error");
     await click("Send publicly");
+    await expect.poll(() => attempts.length).toBe(2);
+    expect(attempts[1]).toBe(attempts[0]);
+    await composer.fill("Can I cycle across?");
+    await click("Send publicly");
     await expect(section.getByText("Pending delivery")).toBeVisible();
+    expect(attempts[2]).not.toBe(attempts[1]);
     await capture("queued");
     replies[0]!.delivery = "failed";
     await expect(section.getByText("Delivery failed")).toBeVisible({
@@ -259,6 +305,16 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(revision).toHaveCount(0, { timeout: 10000 });
     await capture("removed");
     await click("Unfollow");
+    await expect(section.getByText("Unfollow failed")).toBeVisible();
+    await address.fill(workspace.handle);
+    await address.press("Enter");
+    await expect(
+      section.getByText("Select Retry below to unfollow this workspace."),
+    ).toBeVisible();
+    await expect(
+      section.getByRole("button", { name: "Follow", exact: true }),
+    ).toHaveCount(0);
+    await click("Retry");
     await expect(section.getByText("Unfollowed")).toBeVisible();
     await capture("unfollowed");
     await click("Follow again");

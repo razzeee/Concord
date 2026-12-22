@@ -188,10 +188,10 @@ export async function deliverRemoteFollow(
       new URL(`${person}#main-key`),
     );
     return db.transaction(async (tx) => {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock_shared(hashtext('federation_blocks'))`,
+      );
       if (reply) {
-        await tx.execute(
-          sql`select pg_advisory_xact_lock_shared(hashtext('federation_blocks'))`,
-        );
         await tx.execute(
           sql`select pg_advisory_xact_lock_shared(hashtext('federation_pauses'))`,
         );

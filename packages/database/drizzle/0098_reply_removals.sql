@@ -25,3 +25,7 @@ $$;
 --> statement-breakpoint
 CREATE TRIGGER cancel_personal_sends AFTER DELETE ON federation_consents
   FOR EACH ROW EXECUTE FUNCTION cancel_personal_sends();
+--> statement-breakpoint
+CREATE TABLE reply_tombstones (
+  identity_hash text PRIMARY KEY
+);

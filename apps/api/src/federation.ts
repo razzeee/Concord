@@ -99,10 +99,6 @@ export async function registerDiscovery(
       if (!parsed.success) return null;
       const uuid = parsed.data.toLowerCase();
       const identifier = personal ? `person-${uuid}` : uuid;
-      const active = and(
-        eq(handles.origin, settings.origin),
-        eq(handles.enabled, true),
-      );
       const [row] = personal
         ? await db
             .select({
@@ -126,7 +122,7 @@ export async function registerDiscovery(
         : await db
             .select({
               name: workspaces.name,
-              enabled: handles.enabled,
+              enabled: sql<boolean>`${handles.enabled} and ${isNull(workspaces.archivedAt)} and ${workspaceAvailable(workspaces.id)}`,
               handle: handles.handle,
               encrypted: handles.signingKeyEncrypted,
             })
@@ -135,16 +131,13 @@ export async function registerDiscovery(
             .where(
               and(
                 eq(handles.workspaceId, uuid),
-                active,
-                isNull(workspaces.archivedAt),
-                workspaceAvailable(workspaces.id),
+                eq(handles.origin, settings.origin),
               ),
             );
       if (!row) return null;
       const id = ctx.getActorUri(identifier);
-      const visible = personal
-        ? row.enabled
-        : await workspaceIsPublic(db, uuid);
+      const visible =
+        row.enabled && (personal || (await workspaceIsPublic(db, uuid)));
       if (!personal && !visible) {
         if (ctx.url.href !== id.href) return null;
         const pending = await db.execute(sql`

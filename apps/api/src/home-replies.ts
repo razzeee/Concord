@@ -14,6 +14,7 @@ import { plainText } from "./remote-stories.js";
 import { peerBlocked } from "./federation-blocks.js";
 import { pauseStatus } from "./federation-pause.js";
 import { removalStatus } from "./withdraw-reply.js";
+import { replyDeleted } from "./reply-tombstones.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
@@ -46,6 +47,7 @@ export async function deleteAnswer(
   objectUri: string,
 ) {
   if (!objectUri.startsWith(`${actor}/`)) return 403;
+  await replyDeleted(tx, "personal", userId, actor, objectUri, "Delete");
   const [target] = await tx
     .select({ followId: follows.id })
     .from(follows)
@@ -107,6 +109,8 @@ export async function receiveAnswer(
     return 403;
   const content = plainText(parseFragment(object.content).childNodes);
   if (!content || content.length > 4000 || content.includes("\0")) return 400;
+  if (await replyDeleted(tx, "personal", userId, actor, object.id, "Create"))
+    return 202;
   const mentioned =
     object.tag?.some((tag) => tag.type === "Mention" && tag.href === person) ??
     false;

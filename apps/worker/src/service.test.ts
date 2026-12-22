@@ -626,10 +626,17 @@ integration("workspace worker durability", () => {
         name: "Roads",
       })
       .returning();
+    const blockLockAvailable: unknown[] = [];
     const fetchPeer = vi
       .spyOn(globalThis, "fetch")
       .mockRejectedValueOnce(new Error("lost response"))
-      .mockImplementation(async () => new Response(null, { status: 202 }));
+      .mockImplementation(async () => {
+        const { rows } = await db.execute(
+          sql`select pg_try_advisory_xact_lock(hashtext('federation_blocks')) as acquired`,
+        );
+        blockLockAvailable.push(rows[0]?.acquired);
+        return new Response(null, { status: 202 });
+      });
     onTestFinished(() => {
       fetchPeer.mockRestore();
     });
@@ -663,6 +670,7 @@ integration("workspace worker durability", () => {
     } finally {
       await restart();
     }
+    expect(blockLockAvailable).toEqual([false, false]);
     const activities = fetchPeer.mock.calls.map(([url, init]) => {
       expect(url).toBe(inbox);
       expect(init).toMatchObject({ redirect: "error", method: "POST" });

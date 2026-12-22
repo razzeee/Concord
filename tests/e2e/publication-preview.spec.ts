@@ -50,6 +50,17 @@ test("an admin previews, publishes and withdraws a Story", async ({
   let projectPublished = false;
   let reviewUnavailable = false;
   const projectLink = { revision: "two", url: "/api/public/projects/billing" };
+  const workspace = {
+    id,
+    name: "Billing",
+    slug: "billing",
+    capabilities: ["core", "product"],
+    roles: ["admin"],
+    actions: ["workspace.view", "workspace.setup", "product.use"],
+    contextPublicationMode: "direct",
+    workbenchPermissionMode: "supervised",
+    archivedAt: null,
+  };
   const responses: Record<string, unknown> = {
     "/api/session": {
       user: {
@@ -60,19 +71,7 @@ test("an admin previews, publishes and withdraws a Story", async ({
       },
     },
     "/api/account/theme": { themePreference: "system" },
-    "/api/workspaces": [
-      {
-        id,
-        name: "Billing",
-        slug: "billing",
-        capabilities: ["core", "product"],
-        roles: ["admin"],
-        actions: ["workspace.view", "workspace.setup", "product.use"],
-        contextPublicationMode: "direct",
-        workbenchPermissionMode: "supervised",
-        archivedAt: null,
-      },
-    ],
+    "/api/workspaces": [workspace],
     [`${base}/repositories`]: [],
     [`${base}/workbench/threads`]: [],
     [`${base}/git-forge`]: null,
@@ -112,6 +111,19 @@ test("an admin previews, publishes and withdraws a Story", async ({
           blocked: !blocked,
           reason: blocked ? "Reviewed" : "Spam",
         });
+        if (blocked && blockVersion === 1) {
+          blockVersion++;
+          return route.fulfill({
+            status: 409,
+            json: {
+              error: {
+                message: "Check the current blocks before trying again.",
+                code: "conflict",
+                requestId: "blocks",
+              },
+            },
+          });
+        }
         blocked = !blocked;
         blockVersion++;
       }
@@ -546,6 +558,13 @@ test("an admin previews, publishes and withdraws a Story", async ({
   await expect(reason).toHaveValue("");
   await reason.fill("Reviewed");
   await blocks.getByRole("button", { name: "Confirm unblock" }).click();
+  await expect(blocks.getByRole("alert")).toBeVisible();
+  await expect(
+    blocks.getByRole("button", { name: "Confirm unblock" }),
+  ).toHaveCount(0);
+  await blocks.getByRole("button", { name: "Unblock" }).click();
+  await reason.fill("Reviewed");
+  await blocks.getByRole("button", { name: "Confirm unblock" }).click();
   await expect(blocks.getByRole("button", { name: "Unblock" })).toHaveCount(0);
   await expect(blocks.getByText("Installation: peer.example")).toBeVisible();
   await expect(
@@ -726,6 +745,12 @@ test("an admin previews, publishes and withdraws a Story", async ({
   await pauseButton.press("Enter");
   await expect(resumeButton).toBeEnabled();
   await expect(participant.getByText("Public delivery stopped")).toBeVisible();
+  await page.getByRole("button", { name: "Disable discovery" }).click();
+  const enableDiscovery = page.getByRole("button", {
+    name: "Enable discovery",
+  });
+  await expect(enableDiscovery).toBeEnabled();
+  await page.getByRole("button", { name: "Check post for Checkout" }).click();
   const remove = post.getByRole("button", { name: "Remove post" });
   await remove.press("Enter");
   await expect(post.getByText("Confirm removal")).toBeVisible();
@@ -734,6 +759,12 @@ test("an admin previews, publishes and withdraws a Story", async ({
   await post.getByRole("button", { name: "Confirm removal" }).press("Enter");
   await expect(page.getByText("Request pending")).toBeVisible();
   await expect(page.getByText("Removed locally")).toBeVisible();
+  await expect(post.getByText("This story has no active post.")).toBeVisible();
+  await expect(
+    post.getByRole("button", { name: "Share publicly" }),
+  ).toHaveCount(0);
+  await enableDiscovery.click();
+  await share.click();
   await expect(link).toBeVisible();
   removal = "failed";
   await page.clock.fastForward(11000);
@@ -791,6 +822,14 @@ test("an admin previews, publishes and withdraws a Story", async ({
   await expect(
     page.getByRole("button", { name: "Preview as a visitor" }),
   ).toBeVisible();
+  removal = "failed";
+  workspace.capabilities = ["core"];
+  workspace.actions = ["workspace.view", "workspace.setup"];
+  await page.reload();
+  await expect(page.getByText("Request failed")).toBeVisible();
+  await expect(page.getByText("Fediverse discovery")).toHaveCount(0);
+  await page.getByRole("button", { name: "Retry request" }).click();
+  await expect(page.getByText("Request pending")).toBeVisible();
 });
 
 test("a nonmember previews, revises and withdraws a suggestion", async ({

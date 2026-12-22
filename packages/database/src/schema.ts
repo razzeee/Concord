@@ -845,6 +845,10 @@ export const documentSuggestions = pgTable(
   (t) => [primaryKey({ columns: [t.revision, t.contributorId, t.version] })],
 );
 
+export const replyTombstones = pgTable("reply_tombstones", {
+  identityHash: text("identity_hash").primaryKey(),
+});
+
 export const skippedStoryReplies = pgTable(
   "skipped_story_replies",
   {

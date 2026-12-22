@@ -7936,6 +7936,19 @@ integration("walking-skeleton API", () => {
     await deliverPost();
     expect(deliveries).toHaveLength(1);
     expect((await read(path)).statusCode).toBe(200);
+    expect((await send(follow)).statusCode).toBe(202);
+    await deliver();
+    expect(await deliveries[1]!.json()).toMatchObject({
+      type: "Accept",
+      object: { id: follow.id },
+    });
+    expect((await send(follow)).statusCode).toBe(202);
+    await deliver();
+    await deliverPost();
+    expect(deliveries).toHaveLength(2);
+    expect((await status()).followers).toEqual([
+      { actor: follow.actor, acceptance: "sent" },
+    ]);
     await setPause(true);
     expect(
       (
@@ -7948,6 +7961,15 @@ integration("walking-skeleton API", () => {
       ).statusCode,
     ).toBe(202);
     expect((await status()).followers).toEqual([]);
+    await setPause(false);
+    expect((await send(follow)).statusCode).toBe(409);
+    const fresh = { ...follow, id: `${follow.actor}/fresh` };
+    expect((await send(fresh)).statusCode).toBe(202);
+    await deliver();
+    expect(await deliveries[2]!.json()).toMatchObject({
+      type: "Accept",
+      object: { id: fresh.id },
+    });
   });
 
   test("a maintainer previews only the public Story excerpt and revision before sharing", async () => {
@@ -8712,9 +8734,9 @@ integration("walking-skeleton API", () => {
         },
       };
     }
-    async function decide(change: object, version: string) {
+    async function decide(change: object, version: string, instance = server) {
       return (
-        await server.inject({
+        await instance.inject({
           url: `${url}/moderation`,
           method: "POST",
           headers: admin,
@@ -8782,6 +8804,38 @@ integration("walking-skeleton API", () => {
     },
   );
 
+  test("a signed Delete before Create retires only that reply", async () => {
+    const { read, send, reply, peer, key } = await sharedDiscussion();
+    const late = reply("Deleted");
+    const deletion = {
+      type: "Delete",
+      id: `${late.id}/delete`,
+      actor: late.actor,
+      object: late.object.id,
+    };
+    expect((await send(deletion)).statusCode).toBe(202);
+    expect((await send(late)).statusCode).toBe(202);
+    const fresh = reply("Fresh");
+    const other = "https://peer.example/users/other";
+    peer.mockResolvedValueOnce(
+      Response.json({
+        type: "Person",
+        id: other,
+        inbox: `${other}/inbox`,
+        publicKey: { ...key, id: `${other}#main-key`, owner: other },
+      }),
+    );
+    const unrelated = {
+      ...deletion,
+      actor: other,
+      id: `${other}/delete`,
+      object: fresh.object.id,
+    };
+    expect((await send(unrelated, unrelated, other)).statusCode).toBe(202);
+    expect((await send(fresh)).statusCode).toBe(202);
+    expect((await read()).comments).toMatchObject([{ text: "Fresh" }]);
+  });
+
   test("signed public replies lose deleted parents even with posting disabled", async () => {
     const {
       read,
@@ -8796,7 +8850,8 @@ integration("walking-skeleton API", () => {
     } = await sharedDiscussion();
     const parent = reply("Can I use a gift card?");
     await send(parent);
-    await send(reply("Yes, at checkout.", parent.object.id));
+    const child = reply("Yes, at checkout.", parent.object.id);
+    await send(child);
     const { comments, moderation } = await read();
     const commentId = comments[0].id;
     expect(comments[1].replyTo).toBe(commentId);
@@ -8852,6 +8907,24 @@ integration("walking-skeleton API", () => {
     expect(html).toContain("Yes, at checkout.");
     expect(html).not.toContain("Can I use a gift card?");
     expect(html).not.toContain(commentId);
+    expect(
+      await decide(
+        { action: "remote-policy", policy: "review-all" },
+        remaining.moderation.version,
+        restarted,
+      ),
+    ).toBe(204);
+    const edit = {
+      ...child,
+      type: "Update",
+      id: `${child.id}/edit`,
+      object: { ...child.object, content: "Only in store." },
+    };
+    expect((await send(edit)).statusCode).toBe(202);
+    expect((await read(restarted)).comments).toEqual([]);
+    expect((await read(restarted)).moderation.queue).toMatchObject([
+      { text: "Only in store.", status: "pending" },
+    ]);
   });
 
   test("signed public replies recheck immediate edits and reject stale activity", async () => {
@@ -9866,6 +9939,83 @@ integration("walking-skeleton API", () => {
     },
   );
 
+  test("disabling discovery keeps removal available without allowing another share", async () => {
+    const { server, url, admin, status, share, approve, removals, revise } =
+      await followedWorkspace();
+    await approve((await share()).approval);
+    await revise("New summary.");
+    const { postId, update } = await share();
+    const { handle, version } = await status();
+    const disabled = await server.inject({
+      method: "PUT",
+      url,
+      headers: admin,
+      payload: { handle, enabled: false, previous: version },
+    });
+    expect(disabled.statusCode).toBe(200);
+    expect(await share()).toMatchObject({ postId, approval: null });
+    expect((await share()).update).toBeUndefined();
+    expect((await approve(update.approval)).statusCode).toBe(404);
+    expect((await removals({ action: "remove", postId })).statusCode).toBe(200);
+    expect(await share()).toMatchObject({ postId: null, approval: null });
+  });
+
+  test.each([{ archived: true }, { capabilities: ["core"] }])(
+    "removal retries and signing keys survive %j",
+    async (payload) => {
+      const {
+        server,
+        base,
+        headers,
+        proxy,
+        path,
+        send,
+        follow,
+        share,
+        approve,
+        deliverPost,
+        deliverRemoval,
+        removals,
+        deliveries,
+      } = await followedWorkspace();
+      const actor = () => server.inject({ url: path, headers: proxy });
+      const key = (await actor()).json().publicKey;
+      await send(follow);
+      await approve((await share()).approval);
+      await deliverPost();
+      deliveries.length = 0;
+      const changed = await app.inject({
+        method: "PATCH",
+        url: base,
+        headers,
+        payload,
+      });
+      expect(changed.statusCode, changed.body).toBe(200);
+      const profile = (await actor()).json();
+      expect(profile.publicKey).toMatchObject(key);
+      expect(profile).not.toHaveProperty("name");
+      expect(profile).not.toHaveProperty("preferredUsername");
+      await deliverRemoval();
+      const result = await removals();
+      expect(result.statusCode, result.body).toBe(200);
+      const [
+        {
+          postId,
+          recipients: [{ followId, status }],
+        },
+      ] = result.json();
+      expect(status).toBe("failed");
+      expect(
+        (await removals({ action: "retry", postId, followId })).statusCode,
+      ).toBe(200);
+      await deliverRemoval();
+      expect((await removals()).json()).toMatchObject([
+        { recipients: [{ status: "accepted" }] },
+      ]);
+      expect((await actor()).statusCode).toBe(404);
+    },
+  );
+
   test("workspace follows survive replay and restart without sending a backlog", async () => {
     const fixture = await followedWorkspace();
     const {
@@ -10316,6 +10466,46 @@ integration("walking-skeleton API", () => {
     };
   }
 
+  test("a withdrawn home answer cannot arrive after its Delete", async () => {
+    const { publisher, route, list, answer, read } = await approvedHomeReply();
+    await answer();
+    const requests: Request[] = [];
+    publisher.peer.mockImplementation((input, init) => {
+      const request = new Request(input, init);
+      if (request.method !== "POST") return route(request);
+      requests.push(request);
+      return Promise.resolve(new Response(null, { status: 202 }));
+    });
+    await deliverStoryReply(
+      database.db,
+      publisher.webOrigin,
+      publisher.secret,
+      decideWorkspaceAction,
+      publisher.lookup,
+    );
+    const id = (await requests[0]!.clone().json()).object.id.split("/").at(-1);
+    expect((await read()).outgoing).toMatchObject([{ status: "sent" }]);
+    expect(
+      (
+        await publisher.server.inject({
+          method: "POST",
+          url: `${personalPath}/withdraw`,
+          headers: publisher.admin,
+          payload: { source: "local", id },
+        })
+      ).statusCode,
+    ).toBe(204);
+    await deliverReplyRemoval(
+      database.db,
+      publisher.webOrigin,
+      publisher.secret,
+      publisher.lookup,
+    );
+    expect((await route(requests[1]!)).status).toBe(202);
+    expect((await route(requests[0]!)).status).toBe(202);
+    expect((await list())[0].stories[0].replies).toHaveLength(1);
+  }, 30000);
+
   test("signed home replies reach workspace moderation and stop on pause, revocation and withdrawal", async () => {
     const {
       publisher,
@@ -10554,6 +10744,7 @@ integration("walking-skeleton API", () => {
     expect((await post("Too late")).statusCode).toBe(200);
     const late = deliver();
     expect((await post("Still queued")).statusCode).toBe(200);
+    await enable(false);
     expect(
       (
         await publisher.removals({
@@ -10564,6 +10755,7 @@ integration("walking-skeleton API", () => {
     ).toBe(200);
     await publisher.deliverRemoval();
     expect((await list())[0].stories).toEqual([]);
+    await enable(true);
     expect(deliverFollow(domain)).toEqual([]);
     expect((await post("Removed", object.id)).statusCode).toBe(409);
     expect((await route(late)).status).toBe(202);
@@ -10580,6 +10772,7 @@ integration("walking-skeleton API", () => {
         new URL("../test/federation-worker.mjs", import.meta.url),
         [publisher.webOrigin],
         {
+          cwd: new URL("../", import.meta.url),
           execArgv: ["--import", "tsx"],
         },
       );
@@ -10873,13 +11066,18 @@ integration("walking-skeleton API", () => {
 
   test("remote workspace discovery, signed delivery and acknowledgements stay with the initiating account", async () => {
     const cookie = await signIn();
+    let stallAfter = Infinity;
     const start = () =>
-      socialServer(async (host) => [
-        {
-          address: host === "peer.example" ? "93.184.216.34" : "10.0.0.1",
-          family: 4,
-        },
-      ]);
+      socialServer(async (host) =>
+        --stallAfter === 0
+          ? new Promise<never>(() => {})
+          : [
+              {
+                address: host === "peer.example" ? "93.184.216.34" : "10.0.0.1",
+                family: 4,
+              },
+            ],
+      );
     let server = await start();
     onTestFinished(async () => server.close());
     const headers = { ...socialProxy, cookie };
@@ -10928,6 +11126,9 @@ integration("walking-skeleton API", () => {
       expect(result.statusCode, result.body).toBe(200);
       expect(result.json()).toEqual({ actor, handle, name: "Roads", inbox });
     }
+    stallAfter = 3;
+    expect((await lookup(handle)).statusCode).toBe(400);
+    expect(stallAfter).toBe(0);
     for (const invalid of [
       { type: "Person" },
       { inbox: "https://other.example/private" },

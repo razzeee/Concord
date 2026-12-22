@@ -4,6 +4,7 @@ import type { PutApiAdminFederationBlocksBody } from "@/api/generated/models";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { RequestErrorAlert } from "@/lib/page-primitives";
+import type { ApiError } from "@/lib/api-client";
 
 type Change = PutApiAdminFederationBlocksBody;
 
@@ -21,6 +22,12 @@ export function FederationBlocks({ workspaceId }: { workspaceId?: string }) {
   const query = workspaceId ? workspace : installation;
   const mutation = {
     gcTime: 0,
+    onError: (error: ApiError) => {
+      if (error.status === 409 && undo) {
+        setUndo(null);
+        setReason("");
+      }
+    },
     onSettled: async () => {
       await query.refetch();
     },

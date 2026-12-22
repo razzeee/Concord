@@ -7951,7 +7951,8 @@ export async function createApp(options: AppOptions) {
           { indexedRead: true, forShare: !!change, allowArchived: true },
         );
         if (
-          !access.capabilities.includes("product") ||
+          (change?.action === "remove" &&
+            !access.capabilities.includes("product")) ||
           !settings.operatorEnabled ||
           !settings.originReady ||
           !settings.trusted(request)
@@ -8093,6 +8094,7 @@ export async function createApp(options: AppOptions) {
             revision: publications.id,
             document: publications.document,
             handle: federationHandles.handle,
+            enabled: federationHandles.enabled,
             version: federationHandles.version,
           })
           .from(publications)
@@ -8105,7 +8107,7 @@ export async function createApp(options: AppOptions) {
               eq(publications.workspaceId, workspaceId),
               eq(publications.storyId, storyId),
               publicStoryVisible(),
-              eq(federationHandles.enabled, true),
+              change ? eq(federationHandles.enabled, true) : undefined,
               eq(federationHandles.origin, settings.origin),
             ),
           )
@@ -8176,7 +8178,13 @@ export async function createApp(options: AppOptions) {
               permalink: fields.permalink,
             })
           : existing;
-        if (!post) return { ...fields, approval, delivery: null, postId: null };
+        if (!post)
+          return {
+            ...fields,
+            approval: row.enabled ? approval : null,
+            delivery: null,
+            postId: null,
+          };
         const delivery = { pending: 0, retrying: 0, sent: 0, cancelled: 0 };
         const counts = await tx
           .select({
@@ -8196,7 +8204,7 @@ export async function createApp(options: AppOptions) {
           summary: post.summary,
           permalink: post.permalink,
           update:
-            post.revision === row.revision
+            !row.enabled || post.revision === row.revision
               ? undefined
               : {
                   title: fields.title,
