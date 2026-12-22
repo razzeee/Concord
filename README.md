@@ -8,12 +8,12 @@ Werkli is a self-hosted workspace where product owners, designers and developers
 
 Your team wants support staff to issue a full refund in one click. A customer paid €80 and already got €30 back. How much should the button show?
 
-1. **Find the mismatch.** Ask an agent to [review the proposal](docs/product-owner-guide.md#review-a-proposal-with-ai). In this example, the linked Penpot snapshot shows **Refund €80**. Follow the finding's reference to `remainingBalance` at the reviewed commit. The payment service will only refund €50.
-2. **Agree on the rule.** The team decides that "full refund" means the remaining balance. [Trace the requirement](docs/product-owner-guide.md#compare-requirements-and-designs) to the affected features and stories. Update the Penpot design and publish the rule in Git with a concrete acceptance criterion: the button must show **Refund €50** and return exactly €50.
+1. **Find the mismatch.** Ask an agent to [review the proposal](docs/product-owner-guide.md#review-a-proposal-with-ai). The linked Penpot snapshot shows **Refund €80**. Follow the agent's reference to `remainingBalance` at the commit it reviewed. The payment service caps the refund at €50.
+2. **Agree on the rule.** The team decides that "full refund" means the remaining balance. Use [Requirement impact](docs/product-owner-guide.md#compare-requirements-and-designs) to find the affected feature. In **Stories**, filter by that feature and open the refund story. Update the Penpot design and publish the story with this acceptance criterion: the button must show **Refund €50** and refund exactly €50.
 3. **Implement and test it.** Start a Workbench thread from the published story. Ask the agent to use `remainingBalance` for the button label and add a regression test for the €80 order. Inspect the diff in the thread and run the test in a [sandbox](docs/runner-setup.md).
 4. **Review and merge.** Choose **Push PR** to open a Forgejo pull request linked to the story. In Delivery, reviewers can check the implementation against the acceptance criterion, resolve findings and update the story's status when they merge.
 
-This example uses the Product, Design and Delivery capabilities, a connected Penpot project and an enabled agent. You can start with just Product and a Git repository.
+You can start with just Product and a Git repository. This example also uses Design, Delivery and a connected Penpot project. The review needs an enabled agent profile with Product access to review the proposal, Core access to read the code and Design access to inspect the Penpot snapshot.
 
 ## Run with Compose
 
