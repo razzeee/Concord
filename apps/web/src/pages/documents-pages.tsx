@@ -37,6 +37,7 @@ import {
   ListChecksIcon,
   PlusIcon,
   SearchIcon,
+  TriangleAlertIcon,
   XIcon,
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -79,15 +80,7 @@ import {
 import { isAuthoringReadinessError, isNotIndexedError } from "@/lib/api-client";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-  surfaceCard,
-} from "@/components/ui/card";
+import { Card, CardContent, surfaceCard } from "@/components/ui/card";
 import {
   Empty,
   EmptyDescription,
@@ -268,6 +261,96 @@ export function DocumentsPage({
       search: next,
     });
   };
+
+  function draftGroup(status: "conflicted" | "stale" | "draft", title: string) {
+    const items = activeDrafts.filter((draft) => draft.status === status);
+    const first = items[0];
+    if (!first) return null;
+
+    return (
+      <section aria-label={title} className="flex flex-col gap-2">
+        <div className="flex flex-col gap-1">
+          <h2 className="flex items-center gap-2 font-semibold">
+            {status === "conflicted" && (
+              <TriangleAlertIcon className="size-4 text-destructive" />
+            )}
+            {status === "stale" && (
+              <GitBranchIcon className="size-4 text-warning" />
+            )}
+            {title}
+            <Badge variant="secondary">{items.length}</Badge>
+          </h2>
+          {status !== "draft" && (
+            <p className="text-sm text-muted-foreground">
+              {draftGuidance(first)}
+            </p>
+          )}
+        </div>
+        <ul className="rounded-xl bg-card">
+          {items.map((draft) => {
+            const name = draftDisplayTitle(draft);
+            const pending = pendingRecoveries.has(draft.id);
+            const params = { workspaceSlug, draftNumber: String(draft.number) };
+            return (
+              <li
+                key={draft.id}
+                className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="flex min-w-0 flex-col items-start gap-1 [overflow-wrap:anywhere]">
+                  <Link
+                    to="/$workspaceSlug/drafts/$draftNumber"
+                    params={params}
+                    search={navigation}
+                    className="max-w-full rounded-sm font-semibold underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  >
+                    {name}
+                  </Link>
+                  <div className="flex max-w-full flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                    <span className="first-letter:uppercase">
+                      {draftTypeLabel(draft)} draft #{draft.number}
+                    </span>
+                    {draft.savedBy && (
+                      <span>Last saved by {draft.savedBy}</span>
+                    )}
+                  </div>
+                  <code className="max-w-full text-2xs text-muted-foreground">
+                    {draft.path}
+                  </code>
+                  {pending && (
+                    <p className="text-sm text-warning">
+                      Check submission status before abandoning this draft.
+                    </p>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+                  <Link
+                    to="/$workspaceSlug/drafts/$draftNumber"
+                    params={params}
+                    search={navigation}
+                    aria-label={`Resume draft: ${name}`}
+                    className={buttonVariants({ variant: "secondary" })}
+                  >
+                    Resume draft
+                  </Link>
+                  <Button
+                    type="button"
+                    variant="ghost-muted"
+                    aria-label={`Abandon draft: ${name}`}
+                    disabled={abandonDraft.isPending || pending}
+                    onClick={() => setPendingAbandonDraft(draft)}
+                  >
+                    {abandoningDraftId === draft.id
+                      ? "Abandoning..."
+                      : "Abandon"}
+                  </Button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+    );
+  }
 
   return (
     <WorkspaceShell workspace={workspace} active="artifacts">
@@ -640,95 +723,11 @@ export function DocumentsPage({
             ) : (
               <>
                 {activeDrafts.length > 0 ? (
-                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                    {activeDrafts.map((draft) => {
-                      const canAbandon =
-                        draft.status !== "publishing" &&
-                        draft.status !== "published";
-                      return (
-                        <Card key={draft.id}>
-                          <CardHeader className="pb-2">
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="min-w-0 flex flex-col gap-1">
-                                <CardTitle className="text-base font-semibold">
-                                  <Link
-                                    to="/$workspaceSlug/drafts/$draftNumber"
-                                    params={{
-                                      workspaceSlug,
-                                      draftNumber: String(draft.number),
-                                    }}
-                                    search={navigation}
-                                    className="no-underline hover:text-primary"
-                                  >
-                                    {draftDisplayTitle(draft)}
-                                  </Link>
-                                </CardTitle>
-                                <code className="block truncate font-mono text-2xs text-muted-foreground">
-                                  {draft.path}
-                                </code>
-                              </div>
-                              <div className="flex shrink-0 items-center gap-1.5">
-                                <Badge
-                                  variant="outline"
-                                  className="capitalize text-3xs"
-                                >
-                                  {draftTypeLabel(draft)}
-                                </Badge>
-                                <Badge
-                                  variant={
-                                    draft.status === "conflicted" ||
-                                    draft.status === "stale"
-                                      ? "destructive"
-                                      : "secondary"
-                                  }
-                                  className="capitalize"
-                                >
-                                  {draft.status}
-                                </Badge>
-                              </div>
-                            </div>
-                            <CardDescription>
-                              {draftGuidance(draft)}{" "}
-                              {draft.savedBy &&
-                                `Last saved by ${draft.savedBy}.`}
-                            </CardDescription>
-                          </CardHeader>
-                          <CardFooter className="flex items-center justify-between gap-2 border-t pt-3">
-                            <Link
-                              to="/$workspaceSlug/drafts/$draftNumber"
-                              params={{
-                                workspaceSlug,
-                                draftNumber: String(draft.number),
-                              }}
-                              search={navigation}
-                              className={buttonVariants({
-                                size: "sm",
-                                variant: "outline",
-                              })}
-                            >
-                              Resume draft
-                            </Link>
-                            {canAbandon ? (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                disabled={
-                                  abandonDraft.isPending ||
-                                  pendingRecoveries.has(draft.id)
-                                }
-                                onClick={() => setPendingAbandonDraft(draft)}
-                              >
-                                {abandoningDraftId === draft.id
-                                  ? "Abandoning..."
-                                  : "Abandon"}
-                              </Button>
-                            ) : null}
-                          </CardFooter>
-                        </Card>
-                      );
-                    })}
-                  </div>
+                  <>
+                    {draftGroup("conflicted", "Conflicting edits")}
+                    {draftGroup("stale", "Stale drafts")}
+                    {draftGroup("draft", "In progress")}
+                  </>
                 ) : (
                   <Empty variant="outline">
                     <EmptyHeader>
