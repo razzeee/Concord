@@ -1,16 +1,19 @@
 # ![Werkli](docs/werkli-banner.svg)
 
-Werkli is a self-hosted workspace for teams that keep product specs in Git. You can write a story together, check it against the design and application code, and review the exact Git diff before you publish.
+Werkli is a self-hosted workspace where product owners, designers and developers work on the same change. It connects product specs in Git with Penpot designs, application code and pull requests. Your team can ask AI agents to check a proposal against the current implementation or write code together in a shared Workbench thread.
 
 [Run locally](#run-with-compose) · [Host with HTTPS](docs/hosting.md) · [Write your first story](docs/product-owner-guide.md) · [Develop locally](#develop-locally)
 
-## What happens when a story changes?
+## What does "full refund" mean after a partial refund?
 
-Suppose your team wants customers to find a receipt after reloading the page.
+Your team wants support staff to issue a full refund in one click. A customer paid €80 and already got €30 back. How much should the button show?
 
-1. **Draft the change.** Add "The receipt remains available after reload" to the story's acceptance criteria. Other editors can pick up the saved draft. The published spec stays unchanged.
-2. **Review the diff.** Check the Markdown patch, then publish directly or request review on your Git host. If your workspace requires review, the spec changes when someone merges the patch.
-3. **Check the published story.** Link the Penpot board and ask an agent to check the story against the design and code. Open a finding to see the sources it used and which revisions it checked. Your team decides whether to revise the story or change the application.
+1. **Find the mismatch.** Ask an agent to [review the proposal](docs/product-owner-guide.md#review-a-proposal-with-ai). The linked Penpot snapshot shows **Refund €80**. Follow the agent's reference to `remainingBalance` at the commit it reviewed. The payment service caps the refund at €50.
+2. **Agree on the rule.** The team decides that "full refund" means the remaining balance. Use [Requirement impact](docs/product-owner-guide.md#compare-requirements-and-designs) to find the affected feature. In **Stories**, filter by that feature and open the refund story. Update the Penpot design and publish the story with this acceptance criterion: the button must show **Refund €50** and refund exactly €50.
+3. **Implement and test it.** Start a Workbench thread from the published story. Ask the agent to use `remainingBalance` for the button label and add a regression test for the €80 order. Inspect the diff in the thread and run the test in a [sandbox](docs/runner-setup.md).
+4. **Review and merge.** Choose **Push PR** to open a Forgejo pull request linked to the story. In Delivery, reviewers can check the implementation against the acceptance criterion, resolve findings and update the story's status when they merge.
+
+You can start with just Product and a Git repository. This example also uses Design, Delivery and a connected Penpot project. The review needs an enabled agent profile with Product access to review the proposal, Core access to read the code and Design access to inspect the Penpot snapshot.
 
 ## Run with Compose
 
