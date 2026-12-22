@@ -292,8 +292,9 @@ for (const kind of ["story", "document"]) {
       {
         type: "story",
         title: "Download receipt",
-        description: "Save a copy for reimbursement.",
-        criteria: "The PDF shows the total.",
+        description:
+          "Save a copy for [reimbursement](https://example.com/expenses).",
+        criteria: "The PDF shows the **total**.",
         feature: 0,
       },
       {
@@ -382,6 +383,10 @@ for (const kind of ["story", "document"]) {
     await capture("selection", link);
     await page.getByRole("button", { name: "Preview selected drafts" }).click();
     const preview = page.getByText("Download receipt", { exact: true });
+    await expect(
+      page.getByRole("button", { name: "reimbursement" }),
+    ).toBeVisible();
+    await expect(page.getByText("total", { exact: true })).toBeVisible();
     await capture("preview", preview);
     expect(saves).toHaveLength(0);
     await page.getByRole("button", { name: "Create selected drafts" }).click();

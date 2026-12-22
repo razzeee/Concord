@@ -1,8 +1,11 @@
 import { sessionKey } from "@/lib/storage-key";
+import { MarkdownPreview } from "@/components/markdown-editor";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { toString } from "mdast-util-to-string";
 import { formatExactTime } from "@/lib/time";
 import { NewThreadDialog } from "@/components/new-thread-dialog";
 import { useWorkspaceSlug } from "@/lib/workspace-route";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { z } from "zod";
 import { v5 as nameUuid } from "uuid";
 import { useNavigate } from "@tanstack/react-router";
@@ -168,6 +171,15 @@ export function StoryBrowserChecks({
       ? data.application
       : null;
   const criteria = data?.criteria ?? [];
+  const criterionOptions = useMemo(
+    () =>
+      data?.criteria.map(({ offset, text }) => (
+        <NativeSelectOption key={offset} value={offset}>
+          {toString(fromMarkdown(text))}
+        </NativeSelectOption>
+      )),
+    [data?.criteria],
+  );
   const staleCriterion =
     proposal &&
     data &&
@@ -351,11 +363,7 @@ export function StoryBrowserChecks({
                   <NativeSelectOption value="">
                     Select a criterion
                   </NativeSelectOption>
-                  {criteria.map((item) => (
-                    <NativeSelectOption key={item.offset} value={item.offset}>
-                      {item.text}
-                    </NativeSelectOption>
-                  ))}
+                  {criterionOptions}
                 </NativeSelect>
               </Field>
             )}
@@ -588,8 +596,8 @@ export function StoryBrowserChecks({
                   </Badge>
                   {attempt.observation}
                 </h3>
-                <blockquote className="border-s-2 ps-3 whitespace-pre-wrap">
-                  {attempt.criterion.text}
+                <blockquote className="border-s-2 ps-3">
+                  <MarkdownPreview markdown={attempt.criterion.text} />
                 </blockquote>
                 {attempt.storyRevision !== revision && (
                   <p>

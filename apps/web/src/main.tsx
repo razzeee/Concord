@@ -139,7 +139,6 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
-import remarkGfm from "remark-gfm";
 import {
   useWorkspaceModels,
   WorkspaceModelPicker,
@@ -182,7 +181,7 @@ import {
 } from "@/pages/gap-scans-page";
 import { ArtifactReturnLink } from "@/components/artifact-return-link";
 import { editableArtifactFields } from "@werkli/context/editable";
-import { MarkdownSource } from "@/components/markdown-editor";
+import { MarkdownPreview, MarkdownSource } from "@/components/markdown-editor";
 import {
   SubmitContextChange,
   useSubmissionStatus,
@@ -226,9 +225,6 @@ import {
   draftGuidance,
   draftTypeLabel,
 } from "@/story-guidance";
-const Streamdown = lazy(() =>
-  import("streamdown").then((m) => ({ default: m.Streamdown })),
-);
 import { projectStoryMarkdown } from "@werkli/context/story";
 import { decideAnalysisRead, decideWorkspaceAction } from "@werkli/policy";
 import {
@@ -4552,9 +4548,11 @@ function ContextEvidencePage() {
                 </CardTitle>
               </CardHeader>
               <CardContent>
-                <pre className="font-mono text-xs leading-relaxed break-words whitespace-pre-wrap">
-                  {detail.data.artifact.markdown}
-                </pre>
+                <MarkdownPreview
+                  className={markdownBody}
+                  markdown={detail.data.artifact.markdown}
+                  showSource
+                />
               </CardContent>
             </Card>
             <Card>
@@ -9780,13 +9778,7 @@ function SavedImplementationPlan({ draft }: { draft: ContextDraft }) {
       className={`${markdownBody} break-words`}
     >
       <h2>Saved implementation plan</h2>
-      <Streamdown
-        mode="static"
-        remarkPlugins={[remarkGfm]}
-        components={{ img: () => null }}
-      >
-        {draft.artifact.markdown}
-      </Streamdown>
+      <MarkdownPreview markdown={draft.artifact.markdown} />
     </section>
   );
 }
@@ -10476,15 +10468,10 @@ function AbandonedDraftView({
           ) : null}
           <div className="border-t border-border/70 pt-4">
             {draft.artifact.markdown.trim() ? (
-              <div className={`${markdownBody} break-words`}>
-                <Streamdown
-                  mode="static"
-                  remarkPlugins={[remarkGfm]}
-                  components={{ img: () => null }}
-                >
-                  {draft.artifact.markdown}
-                </Streamdown>
-              </div>
+              <MarkdownPreview
+                className={markdownBody}
+                markdown={draft.artifact.markdown}
+              />
             ) : (
               <p className="text-sm italic text-muted-foreground">
                 No body content saved in this draft.

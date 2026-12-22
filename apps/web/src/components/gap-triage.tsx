@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { MarkdownPreview } from "@/components/markdown-editor";
 import { useQueryClient } from "@tanstack/react-query";
 import * as werkli from "@/api/generated/werkli";
 import { Button } from "@/components/ui/button";
@@ -120,9 +121,11 @@ function ReportGap({
         {document ? (
           <details>
             <summary className="cursor-pointer">Read published text</summary>
-            <p className="mt-2 max-h-36 overflow-y-auto whitespace-pre-wrap text-muted-foreground wrap-anywhere">
-              {document.markdown}
-            </p>
+            <MarkdownPreview
+              className="mt-2 max-h-36 overflow-auto text-muted-foreground"
+              markdown={document.markdown}
+              showSource
+            />
           </details>
         ) : (
           <p role="status">

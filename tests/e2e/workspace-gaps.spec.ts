@@ -748,6 +748,7 @@ test("report a gap and review another member's changes before deciding", async (
   page,
 }) => {
   const { evidence, manual, alex, decisions } = await workspaceGaps(page);
+  evidence.quote = "Customers can request refunds within **30 days**.";
   const detail = page.getByRole("article");
   const filter = (name: string, label: string) =>
     page.getByRole("combobox", { name }).selectOption({ label });
@@ -760,6 +761,12 @@ test("report a gap and review another member's changes before deciding", async (
   expect(listTop).toBeGreaterThan(0);
   await page.keyboard.press("Enter");
   const form = page.getByRole("dialog");
+  await form.getByText("Read published text").click();
+  await expect(form.getByText("30 days", { exact: true })).toBeVisible();
+  await form.getByText("View raw Markdown").click();
+  await expect(form.locator("pre")).toHaveText(evidence.quote);
+  await form.getByText("View raw Markdown").click();
+  await expect(form.locator("pre")).toBeHidden();
   await form.getByLabel("What is missing or incorrect?").fill(manual.reason);
   await form.getByLabel("Why this impact?").fill(manual.impactReason);
   const submit = form.getByRole("button", { name: "Submit report" });

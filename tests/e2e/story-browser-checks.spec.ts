@@ -568,7 +568,11 @@ test("review one criterion before each attempt and keep the original evidence af
   await expect(
     card.getByText("Confirmed against an earlier story revision"),
   ).toHaveCount(2);
-  await expect(card.getByText(criterion.text, { exact: true })).toHaveCount(4);
+  await expect(
+    card
+      .getByRole("listitem")
+      .filter({ hasText: "The submitted draft persists after reload." }),
+  ).toHaveCount(4);
   await expect(card.getByRole("button")).toHaveCount(0);
   const screenshot = testInfo.outputPath("archived-checks.png");
   await card.locator("article").first().screenshot({ path: screenshot });

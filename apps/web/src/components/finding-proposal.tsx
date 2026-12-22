@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { MarkdownPreview } from "@/components/markdown-editor";
 import { useNavigate, Link } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -187,12 +188,12 @@ export function FindingProposal({
         </label>
       )}
       {preview && (
-        <pre
+        <section
           aria-label="Proposed Markdown"
-          className="max-h-80 w-full overflow-auto whitespace-pre-wrap wrap-anywhere rounded-md bg-muted p-3 text-xs leading-5"
+          className="max-h-80 w-full overflow-auto rounded-md bg-muted p-3 text-sm leading-5"
         >
-          {markdown}
-        </pre>
+          <MarkdownPreview markdown={markdown} />
+        </section>
       )}
       {conflict ? (
         <p role="alert">

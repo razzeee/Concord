@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { MarkdownPreview } from "@/components/markdown-editor";
 import {
   artifactTypeSchema,
   documentDirectories,
@@ -389,7 +390,7 @@ function Review({
             <h3 className="font-medium">{result.artifact.title}</h3>
             <p className="text-muted-foreground">{result.path}</p>
           </div>
-          {link || !result.existing ? (
+          {link || result.original === undefined ? (
             <p>
               {result.artifact.relationships.at(-1)?.type === "implements"
                 ? "Implements"
@@ -399,9 +400,10 @@ function Review({
           ) : (
             <div>
               <h3 className="font-medium">Published text</h3>
-              <p className="max-h-32 overflow-auto whitespace-pre-wrap text-muted-foreground">
-                {result.original}
-              </p>
+              <MarkdownPreview
+                className="max-h-32 overflow-auto text-muted-foreground"
+                markdown={result.original}
+              />
             </div>
           )}
           {!link && (
