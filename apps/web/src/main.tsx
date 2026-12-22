@@ -47,7 +47,6 @@ import {
   QueryClient,
   QueryClientProvider,
   useMutation,
-  useQueries,
   useQuery,
   useQueryClient,
   type UseQueryResult,
@@ -114,6 +113,7 @@ import { CommandPalette } from "@/components/command-palette";
 import { useCreateStoryDraft } from "@/lib/use-create-story-draft";
 import {
   useStoryPullRequests,
+  useStoryWork,
   deliveryPullRequestSearch,
   matchesStoryPullRequest,
 } from "@/lib/story-pull-requests";
@@ -172,6 +172,7 @@ import {
   storyTitle,
 } from "@/story-order";
 import { StoryList, StoryRow } from "@/components/story-list";
+import { NextStory } from "@/components/next-story";
 import { GapsPage, gapSearch, useGaps } from "@/pages/gaps-page";
 import {
   GapScanDetailsPage,
@@ -10987,24 +10988,9 @@ function ProductStories({
     ],
     order,
   );
-  const storyThreadQueries = useQueries({
-    queries: storyList.map((story) =>
-      werkli.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(
-        workspaceId,
-        omitUndefined({
-          storyArtifactId: story.id ?? undefined,
-          storyPath: story.path,
-        }),
-        { query: { retry: false } },
-      ),
-    ),
-  });
-  const prsByPath = useStoryPullRequests(
+  const { storyThreadQueries, prsByPath } = useStoryWork(
     workspaceId,
-    storyList.map((story, index) => ({
-      path: story.path,
-      threads: storyThreadQueries[index]?.data ?? [],
-    })),
+    tab === "next" ? [] : storyList,
     stories.data?.indexedRevision,
   );
 
@@ -11208,12 +11194,12 @@ function ProductStories({
           </div>
         )}
       </div>
-      <div className="border-b">
+      <div className={tab === "next" ? undefined : "border-b"}>
         <Tabs
-          value={canEdit ? tab : "stories"}
+          value={!canEdit && tab === "reviews" ? "stories" : tab}
           onValueChange={(v) =>
             updateFilter({
-              tab: v === "reviews" ? v : undefined,
+              tab: v === "reviews" || v === "next" ? v : undefined,
             })
           }
         >
@@ -11223,6 +11209,7 @@ function ProductStories({
               <Badge variant="secondary">{rows.length}</Badge>
             </TabsTrigger>
             {canEdit && <TabsTrigger value="reviews">In review</TabsTrigger>}
+            <TabsTrigger value="next">What's next?</TabsTrigger>
           </TabsList>
         </Tabs>
       </div>
@@ -11258,7 +11245,14 @@ function ProductStories({
 
       {localEdits}
       {bulk.dialog}
-      {canEdit && tab === "reviews" ? (
+      {tab === "next" ? (
+        <NextStory
+          workspaceId={workspaceId}
+          workspaceSlug={workspaceSlug}
+          filters={filters}
+          onGoalChange={(goal) => updateFilter({ goal })}
+        />
+      ) : canEdit && tab === "reviews" ? (
         <StoryReviewList
           workspaceId={workspaceId}
           reviewerId={

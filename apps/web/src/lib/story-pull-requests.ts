@@ -1,6 +1,9 @@
 import { omitUndefined } from "@werkli/contracts";
 import { useQueries } from "@tanstack/react-query";
-import { getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions } from "@/api/generated/werkli";
+import {
+  getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions,
+  getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions,
+} from "@/api/generated/werkli";
 import type {
   DeliveryPullRequests,
   WorkbenchThreadSummary,
@@ -66,6 +69,42 @@ export function deliveryPullRequestSearch(
   });
 }
 
+export function useStoryWork(
+  workspaceId: string,
+  stories: { id: string | null; path: string }[],
+  revision: string | undefined,
+  refresh = false,
+) {
+  const storyThreadQueries = useQueries({
+    queries: stories.map((story) => {
+      const options =
+        getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(
+          workspaceId,
+          omitUndefined({
+            storyArtifactId: story.id ?? undefined,
+            storyPath: story.path,
+          }),
+          { query: { retry: false, refetchInterval: refresh ? 30000 : false } },
+        );
+      return refresh
+        ? { ...options, queryKey: [...options.queryKey, revision] }
+        : options;
+    }),
+  });
+  const prsByPath = useStoryPullRequests(
+    workspaceId,
+    stories.map((story, index) => ({
+      path: story.path,
+      threads: storyThreadQueries[index]?.data ?? [],
+    })),
+    revision,
+    false,
+    false,
+    refresh,
+  );
+  return { storyThreadQueries, prsByPath };
+}
+
 export function useStoryPullRequests(
   workspaceId: string,
   stories: {
@@ -83,6 +122,7 @@ export function useStoryPullRequests(
   revision?: string,
   delivery = false,
   historical = false,
+  refresh = delivery,
 ) {
   type Source = Pick<DeliveryPullRequests, "connectionId" | "sourceGeneration">;
   type StoryPr = GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItem &
@@ -129,7 +169,7 @@ export function useStoryPullRequests(
           delivery: delivery ? "true" : undefined,
           historical: historical ? "true" : undefined,
         }),
-        { query: { retry: false, refetchInterval: delivery ? 30000 : false } },
+        { query: { retry: false, refetchInterval: refresh ? 30000 : false } },
       ),
     ),
   });
@@ -137,6 +177,7 @@ export function useStoryPullRequests(
     string,
     {
       pullRequests: StoryPr[];
+      pending: boolean;
       hasUnavailableSource: boolean;
       hasAvailableSource: boolean;
     }
@@ -151,9 +192,11 @@ export function useStoryPullRequests(
     for (const path of batch.storyPath) {
       const list = byPath.get(path) ?? {
         pullRequests: [],
+        pending: false,
         hasUnavailableSource: false,
         hasAvailableSource: false,
       };
+      list.pending ||= query.isPending;
       list.hasUnavailableSource ||= sourceUnavailable;
       list.hasAvailableSource ||=
         !!data?.repositoryFullName && !data.delivery?.unavailable;
