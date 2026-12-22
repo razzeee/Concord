@@ -1,18 +1,37 @@
-# <picture><source media="(prefers-color-scheme: dark)" srcset="apps/web/public/brand/werkli-on-dark.svg"><img src="apps/web/public/brand/werkli-on-light.svg" alt="Werkli" width="260"></picture>
+# ![Werkli](docs/werkli-banner.svg)
 
-Werkli is a self-hosted workspace for teams that write product specs in Git. Link a story to a Penpot board, inspect the application code at a recorded revision, and ask an agent to review the story against that evidence. The team decides which edits to publish.
+Werkli is a self-hosted workspace for teams that keep product specs in Git. You can write a story together, check it against the design and application code, and review the exact Git diff before you publish.
 
-See the [brand guide](docs/branding.md) for the logo, mascot and editable SVGs.
+[Run locally](#run-with-compose) · [Host with HTTPS](docs/hosting.md) · [Write your first story](docs/product-owner-guide.md) · [Develop locally](#develop-locally)
+
+## What happens when a story changes?
+
+Suppose your team wants customers to find a receipt after reloading the page.
+
+1. **Draft the change.** Add "The receipt remains available after reload" to the story's acceptance criteria. Other editors can pick up the saved draft. The published spec stays unchanged.
+2. **Review the diff.** Check the Markdown patch, then publish directly or request review on your Git host. If your workspace requires review, the spec changes when someone merges the patch.
+3. **Check the published story.** Link the Penpot board and ask an agent to check the story against the design and code. Open a finding to see the sources it used and which revisions it checked. Your team decides whether to revise the story or change the application.
 
 ## Run with Compose
 
-For an invite-only site, follow [Host Werkli with HTTPS](docs/hosting.md). For an existing installation, [keep your environment and volumes](docs/hosting.md#upgrade-an-existing-installation).
+These steps start a fresh local installation on x86-64 Linux. You'll need Docker with Compose 2.24.4 or newer, Bash, curl and OpenSSL. For an existing installation, [keep your environment and volumes](docs/hosting.md#upgrade-an-existing-installation).
 
-For local use on x86-64 Linux, download [`compose.yaml`](compose.yaml) and [`init-env.sh`](scripts/init-env.sh) from the same successful [image build](https://github.com/razzeee/Werkli/actions/workflows/publish-images.yml). In a new directory, run these commands with the build's full commit SHA and your email. For private images, first run `docker login ghcr.io` with a classic GitHub token with `read:packages`.
+Copy the full 40-character commit SHA from a successful [image build](https://github.com/razzeee/Werkli/actions/workflows/publish-images.yml). Replace `FULL_COMMIT_SHA` below. For private images, first run `docker login ghcr.io` with a classic GitHub token with `read:packages`.
 
 ```bash
-bash init-env.sh FULL_COMMIT_SHA
+mkdir -m 700 werkli-local
+cd werkli-local
+rev=FULL_COMMIT_SHA
+base=https://raw.githubusercontent.com/razzeee/Werkli/$rev
+curl -fsSLO "$base/compose.yaml"
+curl -fsSLO "$base/scripts/init-env.sh"
+bash init-env.sh "$rev"
 docker compose up -d --wait
+```
+
+Create the first admin account. Replace `admin@example.com` with your email.
+
+```bash
 read -rsp 'Admin password (12+ characters): ' BOOTSTRAP_PASSWORD; echo
 export BOOTSTRAP_PASSWORD
 docker compose exec -e BOOTSTRAP_EMAIL=admin@example.com -e BOOTSTRAP_PASSWORD \
@@ -22,23 +41,23 @@ unset BOOTSTRAP_PASSWORD
 
 Sign in at <http://localhost:4180>. If you change `WEB_PORT`, update `WEB_ORIGIN` to match. For the optional Penpot profile, follow [Penpot setup](docs/integrations.md#penpot).
 
-### Optional runner setup
-
-The included Instance runner handles Git checkouts without KVM or pairing. [Enable sandboxed commands](docs/runner-setup.md) on that runner or [connect another device](docs/runner-devices.md) for local checkouts and read-only Workbench turns.
-
 ### Create your first workspace
 
-For automatic Git setup, [configure Forgejo](docs/integrations.md#automatic-workspace-sources) **before** creating the workspace.
+The context repository stores your published specs. If your Git repository is empty, make an initial commit and push it so Werkli has a branch to synchronize. To have Werkli create the repository for you, [configure Forgejo](docs/integrations.md#automatic-workspace-sources) before creating the workspace.
 
 1. Choose **New workspace**, enter a name, select **Product** under **Capabilities**, and choose **Create workspace**.
-2. Open **Sources**. If you skipped automatic setup, enter your repository URL and branch under **Context repository**. Supply a token with write access to publish stories, even in a public repository. Direct publication also requires permission to push to the selected branch. Save the connection and choose **Synchronize** if needed.
+2. Open **Sources**. If you brought your own repository, enter its URL and branch under **Context repository**. Supply a token with write access to publish stories, even in a public repository. Direct publication also requires permission to push to the selected branch. Save the connection and choose **Synchronize** if needed.
 3. When the context repository shows **Current** and a pinned revision, open **Stories**. Follow the [product owner guide](docs/product-owner-guide.md) to save and publish your first story.
+
+### Optional runner setup
+
+The included Instance runner handles Git checkouts without KVM or pairing. You can also [connect another device](docs/runner-devices.md) for local checkouts and read-only Workbench turns. [Sandboxed commands](docs/runner-setup.md) and [Workbench editing guests](docs/runner-host.md#workbench-editing-guests) require KVM.
 
 ## Develop locally
 
-To build containers from a checkout, add `COMPOSE_FILE=compose.yaml:compose.build.yaml` to `.env`. Run `WERKLI_BUILD_COMMIT="$(git rev-parse HEAD)" docker compose up -d --build`. **Admin > System settings** shows the web commit, or `Unknown` if you omit `WERKLI_BUILD_COMMIT`. The commit excludes uncommitted edits.
+### Run the development servers
 
-Install Node.js 26, pnpm 10, and Docker with Compose. For a fresh checkout, run `bash scripts/init-env.sh latest`. Add `BOOTSTRAP_EMAIL` and `BOOTSTRAP_PASSWORD` to `.env` for `pnpm db:bootstrap`. Use at least 12 characters and quote shell metacharacters. See [`.env.example`](.env.example) for optional settings.
+These instructions use Bash on Linux. Install Node.js 26, pnpm 10, OpenSSL and Docker with Compose. For a fresh checkout, run `bash scripts/init-env.sh latest`. Add `BOOTSTRAP_EMAIL` and `BOOTSTRAP_PASSWORD` to `.env` for `pnpm db:bootstrap`. Use at least 12 characters and quote shell metacharacters. See [`.env.example`](.env.example) for optional settings.
 
 ```sh
 docker compose up -d postgres
@@ -57,6 +76,18 @@ pnpm dev
 Open <http://localhost:5173>. For local Git hosting, also start `docker compose up -d forgejo`.
 
 The web image includes the `werkli-acp` downloads under workspace **Settings > Connections**. To include them when running Vite from a checkout, install Bun 1.4.5 and `zip`, then run `sh scripts/build-acp-downloads.sh` before starting Vite.
+
+### Build containers from source
+
+In a fresh checkout, run `bash scripts/init-env.sh latest` to create `.env`. Add `COMPOSE_FILE=compose.yaml:compose.build.yaml` to `.env`, then run:
+
+```sh
+WERKLI_BUILD_COMMIT="$(git rev-parse HEAD)" docker compose up -d --build
+```
+
+**Admin > System settings** shows the web commit, or `Unknown` if you omit `WERKLI_BUILD_COMMIT`. The commit excludes uncommitted edits.
+
+### Service ports
 
 | Service    | Default port                         | Configuration                                |
 | ---------- | ------------------------------------ | -------------------------------------------- |
@@ -103,3 +134,4 @@ Run `pnpm check`, `pnpm test`, `pnpm build`, `pnpm format:check`, `pnpm lint`, a
 - [Manage runner upgrades, recovery and guest images](docs/runner-host.md).
 - [Back up the Compose volumes and rehearse a restore](docs/reference-recovery.md).
 - [Test a live Penpot import](docs/penpot.md) or inspect the [retained demo stories](docs/local-demo.md).
+- Find the logo, mascot and editable SVGs in the [brand guide](docs/branding.md).
