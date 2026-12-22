@@ -1583,7 +1583,10 @@ function AppLayout() {
                     </span>
                     <ChevronDownIcon />
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
+                  <DropdownMenuContent
+                    align="end"
+                    className="[&_[role=menuitem]:not([aria-disabled=true])]:cursor-pointer"
+                  >
                     <DropdownMenuGroup>
                       <DropdownMenuLabel>
                         {data.user.name}
