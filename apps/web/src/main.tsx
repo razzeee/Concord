@@ -11726,18 +11726,29 @@ function ProductStories({
             </Empty>
           ) : null}
           {abandonedDrafts.length > 0 ? (
-            <details className="rounded-md border bg-card/40 px-4 py-3 text-sm">
-              <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground">
-                Discarded changes ({abandonedDrafts.length})
+            <details className="group/discarded rounded-xl bg-card p-4 text-sm">
+              <summary className="flex cursor-pointer list-none items-center gap-2 rounded-sm font-semibold text-foreground hover:text-primary [&::-webkit-details-marker]:hidden">
+                <ChevronRightIcon
+                  aria-hidden="true"
+                  className="size-4 text-muted-foreground group-open/discarded:rotate-90 motion-safe:transition-transform"
+                />
+                Discarded changes
+                <span className="rounded-md bg-muted px-2 py-0.5 text-xs font-medium tabular-nums text-muted-foreground">
+                  {abandonedDrafts.length}
+                </span>
               </summary>
-              <ul className="mt-3 flex flex-col gap-2 border-t pt-3">
+              <p className="mt-2 text-muted-foreground">
+                Open a draft to check the saved changes, then choose{" "}
+                <strong className="font-medium text-foreground">
+                  Restore changes
+                </strong>
+                .
+              </p>
+              <ul className="mt-4 flex flex-col gap-2">
                 {abandonedDrafts.map((draft) => (
-                  <li
-                    key={draft.id}
-                    className="flex items-center justify-between gap-3 text-xs"
-                  >
+                  <li key={draft.id}>
                     <Link
-                      className="font-medium text-primary hover:underline"
+                      className="group/draft grid gap-2 rounded-lg bg-muted/60 px-4 py-3 hover:bg-muted focus-visible:bg-muted lg:grid-cols-[1fr_1fr_auto] lg:items-center lg:gap-6"
                       to="/$workspaceSlug/drafts/$draftNumber"
                       params={{
                         workspaceSlug,
@@ -11745,7 +11756,30 @@ function ProductStories({
                       }}
                       search={filters}
                     >
-                      {storyTitle(draft)}
+                      <span className="flex min-w-0 flex-col gap-1">
+                        <span className="font-semibold text-foreground [overflow-wrap:anywhere]">
+                          {storyTitle(draft)}
+                        </span>
+                        <span className="text-xs tabular-nums text-muted-foreground">
+                          Draft #{draft.number}
+                        </span>
+                      </span>
+                      <span className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                        {draft.savedBy && <span>Saved by {draft.savedBy}</span>}
+                        <span>
+                          Discarded{" "}
+                          <time dateTime={draft.updatedAt}>
+                            {formatExactTime(draft.updatedAt)}
+                          </time>
+                        </span>
+                      </span>
+                      <span className="flex items-center gap-1 font-medium text-primary group-hover/draft:underline group-focus-visible/draft:underline">
+                        Open draft
+                        <ChevronRightIcon
+                          aria-hidden="true"
+                          className="size-4"
+                        />
+                      </span>
                     </Link>
                   </li>
                 ))}
