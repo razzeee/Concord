@@ -31,7 +31,7 @@ import {
   deliverStoryRemoval,
 } from "@werkli/auth/federation";
 import { decideWorkspaceAction } from "@werkli/policy";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { and, asc, eq, sql, type SQL } from "drizzle-orm";
@@ -71,6 +71,8 @@ import {
   contextDrafts,
   contextIndexRuns,
   contextReviews,
+  federationConsents,
+  federationHandles,
   gapScans,
   gitForgeConnections,
   gitForgeWebhookDeliveries,
@@ -511,6 +513,124 @@ integration("walking-skeleton API", () => {
     });
     expect(response.json()).toMatchObject({
       user: { themePreference: "system" },
+    });
+  });
+
+  test("the account upgrade assigns permanent Handles without enabling federation", async () => {
+    const [workspace] = await database.db
+      .insert(workspaces)
+      .values({ name: "Legacy", slug: "legacy" })
+      .returning();
+    const [owner] = await database.db
+      .insert(users)
+      .values({ name: "Owner", email: "owner@example.test" })
+      .returning();
+    await database.db.execute(sql`
+      insert into federation_handles (handle, origin, enabled, signing_key_encrypted, workspace_id, user_id, personal_actor_id)
+      values ('alex', ${origin}, true, 'workspace-key', ${workspace!.id}, null, null),
+             ('alex1', ${origin}, false, '', null, null, gen_random_uuid()),
+             ('alex2', ${origin}, false, 'paused-key', null, ${owner!.id}, gen_random_uuid())
+    `);
+    await database.db.insert(federationConsents).values({
+      userId: owner!.id,
+      workspaceId: workspace!.id,
+    });
+    const consents = await database.db.select().from(federationConsents);
+    const identities = () =>
+      database.db
+        .select()
+        .from(federationHandles)
+        .orderBy(federationHandles.handle);
+    const reserved = await identities();
+    await database.db.insert(users).values({
+      name: "Ghost",
+      email: "removed@deleted.invalid",
+      deactivatedAt: new Date(),
+      deletedAt: new Date(),
+    });
+    const passwordHash = await hashPassword(password);
+    await database.db.insert(users).values(
+      [
+        "Alex@z.test",
+        "alex@a.test",
+        "A.li-ce+7@example.test",
+        "東京@example.test",
+        "abcdefghijklmnopqrstuvwxyz123456@a.test",
+        "abcdefghijklmnopqrstuvwxyz123456@b.test",
+      ].map((email, index) => ({
+        email,
+        name: String(index),
+        createdAt: new Date(2020, 0, index + 1),
+        passwordHash,
+      })),
+    );
+    const upgrade = async () => {
+      const migration = await readFile(
+        new URL(
+          "../../../packages/database/drizzle/0100_personal_handles.sql",
+          import.meta.url,
+        ),
+        "utf8",
+      );
+      await database.db.transaction(async (tx) => {
+        await tx.execute(
+          sql`select set_config('werkli.web_origin', ${origin}, true)`,
+        );
+        await tx.execute(sql.raw(migration));
+      });
+    };
+    await upgrade();
+    const assigned = await identities();
+    expect(assigned).toEqual(expect.arrayContaining(reserved));
+    for (const identity of assigned.filter(
+      (row) => row.userId && row.userId !== owner!.id,
+    )) {
+      expect(identity).toMatchObject({
+        origin,
+        enabled: false,
+        signingKeyEncrypted: "",
+        personalActorId: expect.any(String),
+      });
+    }
+    expect(
+      await database.db
+        .select({ handle: federationHandles.handle })
+        .from(users)
+        .innerJoin(federationHandles, eq(users.id, federationHandles.userId))
+        .orderBy(users.name),
+    ).toEqual([
+      { handle: "alex3" },
+      { handle: "alex4" },
+      { handle: "a_li_ce_7" },
+      { handle: "member" },
+      { handle: "abcdefghijklmnopqrstuvwxyz1234" },
+      { handle: "abcdefghijklmnopqrstuvwxyz1231" },
+      { handle: "alex2" },
+    ]);
+    const email = "changed@example.test";
+    await database.db.update(users).set({ email }).where(eq(users.name, "0"));
+    await upgrade();
+    expect(await identities()).toEqual(assigned);
+    expect(await database.db.select().from(federationConsents)).toEqual(
+      consents,
+    );
+    expect(await database.db.select().from(jobOutbox)).toEqual([]);
+    const login = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      headers: { origin },
+      payload: { email, password },
+    });
+    expect(login.statusCode).toBe(200);
+    const cookie = `${login.cookies[0]!.name}=${login.cookies[0]!.value}`;
+    const settings = await app.inject({
+      url: "/api/account/federation",
+      headers: { cookie },
+    });
+    expect(settings.json()).toMatchObject({
+      handle: "alex3",
+      domain: new URL(origin).host,
+      enabled: false,
     });
   });
 
