@@ -1,14 +1,9 @@
 import type { DraftArtifactInput } from "@werkli/contracts";
 import { ChevronRightIcon } from "lucide-react";
 import { lazy, Suspense, type ReactNode } from "react";
-import remarkGfm from "remark-gfm";
-import type { Components } from "streamdown";
+import { MarkdownPreview } from "@/components/markdown-editor";
 import { markdownBody } from "@/lib/page-primitives";
-import { cn } from "@/lib/utils";
 
-const Streamdown = lazy(() =>
-  import("streamdown").then(({ Streamdown }) => ({ default: Streamdown })),
-);
 const UnifiedDiffViewer = lazy(
   () => import("@/components/unified-diff-viewer"),
 );
@@ -23,10 +18,6 @@ const fields = {
   relationships: "Relationships",
   targetRepositoryId: "Application repository",
 } as const;
-
-const previewComponents: Components = {
-  img: ({ alt }) => (alt ? <span>{alt}</span> : null),
-};
 
 function comparisonValue(
   artifact: DraftArtifactInput,
@@ -111,7 +102,11 @@ export function ChangeComparison({
   updating?: boolean;
   previousLabel?: string;
 }) {
-  const changes: { label: string; previous: string; proposed: string }[] = [];
+  const changes: {
+    label: string;
+    previous: ReactNode;
+    proposed: ReactNode;
+  }[] = [];
   if (before && diff !== "") {
     for (const [key, label] of Object.entries(fields)) {
       const field = key as keyof typeof fields;
@@ -129,28 +124,20 @@ export function ChangeComparison({
       const old = sections(before.markdown),
         next = sections(after.markdown);
       for (const label of new Set([...old.keys(), ...next.keys()])) {
-        if (old.get(label) !== next.get(label))
+        const previous = old.get(label);
+        const proposed = next.get(label);
+        if (previous !== proposed)
           changes.push({
             label,
-            previous: old.get(label) ?? "Not present",
-            proposed: next.get(label) ?? "Removed",
+            previous: <MarkdownPreview markdown={previous ?? "Not present"} />,
+            proposed: <MarkdownPreview markdown={proposed ?? "Removed"} />,
           });
       }
     }
   }
   const primaryDiff = before && changes.length === 0 ? diff : undefined;
   const document = (
-    <Suspense fallback={<p role="status">Loading document preview...</p>}>
-      <Streamdown
-        className={cn(markdownBody, "min-w-0 wrap-anywhere")}
-        mode="static"
-        remarkPlugins={[remarkGfm]}
-        components={previewComponents}
-        skipHtml
-      >
-        {after.markdown}
-      </Streamdown>
-    </Suspense>
+    <MarkdownPreview className={markdownBody} markdown={after.markdown} />
   );
   return (
     <div className="@container flex min-w-0 flex-col gap-5">

@@ -420,9 +420,10 @@ function StoryChoices({
                 </Link>
               </h2>
               {body.description && (
-                <p className="line-clamp-3 max-w-prose text-base leading-relaxed text-muted-foreground">
-                  {body.description}
-                </p>
+                <MarkdownPreview
+                  className="max-w-prose text-base leading-relaxed text-muted-foreground"
+                  markdown={body.description}
+                />
               )}
               <div className="flex flex-wrap items-start gap-x-5 gap-y-2 pt-1">
                 <Link

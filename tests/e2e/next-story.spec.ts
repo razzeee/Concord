@@ -21,7 +21,7 @@ async function setupStories(page: Page) {
     properties: {},
     markdown:
       key === "upgrade"
-        ? "## Description\nOperators can upgrade without changing who can join their installation.\n\n## Acceptance criteria\nExisting users can sign in. Anonymous visitors cannot register."
+        ? "## Description\nOperators can [upgrade (issue #20)](https://forge.example/team/app/issues/20) without changing who can join their installation.\n\n## Acceptance criteria\n- Existing users can sign in.\n- Anonymous visitors **cannot register**."
         : "",
     relationships:
       key === "signup"
@@ -89,6 +89,14 @@ test("choose a goal across story filters and inspect its prerequisites", async (
     name: /Upgrade a private/,
   });
   await expect(suggestion).toBeVisible();
+  await page.getByRole("button", { name: "upgrade (issue #20)" }).click();
+  const destination = page.getByText(
+    "https://forge.example/team/app/issues/20",
+    { exact: true },
+  );
+  await expect(destination).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(destination).toBeHidden();
   await page.getByRole("radio", { name: /Copy the reviewed revision/ }).check();
   await expect(
     page.getByRole("heading", { name: "Copy the reviewed revision" }),
@@ -104,6 +112,9 @@ test("choose a goal across story filters and inspect its prerequisites", async (
   );
   await page.getByText("Acceptance criteria", { exact: true }).click();
   await expect(page.getByText(/Existing users can sign in/)).toBeVisible();
+  await expect(
+    page.getByRole("listitem").getByText("cannot register", { exact: true }),
+  ).toBeVisible();
   await page.getByText("Dependencies", { exact: true }).click();
   await expect(page.getByText(/Before Open and close/)).toBeVisible();
   const signup = page.getByRole("heading", { name: /Open and close public/ });

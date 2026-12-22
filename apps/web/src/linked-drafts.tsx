@@ -9,6 +9,7 @@ import {
 import * as werkli from "@/api/generated/werkli";
 import type { PostApiWorkspacesWorkspaceIdChangesDraftStory200BreakdownItem as Proposal } from "@/api/generated/models";
 import { Button } from "@/components/ui/button";
+import { MarkdownPreview } from "@/components/markdown-editor";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   NativeSelect,
@@ -195,16 +196,18 @@ export function LinkedDrafts({
                         : "Unlinked"}
                     </p>
                   )}
-                  <p className="whitespace-pre-wrap">{item.description}</p>
+                  <MarkdownPreview markdown={item.description} />
                   {item.criteria && (
-                    <p className="whitespace-pre-wrap">
-                      {item.type === "requirement"
-                        ? "Verification"
-                        : item.type === "feature"
-                          ? "Success criteria"
-                          : "Acceptance criteria"}
-                      : {item.criteria}
-                    </p>
+                    <>
+                      <p className="font-medium">
+                        {item.type === "requirement"
+                          ? "Verification"
+                          : item.type === "feature"
+                            ? "Success criteria"
+                            : "Acceptance criteria"}
+                      </p>
+                      <MarkdownPreview markdown={item.criteria} />
+                    </>
                   )}
                 </>
               ) : (

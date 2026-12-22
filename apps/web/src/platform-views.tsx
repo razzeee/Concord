@@ -1,4 +1,5 @@
 import { formatExactTime } from "@/lib/time";
+import { MarkdownPreview } from "@/components/markdown-editor";
 import * as werkli from "@/api/generated/werkli";
 import {
   deliveryPullRequestSearch,
@@ -400,9 +401,10 @@ export function RequirementImpactCard({
                     <code className="break-all">
                       {report.data[key].path} @ {report.data[key].revision}
                     </code>
-                    <pre className="font-mono text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
-                      {report.data[key].text}
-                    </pre>
+                    <MarkdownPreview
+                      className="text-sm"
+                      markdown={report.data[key].text}
+                    />
                   </div>
                 ))}
               </details>
