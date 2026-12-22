@@ -883,8 +883,7 @@ export function ImportPageView({
               role="status"
               className="flex items-center gap-2 text-muted-foreground"
             >
-              <Spinner aria-hidden className="motion-reduce:animate-none" />{" "}
-              Loading import history…
+              <Spinner aria-hidden /> Loading import history…
             </p>
           )}
           {importsQuery.isError && (
@@ -917,7 +916,7 @@ export function ImportPageView({
           {Object.entries(importGroups).map(([group, runs]) => {
             if (!runs.length) return null;
             return (
-              <div key={group} className="space-y-2">
+              <div key={group} className="flex flex-col gap-2">
                 <h3 className="flex items-baseline gap-2 font-semibold">
                   {group}
                   <span className="text-xs font-medium tabular-nums text-muted-foreground">
@@ -1214,7 +1213,7 @@ export function ImportPageView({
             )}
 
           {run.status === "failed" && (
-            <div className="space-y-1 text-compact">
+            <div className="flex flex-col gap-1 text-compact">
               <p>
                 {run.errorMessage ?? "Import failed."}{" "}
                 <code className="text-xs text-muted-foreground">
@@ -1250,7 +1249,10 @@ export function ImportPageView({
                 ) : (
                   <ChevronRightIcon data-icon="inline-start" />
                 )}
-                <AlertTriangleIcon className="text-warning" />
+                <AlertTriangleIcon
+                  data-icon="inline-start"
+                  className="text-warning"
+                />
                 {run.warnings.length} warning
                 {run.warnings.length === 1 ? "" : "s"}
               </Button>
