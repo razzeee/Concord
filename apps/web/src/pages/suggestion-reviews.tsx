@@ -21,7 +21,7 @@ export function SuggestedChangesPage({ workspaceId }: { workspaceId: string }) {
     <div
       className={`flex max-w-4xl flex-col items-start gap-4 wrap-anywhere ${pagePad}`}
     >
-      <header className="space-y-2">
+      <header className="flex flex-col gap-2">
         <h1 className={pageTitle}>Suggested changes</h1>
         <p className="text-sm text-muted-foreground">
           Review suggestions for public stories. Publish accepted edits
@@ -118,13 +118,13 @@ function ReviewList({
         ) : null)}
       <div
         hidden={unavailable || !query.data?.length}
-        className="w-full min-w-0 space-y-6"
+        className="flex w-full min-w-0 flex-col gap-6"
       >
         {groups.map(({ key, title, icon: Icon }) => {
           const items = grouped[key];
           if (!items.length) return null;
           return (
-            <section key={key} className="space-y-2">
+            <section key={key} className="flex flex-col gap-2">
               <h2 className={`flex items-center gap-2 ${sectionTitle}`}>
                 <Icon aria-hidden className="size-4 text-primary" />
                 {title}
