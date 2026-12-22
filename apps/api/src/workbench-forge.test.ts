@@ -167,7 +167,7 @@ test.each(["issue", "pull_request"])(
   "GitLab %s retries reconcile only the selected note collection",
   async (target) => {
     const requestId = crypto.randomUUID();
-    const body = `Checked\n\n<!-- concord-request:${requestId} -->`;
+    const body = `Checked\n\n<!-- werkli-request:${requestId} -->`;
     const note = { id: 32, body, created_at: "now" };
     const { run, send } = gitlab(
       Response.json(note),

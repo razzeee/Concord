@@ -31,6 +31,7 @@ test("an administrator can review a read and enable or withdraw scoped access", 
   let created = false;
   let version = 0;
   let enabled = false;
+  let searchEndpoint: string | null = null;
   const other = await context.newPage();
   await other.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
   await context.route("**/api/**", async (route) => {
@@ -78,17 +79,14 @@ test("an administrator can review a read and enable or withdraw scoped access", 
       if (request.method() === "PUT") {
         const body = request.postDataJSON();
         expect(body.version).toBe(version++);
-        enabled = body.provider === "tavily";
-        expect(body.credential).toBe(
-          enabled ? `test-key-${version}` : undefined,
-        );
+        enabled = body.provider === "searxng";
+        expect(Object.keys(body).sort()).toEqual(["provider", "version"]);
       }
       return route.fulfill({
         json: {
           version,
-          provider: enabled ? "tavily" : null,
-          credentialRef: enabled ? id : null,
-          rotatedAt: enabled ? new Date().toISOString() : null,
+          provider: enabled ? "searxng" : null,
+          endpoint: searchEndpoint,
         },
       });
     }
@@ -166,14 +164,17 @@ test("an administrator can review a read and enable or withdraw scoped access", 
   const search = page
     .getByRole("heading", { name: "Web search", exact: true })
     .locator("xpath=ancestor::section[1]");
+  const enableSearch = search.getByRole("button", { name: "Enable search" });
+  await expect(search.getByText("Unavailable", { exact: true })).toBeVisible();
+  await expect(enableSearch).toBeDisabled();
+  searchEndpoint = "http://searxng:8080/search";
+  await page.reload();
   await expect(search.getByText("Disabled", { exact: true })).toBeVisible();
-  for (const action of ["Enable Tavily", "Replace key"]) {
-    const key = search.getByLabel("Tavily API key");
-    await key.fill(`test-key-${version + 1}`);
-    await search.getByRole("button", { name: action }).press("Enter");
-    await expect(key).toHaveValue("");
-    await expect(search.getByText("Enabled", { exact: true })).toBeVisible();
-  }
+  await expect(
+    search.getByText(`Search endpoint: ${searchEndpoint}`),
+  ).toBeVisible();
+  await enableSearch.press("Enter");
+  await expect(search.getByText("Enabled", { exact: true })).toBeVisible();
   await search.getByRole("button", { name: "Disable search" }).click();
   await expect(search.getByText("Disabled", { exact: true })).toBeVisible();
   await page

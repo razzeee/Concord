@@ -22,6 +22,11 @@ export interface AcpToolLocation {
 
 const PATH_SEGMENT_CHARS = `[^/\\s"'\\\`<>|:,;()\\[\\]{}]`;
 
+function worktreeMatcher(root: string) {
+  const end = /(?=[.,:;!?'")\]}`>]*(?:$|\s|\|)|"[,}\]]|\)!?\[[^\]\n]*\]\()/;
+  return new RegExp(`${root}(/|${end.source})`, "g");
+}
+
 function buildWorktreeMatchers(context: PathSanitizeContext): RegExp[] {
   const matchers: RegExp[] = [];
 
@@ -29,7 +34,7 @@ function buildWorktreeMatchers(context: PathSanitizeContext): RegExp[] {
     for (const rawPrefix of context.knownPrefixes) {
       const normalized = rawPrefix.replace(/\/+$/, "");
       if (!normalized) continue;
-      matchers.push(new RegExp(`${RegExp.escape(normalized)}(\\/)?`, "g"));
+      matchers.push(worktreeMatcher(RegExp.escape(normalized)));
     }
   }
 
@@ -39,20 +44,14 @@ function buildWorktreeMatchers(context: PathSanitizeContext): RegExp[] {
     : `${PATH_SEGMENT_CHARS}+`;
 
   matchers.push(
-    new RegExp(
-      `(?:\\/${PATH_SEGMENT_CHARS}+)*\\/${wsEsc}\\/worktrees\\/${threadPattern}(\\/|(?=$|[\\s"'\\x60]))`,
-      "g",
+    worktreeMatcher(
+      `(?:\\/${PATH_SEGMENT_CHARS}+)*\\/${wsEsc}\\/worktrees\\/${threadPattern}`,
     ),
-    new RegExp(
-      `(?:\\/${PATH_SEGMENT_CHARS}+)+\\/${wsEsc}\\/threads\\/${threadPattern}\\/worktree(\\/)?`,
-      "g",
+    worktreeMatcher(
+      `(?:\\/${PATH_SEGMENT_CHARS}+)+\\/${wsEsc}\\/threads\\/${threadPattern}\\/worktree`,
     ),
-  );
-
-  matchers.push(
-    new RegExp(
-      `(?:\\/${PATH_SEGMENT_CHARS}+)*\\/concord-worktrees\\/${PATH_SEGMENT_CHARS}+\\/(?:threads\\/${PATH_SEGMENT_CHARS}+\\/worktree|bare)(\\/)?`,
-      "g",
+    worktreeMatcher(
+      `(?:\\/${PATH_SEGMENT_CHARS}+)*\\/(?:werkli|concord)-worktrees\\/${PATH_SEGMENT_CHARS}+\\/(?:threads\\/${PATH_SEGMENT_CHARS}+\\/worktree|bare)`,
     ),
   );
 
@@ -65,32 +64,15 @@ export function stripWorktreePaths(
 ): string {
   if (!input || !input.includes("/")) return input;
   const matchers = buildWorktreeMatchers(context);
-  let output = input;
-
-  for (const matcher of matchers) {
-    output = output.replace(
-      matcher,
-      (
-        match: string,
-        trailingSlash: string | undefined,
-        offset: number,
-        full: string,
-      ) => {
-        if (trailingSlash) {
-          return "";
-        }
-        const nextChar = full[offset + match.length];
-        if (nextChar === "/") {
-          return "";
-        }
-        return ".";
-      },
-    );
+  const parts = input.split(/(\bhttps?:\/\/(?:[^\s"`<>|)]|\)(?!!?\[))+)/i);
+  for (let i = 0; i < parts.length; i += 2) {
+    let text = parts[i]!;
+    for (const matcher of matchers) {
+      text = text.replace(matcher, (_, slash: string) => (slash ? "" : "."));
+    }
+    parts[i] = text.replace(/\b([ab])\/\//g, "$1/");
   }
-
-  output = output.replace(/\b([ab])\/\//g, "$1/");
-
-  return output;
+  return parts.join("");
 }
 
 export function stripWorktreePathsInValue(

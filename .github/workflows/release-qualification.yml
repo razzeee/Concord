@@ -1,0 +1,145 @@
+name: Release qualification
+run-name: Qualify Werkli ${{ inputs.revision }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Published Werkli commit on main (full SHA)
+        required: true
+        type: string
+      kvm:
+        description: Include isolation and acceptance on the dedicated KVM runner
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  revision:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a published release from main
+        env:
+          REVISION: ${{ inputs.revision }}
+        run: |
+          [[ $GITHUB_REF == refs/heads/main && $REVISION =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor ebd1f817351ca3d03bc6da5596234f5b5661570b "$REVISION"
+          git rev-list --first-parent HEAD | grep -Fx "$REVISION"
+          for service in api worker runner web; do
+            image="ghcr.io/razzeee/werkli-$service:$REVISION"
+            docker buildx imagetools inspect "$image" --format '{{json .Image}}' |
+              jq -e --arg sha "$REVISION" '.config.Labels |
+                .["org.opencontainers.image.revision"] == $sha and
+                .["org.opencontainers.image.source"] == "https://github.com/razzeee/Werkli"'
+          done
+      - if: ${{ !inputs.kvm }}
+        run: echo 'KVM isolation and acceptance were not requested.' >> "$GITHUB_STEP_SUMMARY"
+
+  install:
+    name: Werkli upgrade and fresh install
+    needs: revision
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PREVIOUS: 2494387bb9645d2b4a73cb03d7490c1226e559da
+      REVISION: ${{ inputs.revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Pull both published releases and their dependencies
+        run: |
+          for ref in "$PREVIOUS" "$REVISION"; do
+            git show "$ref:compose.yaml" |
+              WERKLI_IMAGE_TAG="$ref" RUNNER_TOKEN=fixture REPOSITORY_ENCRYPTION_KEY=fixture \
+              docker compose -f - pull postgres forgejo api worker runner web
+          done
+      - run: bash scripts/install-upgrade.sh "$PREVIOUS" "$REVISION"
+
+  hosted:
+    needs: revision
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [recovery, penpot, browser-and-forgejo]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - &qualification-tests
+        name: Use the selected release with the current qualification tests
+        env:
+          REVISION: ${{ inputs.revision }}
+        run: |
+          git switch --detach "$REVISION"
+          git restore --source="$GITHUB_SHA" -- \
+            scripts/acceptance.sh scripts/reference-recovery-test.sh \
+            scripts/reference-recovery-workbench-test.mjs \
+            scripts/penpot-acceptance.{sh,mjs} compose.penpot-test.yaml \
+            packages/git/src/forgejo.integration.test.ts scripts/forgejo-acceptance-bootstrap.sh \
+            tests/e2e/{account-theme,bulk-story-edit,draft-ids,organizations,walking-skeleton}.spec.ts \
+            tests/e2e/workspace-navigation.ts
+      - uses: ./.github/actions/setup
+      - run: pnpm build
+      - if: matrix.suite == 'recovery'
+        name: Back up, upgrade, restore, roll back and upgrade again
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y acl
+          bash scripts/reference-recovery-test.sh
+      - if: matrix.suite == 'penpot'
+        name: Live Penpot integration
+        run: pnpm test:penpot
+      - if: matrix.suite == 'browser-and-forgejo'
+        name: Desktop, narrow and live Forgejo tests
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          bash scripts/acceptance.sh --published
+
+  kvm:
+    if: inputs.kvm
+    needs: revision
+    runs-on: [self-hosted, linux, x64, werkli-kvm]
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: fixture
+          POSTGRES_DB: werkli_test
+        ports:
+          - 127.0.0.1::5432
+        options: --health-cmd "pg_isready -U postgres -d werkli_test" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - *qualification-tests
+      - uses: ./.github/actions/setup
+      - run: pnpm build
+      - run: pnpm exec playwright install chromium
+      - name: Verify isolation and run guest acceptance
+        env:
+          TEST_DATABASE_URL: postgres://postgres:fixture@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/werkli_test
+        run: |
+          [[ -r /dev/kvm && -w /dev/kvm ]]
+          : "${WERKLI_WORKBENCH_GUEST_DIR:?Set the pinned guest directory on the runner}"
+          : "${WERKLI_WORKBENCH_GUEST_SHA256:?Set trusted guest digests on the runner}"
+          DATABASE_URL="$TEST_DATABASE_URL" pnpm db:migrate
+          pnpm test:acceptance

@@ -38,8 +38,8 @@ Retaining the deployment leaves Penpot, the databases, Redis, and an idle Node r
 - All service, network and volume names belong to `werkli-penpot-acceptance`. Cleanup does not use Docker prune or the normal `compose.yaml`; unrelated `backend-*` containers are untouched.
 - Penpot backend, frontend, and exporter use the same image tag. Backend and exporter share Redis; Penpot and Werkli have separate PostgreSQL 19 databases. Werkli applies the checked-in baseline.
 - Flags enable registration, password login, access tokens and webhooks. The optional Penpot admin console and telemetry are disabled. Email verification and secure cookies are disabled for this private HTTP deployment.
-- The public URI is `http://penpot-frontend:8080`. Native callbacks go to `http://receiver:3000` on the project network.
-- `PENPOT_SSRF_ALLOWED_HOSTS=receiver` permits that exact callback hostname. It does not disable SSRF checks globally or allow all private-network destinations.
+- The public URI is `http://penpot-frontend:8080`. Native callbacks go through Werkli's Nginx configuration at `http://callback:8080`. Nginx strips Java's HTTP/2 upgrade headers before forwarding the request to the API.
+- `PENPOT_SSRF_ALLOWED_HOSTS=callback` permits only that callback hostname on the private network.
 - Credentials in the compose file are disposable test credentials. Do not reuse this configuration for production or publish its services to the internet.
 
 ## Provisioning protocol

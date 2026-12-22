@@ -2724,9 +2724,10 @@ test("returns to the filtered review list after editing a story review", async (
   await page.route(`**${base}/stories/drafts`, (route) =>
     route.fulfill({ json: { drafts: [draft] } }),
   );
-  await page.route(`**${base}/drafts/${draftNumber}`, (route) =>
-    route.fulfill({ json: draft }),
-  );
+  for (const id of [draftNumber, draftId])
+    await page.route(`**${base}/drafts/${id}`, (route) =>
+      route.fulfill({ json: draft }),
+    );
   await page.goto("/product-workspace/product?tab=reviews&q=receipt&sort=az");
   await page.getByRole("link", { name: "Receipts", exact: true }).click();
   await page.getByRole("button", { name: "Edit review" }).click();

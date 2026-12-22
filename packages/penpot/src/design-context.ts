@@ -144,7 +144,7 @@ const MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024;
 
 export function artifactRoot(env: NodeJS.ProcessEnv = process.env) {
   return resolve(
-    env.WERKLI_ARTIFACT_DIR?.trim() || "/var/lib/concord-artifacts",
+    env.WERKLI_ARTIFACT_DIR?.trim() || "/var/lib/werkli-artifacts",
   );
 }
 

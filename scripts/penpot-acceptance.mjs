@@ -49,10 +49,7 @@ async function rpc(method, body = {}) {
       .map((value) => value.split(";", 1)[0])
       .join("; ");
   const text = await response.text();
-  assert(
-    response.ok,
-    `${method}: HTTP ${response.status}: ${text.slice(0, 1800)}`,
-  );
+  assert(response.ok, `${method}: HTTP ${response.status}`);
   return text ? JSON.parse(text) : null;
 }
 async function until(label, test, timeout = 240_000) {
@@ -191,8 +188,8 @@ const encryptionKey = Buffer.alloc(32, 9).toString("base64");
 let logs = "";
 const app = await createApp({
   databaseUrl: process.env.DATABASE_URL,
-  webOrigin: "http://receiver:3000",
-  publicApiUrl: "http://receiver:3000",
+  webOrigin: "http://callback:8080",
+  publicApiUrl: "http://callback:8080",
   cookieSecure: false,
   repositoryEncryptionKey: encryptionKey,
   penpotProviderFactory: createPenpotProvider,
@@ -222,7 +219,7 @@ app.addHook("onRequest", async (request) => {
   )
     nativePosts++;
 });
-await app.listen({ host: "0.0.0.0", port: 3000 });
+await app.listen({ host: "0.0.0.0", port: 4100 });
 try {
   await bootstrapAdministrator(db, email, password);
   const login = await app.inject({
@@ -410,11 +407,14 @@ try {
   await update([
     { type: "mod-page", id: pageId, name: "Polling recovery update" },
   ]);
-  await pool.query("update penpot_sources set next_poll_at=now() where id=$1", [
-    source.id,
-  ]);
+  const beforePoll = await sourceRow();
+  await pool.query(
+    "update penpot_sources set next_poll_at='epoch' where id=$1",
+    [source.id],
+  );
   await reconcilePenpotSources(db);
-  const prior = (await sourceRow()).current_snapshot_id;
+  assert.equal((await sourceRow()).generation, beforePoll.generation + 1);
+  const prior = beforePoll.current_snapshot_id;
   const failingStorage = await createPenpotDocumentStorage({
     WERKLI_ARTIFACT_DIR: join(
       process.env.WERKLI_ARTIFACT_DIR,

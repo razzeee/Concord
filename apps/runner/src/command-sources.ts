@@ -115,6 +115,8 @@ export async function createCommandSources(
   options: Options = {},
 ) {
   const limits = { ...commandPreparationLimits, ...options.limits };
+  const certificateAuthorityFile =
+    options.certificateAuthorityFile ?? process.env.RUNNER_REPOSITORY_CA_FILE;
   await mkdir(inputRoot, { recursive: true, mode: 0o700 });
   const root = await realpath(inputRoot);
   for (const directory of [
@@ -184,8 +186,8 @@ export async function createCommandSources(
     };
     config["fetch.uriprotocols"] = "";
     config["transfer.bundleURI"] = "false";
-    if (options.certificateAuthorityFile)
-      config["http.sslCAInfo"] = options.certificateAuthorityFile;
+    if (certificateAuthorityFile)
+      config["http.sslCAInfo"] = certificateAuthorityFile;
     if (settings.credential && !settings.local) {
       const { username, token } = settings.credential;
       if (/[\r\n\0]/.test(token) || (username && /[\r\n\0:]/.test(username)))

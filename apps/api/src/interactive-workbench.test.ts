@@ -22,10 +22,20 @@ import {
   readWorktreeDiff,
   refreshThreadExportTitle,
   removeExpiredWorktrees,
+  resolveWorktreeRoot,
   observeThreadExport,
   WorkbenchCommitChangedError,
   WorkbenchReviewHeadChangedError,
 } from "./interactive-workbench.js";
+
+test("an unusable configured journal root never falls back to temporary storage", () => {
+  vi.stubEnv("WERKLI_WORKTREE_ROOT", import.meta.filename);
+  try {
+    expect(resolveWorktreeRoot).toThrow();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
 
 test("a reset exports without a viewer only in the configured workspace", async () => {
   const root = await mkdtemp(join(tmpdir(), "werkli-journal-observer-"));

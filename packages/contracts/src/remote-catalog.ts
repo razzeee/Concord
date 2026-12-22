@@ -9,18 +9,13 @@ const credential = z
   .max(4096);
 export const webSearchSettingsSchema = z.object({
   version: z.int().nonnegative(),
-  provider: z.literal("tavily").nullable(),
-  credentialRef: z.uuid().nullable(),
-  rotatedAt: z.iso.datetime().nullable(),
+  provider: z.literal("searxng").nullable(),
+  endpoint: z.url().nullable(),
 });
-export const changeWebSearchSchema = z.union([
-  z.strictObject({
-    version: z.int().nonnegative(),
-    provider: z.literal("tavily"),
-    credential,
-  }),
-  z.strictObject({ version: z.int().nonnegative(), provider: z.null() }),
-]);
+export const changeWebSearchSchema = z.strictObject({
+  version: z.int().nonnegative(),
+  provider: z.literal("searxng").nullable(),
+});
 export const createRemoteConnectionSchema = z.strictObject({
   endpoint: z.string().min(1).max(2048),
   credential: credential.optional(),

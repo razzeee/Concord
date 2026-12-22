@@ -121,7 +121,9 @@ test("Owners and Admins manage an organization while Members read its workspaces
   await admin.getByLabel("Search accounts").fill(reader);
   await admin.getByRole("option", { name: readerName }).click();
   await admin.getByRole("button", { name: "Add member" }).click();
-  await expect(admin.getByText(`Added ${readerName}`)).toBeVisible();
+  await expect(
+    admin.locator('[data-slot="toast"]').getByText(`Added ${readerName}`),
+  ).toBeVisible();
   await expect(row.getByText("Direct assignment")).toBeVisible();
   await expect(row.getByText("Inherited access: Member")).toBeVisible();
   await page.getByLabel(`Remove ${readerName}`).click();

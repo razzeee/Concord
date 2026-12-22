@@ -201,6 +201,7 @@ try {
   const base = `/api/workspaces/${workspace.id}`;
   async function checkWrite(context, input) {
     const [forge] = await db.select().from(gitForgeConnections);
+    assert.equal(forge.baseUrl, process.env.FIXTURE_FORGE_URL);
     const token = decryptRepositoryCredential(
       forge.apiTokenEncrypted,
       key,
@@ -236,7 +237,9 @@ try {
       );
     if (phase === "park") {
       assert.deepEqual(await issues(), []);
-      await assert.rejects(submit(), /Lost Forgejo response/);
+      const result = await submit();
+      assert.equal(result.unconfirmed, true);
+      assert.equal(result.requestId, input.requestId);
     }
     const receipts = async () =>
       (
@@ -256,7 +259,11 @@ try {
     } else assert.deepEqual(persisted, [{ receipt: null }]);
     const remote = await issues();
     assert.equal(remote.length, 1);
-    assert.ok(remote[0].body.includes(`concord-request:${input.requestId}`));
+    assert.ok(
+      remote[0].body
+        .trimEnd()
+        .endsWith(`<!-- werkli-request:${input.requestId} -->`),
+    );
     if (phase !== "park") {
       const result = await submit();
       assert.equal(result.number, saved.issue);
@@ -439,10 +446,6 @@ try {
       }),
     );
   } else {
-    await pool.query(
-      "update git_forge_connections set base_url=$1 where workspace_id=$2",
-      [process.env.FIXTURE_FORGE_URL, workspace.id],
-    );
     const session = await createSession(db, saved.participantId);
     async function runs() {
       const detail = await api.inject({
@@ -458,12 +461,16 @@ try {
       assert.deepEqual(await runs(), []);
     }
     await checkWrite(saved.context, saved.input);
+    async function checkPending(request) {
+      const { pendingQuestions } = await view(request);
+      assert.deepEqual(pendingQuestions, [saved.pending]);
+    }
     if (phase === "upgrade" || phase === "rollback") {
       const request = await workbenchRequest(session, ["workbench:read"]);
-      assert.deepEqual((await view(request)).pendingQuestions, [saved.pending]);
+      await checkPending(request);
     } else if (phase === "answer") {
       const request = await workbenchRequest(session, writeScopes);
-      assert.deepEqual((await view(request)).pendingQuestions, [saved.pending]);
+      await checkPending(request);
       await request(
         `/${threadId}/questions/${saved.pending.taskId}/respond`,
         200,

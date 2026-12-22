@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { openAppearance, signOut } from "./account-menu";
 import { expectContrast } from "./contrast";
+import { expectWorkspaceNameFocus } from "./workspace-navigation";
 
 test.beforeEach(async ({ page, baseURL }) => {
   const response = await page.request.post("/api/auth/login", {
@@ -103,7 +104,7 @@ test("theme choices and account screens have readable text, controls, and keyboa
       fullPage: true,
     });
     await newWorkspace.click();
-    await expect(page.getByLabel("Name", { exact: true })).toBeFocused();
+    await expectWorkspaceNameFocus(page);
     await expectContrast(
       page.getByLabel("Name", { exact: true }),
       "border-top-color",
@@ -113,6 +114,9 @@ test("theme choices and account screens have readable text, controls, and keyboa
       page.getByRole("dialog").locator('[data-slot="dialog-description"]'),
     );
     await page.keyboard.press("Escape");
+    await expect(
+      page.getByRole("dialog", { name: "New workspace" }),
+    ).toHaveCount(0);
     if (theme === "dark") await openAppearance(page);
   }
   await signOut(page);

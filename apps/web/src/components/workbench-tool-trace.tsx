@@ -59,7 +59,7 @@ function cleanToolOutput(raw: string): string {
     .replace(/^<harness>\s*\n?/gm, "")
     .replace(/\n?<\/harness>\s*$/gm, "")
     .replace(
-      /\/var\/lib\/concord-worktrees\/[a-f0-9-]+\/worktrees\/[a-f0-9-]+\//gi,
+      /\/var\/lib\/(?:werkli|concord)-worktrees\/[a-f0-9-]+\/worktrees\/[a-f0-9-]+\//gi,
       "./",
     )
     .trim();

@@ -14,18 +14,19 @@ import {
 import { enabledReads, granted, remoteTool } from "./approved-reads.js";
 import { ExtensionHttpError } from "./extension-http-error.js";
 import { webFetch } from "./workbench-fetch.js";
-import { webSearch } from "./workbench-web-search.js";
+import { searxngEndpoint, webSearch } from "./workbench-web-search.js";
 
 type Db = ReturnType<typeof createDatabase>["db"];
 
 async function searchVersion(db: Db, workspaceId: string) {
+  if (!searxngEndpoint()) return undefined;
   const [row] = await db
     .select({ version: webSearchSettings.version })
     .from(webSearchSettings)
     .where(
       and(
         eq(webSearchSettings.workspaceId, workspaceId),
-        eq(webSearchSettings.provider, "tavily"),
+        eq(webSearchSettings.provider, "searxng"),
       ),
     );
   return row?.version;

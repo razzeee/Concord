@@ -114,8 +114,8 @@ project and the legacy shared index if present.
 Confirm custom Compose overrides do not add unlisted volumes or bind mounts.
 
 ```sh
-bash scripts/reference-recovery.sh backup concord /backups/concord-2026-11-29 \
-  /secure/concord.env "$RECIPIENT_FINGERPRINT" "$SIGNER_FINGERPRINT"
+bash scripts/reference-recovery.sh backup werkli /backups/werkli-2026-12-22 \
+  /secure/werkli.env "$RECIPIENT_FINGERPRINT" "$SIGNER_FINGERPRINT"
 ```
 
 Each tar stream and the environment file are encrypted to the recovery
@@ -135,7 +135,7 @@ handled failure, and never launches the restored services. After an unclean
 host shutdown discard the incomplete drill project or use a fresh name.
 
 ```sh
-bash scripts/reference-recovery.sh restore concord_drill /backups/concord-2026-11-29 \
+bash scripts/reference-recovery.sh restore werkli_drill /backups/werkli-2026-12-22 \
   /secure/drill.env /secure/backup-signers.gpg "$SIGNER_FINGERPRINT"
 ```
 
@@ -165,29 +165,13 @@ image and digests with the deployment configuration. Run the
 [journal check](runner-host.md#upgrade-or-restore) before starting dispatch.
 Never initialize a fresh journal to replace missing replay records.
 
-## Concord cutover
-
-Run this once for the original Compose installation with PostgreSQL 19 and local socket trust. Keep the Compose project name, volume names, mount paths and public origin. A different project can start with empty volumes. Keep the old Compose files and `.env` offline with the old release.
-
-1. Ask users to save edits now and reload each open tab after the upgrade. Pause webhook senders and Personal runners. Record the workspace count with `docker compose exec -T postgres psql -U concord -d concord -c 'SELECT count(*) FROM workspaces'`. Follow [Upgrade and rollback](#upgrade-and-rollback) through the cold backup with the old files. Use `-U concord -d concord` for the pending request check.
-2. Verify the backup and the existing `postgres-data` volume. With traffic blocked, run `docker compose up -d --wait postgres` using the old configuration. If `CONCORD_DB_PASSWORD` is absent or uses the old default, run `docker compose exec postgres psql -U concord -d postgres`, then `\password concord`. Store a fresh `openssl rand -hex 32` value in the password manager for the next step. Use SCRAM authentication.
-3. Run the candidate's [rename script](../scripts/rename-concord.sql) with the old Compose files:
-
-   ```sh
-   docker compose exec -T postgres psql -X -U concord -d postgres < scripts/rename-concord.sql
-   docker compose stop postgres
-   ```
-
-   The script uses a temporary local superuser to rename the database and its owner together. Check for the final `DROP ROLE`. On any error, stop and restore the cold backup before retrying.
-
-4. In a private copy of `.env`, rename each `CONCORD_` setting to `WERKLI_`. Check for duplicate keys and update variable references in overrides and service environments. Preserve all secret values, including the repository encryption key. Set `WERKLI_DB_PASSWORD` to the current password and `WERKLI_IMAGE_TAG` to the candidate commit. Remove the old image prefix override or point it at the matching Werkli images. Install the candidate Compose files and the edited `.env` with mode 600.
-5. Run `docker compose pull api worker runner web` and `docker compose up -d --wait postgres`. Compare `docker compose exec postgres psql -h 127.0.0.1 -W -U werkli -d werkli -c 'SELECT count(*) FROM workspaces'` with the previous workspace count. If the counts differ, stop and follow the rollback procedure below.
-6. On each Personal runner, back up device state and install the matching checkout and dependencies. Run `pnpm --filter @werkli/agents... build`. Update any CLI version pin to `2` and rename `CONCORD_RUNNER_MODEL*` settings to `WERKLI_RUNNER_MODEL*`. The [signed CLI upgrade](runner-devices.md#upgrade-the-linux-cli) alone leaves the old packages in place.
-7. Rebuild and pin command guest images before restarting the runner. The runner now expects `/bin/werkli-command`, `/bin/werkli-secret` and `/bin/werkli-destination.mjs`. Browser checks use `/opt/werkli/browser-qa`. Update external commands to read `WERKLI_SECRET_FILE` and `WERKLI_DESTINATION_*`.
-8. Replace the ACP executable and client settings with `werkli-acp` and `WERKLI_*`. Change Schedule senders to `X-Werkli-Timestamp`, `X-Werkli-Delivery` and `X-Werkli-Signature`. Keep existing signing keys and valid access tokens.
-9. Resume [Upgrade and rollback](#upgrade-and-rollback) at the stores and schema migration. Use the same backup for rollback. When the API is ready, refresh MCP discovery for `werkli-mcp` and the `werkli` namespace. Users must sign in again because the session cookie changed.
-
 ## Upgrade and rollback
+
+If the database or role is still named `concord`, first use the [cutover instructions and scripts at `ebd1f817`](https://github.com/razzeee/Werkli/blob/ebd1f817351ca3d03bc6da5596234f5b5661570b/docs/reference-recovery.md#concord-cutover). This also applies when restoring a backup taken before the rename. Once that release is running, take a new cold backup before upgrading again.
+
+Check the current mount targets before replacing Compose files. If the runner uses `/var/lib/concord-runner`, add `WERKLI_STORAGE_PREFIX=concord` to the candidate `.env` and retain it on restore and future upgrades. Keep the Compose project and volume names. Verify with `docker compose config` that the runner, artifact and worktree mounts still use `/var/lib/concord-*`. Git worktrees and pending jobs can contain absolute paths. Fresh installations default to `/var/lib/werkli-*`.
+
+For services outside Compose, set `WERKLI_WORKTREE_ROOT`, `WERKLI_ARTIFACT_DIR` and `RUNNER_CHECKOUT_ROOT` to the paths in use before restarting. Include temporary roots such as `/tmp/concord-worktrees` and `/tmp/concord-runner` if they hold active state. Follow the [runner host instructions](runner-host.md) to remount command secrets.
 
 Before upgrading, record each open Workbench thread ID, parked task ID,
 Schedule ID and next occurrence in UTC. Record the pinned Git revisions and
@@ -217,15 +201,25 @@ docker compose run --rm --no-deps api node packages/database/dist/migrate.js
 
 If the migration fails or a journal, revision or artifact differs, stop the
 candidate. Save its logs and volumes. Follow the [restore drill](#restore-drill)
-with a fresh project and the pre-upgrade bundle. Start the previous release
-against the restored stores. Never point the old API at the migrated database.
+with a fresh project and the pre-upgrade bundle. Keep the previous worker
+stopped until you reconcile Forgejo. Never point the old API at the migrated database.
 If anyone wrote data after backup, keep both projects offline until you have
 accounted for those changes and any external effects.
+
+Before restarting the previous worker, check for Forgejo repositories created
+after the backup. Compare the repository IDs, owners and exact
+`werkli-workspace:<workspace ID>:<kind>` descriptions with the restored
+workspace records. The old worker treats a Werkli marker as a name conflict
+and can create a second repository. If the restored records lack a repository,
+keep provisioning paused. Resume that job only on a compatible Werkli release
+with its matching database schema. Verify that it reused the original
+repository ID before reopening access.
 
 On either path, restore optional services and check runner receipts first.
 For command guests, complete the [offline journal check](runner-host.md#upgrade-or-restore)
 before starting the runner.
-Start the application behind the traffic block. Use the published `WEB_PORT`
+Start the application behind the traffic block. On rollback, use the previous
+release with the restored stores. Use the published `WEB_PORT`
 from the deployment environment. The web health check probes API liveness,
 so also check the web page and API readiness through Nginx.
 
@@ -246,7 +240,7 @@ curl -fsS "http://127.0.0.1:${WEB_PORT:-4180}/health/ready"
 Keep traffic blocked and the worker stopped if any check fails.
 Open the original threads and check the pending tasks and Schedule history.
 Run the pending request query again. For each Forge issue or comment, look for
-exactly one `concord-request:<requestId>` marker in the original repository.
+exactly one `werkli-request:<requestId>` or legacy `concord-request:<requestId>` marker in the original repository.
 If the reservation is absent, the marker is missing or ambiguous, or the host
 cannot attribute a CI retry, keep dispatch paused and ask the forge
 administrator to resolve it. A new request ID can repeat the write.
@@ -265,10 +259,20 @@ Compare each due occurrence with its Run history and check each answered task
 for one attributed response. Stop the worker again if counts disagree.
 Reopen traffic only after the deployment owner accepts the results.
 
+## Qualify published images
+
+Run [Release qualification](https://github.com/razzeee/Werkli/actions/workflows/release-qualification.yml) on `main` after [publishing the images](https://github.com/razzeee/Werkli/actions/workflows/publish-images.yml). Enter the full 40-character commit SHA. The workflow accepts first-parent releases starting at `ebd1f817`. It checks the source and revision labels on all four images. It never deploys them.
+
+The install job pulls the published Werkli images for `2494387b` and the candidate. It upgrades a populated project that retains its original `WERKLI_STORAGE_PREFIX=concord` paths, then starts a fresh project with the Werkli defaults. Separate jobs run the [recovery drill](#disposable-rehearsal), live Penpot tests, live Forgejo tests and desktop and narrow Playwright tests. Browser tests that require additional fixture variables keep their normal skip conditions.
+
+The browser test links a personal account over HTTPS and publishes a draft through a private Forgejo repository. The desktop and narrow tests use separate repositories so each workspace receives only its own webhooks.
+
+Select **Include isolation and acceptance** only when a dedicated, ephemeral Linux x64 runner with the `werkli-kvm` label is available. Restrict its runner group to this workflow on `main`. Give the runner user Docker and KVM access, the [guest host tools](runner-host.md#qualify-command-guests), Chromium dependencies and the trusted `WERKLI_WORKBENCH_GUEST_DIR` and `WERKLI_WORKBENCH_GUEST_SHA256` values. The job starts its own disposable PostgreSQL service. A run without this job does not qualify command isolation.
+
 ## Disposable rehearsal
 
 Use a full Git checkout with the workspace dependencies installed. The drill
-builds the prior revision at `e21bc3c9` with the same dependencies as the
+builds the prior revision at `2494387b` with the same dependencies as the
 candidate. It needs GNU tar, ACL tools, GnuPG and enough temporary space for
 both builds and the backup.
 

@@ -226,7 +226,7 @@ integration("Forgejo provider integration", () => {
             pullHead?.ref === head &&
             pullBase?.ref === base &&
             typeof value.body === "string" &&
-            value.body.includes(`<!-- concord-operation:${operationId} -->`)
+            value.body.includes(`<!-- werkli-operation:${operationId} -->`)
           );
         }),
       );
@@ -236,6 +236,11 @@ integration("Forgejo provider integration", () => {
       expect.objectContaining({ id: created.id, number: created.number }),
     ]);
 
+    await expect
+      .poll(async () => (await api("GET", `pulls/${created.number}`)).json(), {
+        timeout: 10_000,
+      })
+      .toMatchObject({ mergeable: true });
     await api("POST", `pulls/${created.number}/merge`, { Do: "merge" });
     const recovered = await createForgejoProvider(
       url!,

@@ -1075,9 +1075,6 @@ export const webSearchSettings = pgTable("web_search_settings", {
     .references(() => workspaces.id, { onDelete: "cascade" }),
   version: integer("version").notNull(),
   provider: text("provider"),
-  encryptedCredential: text("encrypted_credential"),
-  credentialRef: uuid("credential_ref"),
-  rotatedAt: timestamp("rotated_at", { withTimezone: true }),
 });
 
 export const remoteConnections = pgTable("remote_connections", {

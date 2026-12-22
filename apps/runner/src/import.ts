@@ -629,6 +629,10 @@ async function writeSafeFile(
   await writeFile(target, content, "utf8");
 }
 
+export function operationTrailer(id: string) {
+  return `Werkli-Operation: ${id}`;
+}
+
 export async function publishContextBatch(
   checkoutRoot: string,
   input: RunnerPublishBatchRequest,
@@ -716,7 +720,7 @@ export async function publishContextBatch(
     );
     if (add.exitCode !== 0) throw new ImportRunnerError("invalid_snapshot");
 
-    const commitMessage = `${input.message}\n\nConcord-Operation: ${input.operationId}`;
+    const commitMessage = `${input.message}\n\n${operationTrailer(input.operationId)}`;
     const commit = await runHardenedGit(
       [
         "-c",

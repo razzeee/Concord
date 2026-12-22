@@ -7,6 +7,8 @@ import {
   GitForgeRequestError,
   parseRetryAt,
   rethrowForgeConnectionError,
+  formatOperationMarker,
+  hasOperationMarker,
   pullRequestBody,
   type GitForgeConnection,
   type GitForgeProvider,
@@ -647,7 +649,7 @@ export function createGitLabProvider(
   };
 
   const operationMarker = (operationId: string) =>
-    `<!-- concord-operation: ${operationId} -->`;
+    formatOperationMarker(` ${operationId}`);
   const findPullRequest = async (
     input: GitForgePullRequestIdentity,
     allowOpenMatch: boolean,
@@ -672,7 +674,7 @@ export function createGitLabProvider(
           continue;
         if (
           typeof item.description === "string" &&
-          item.description.includes(marker)
+          hasOperationMarker(item.description, marker)
         )
           return parseMergeRequestCore(item);
         if (allowOpenMatch && !openMatch && item.state === "opened")

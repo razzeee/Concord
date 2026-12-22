@@ -81,4 +81,6 @@ The guest has no external network interface. A separate review permits one HTTPS
 
 ## One-use secret files for approved commands
 
-Provision a regular file of 1 to 8192 bytes at `/run/concord-command-secrets/<workspace UUID>/<approved name>` in the runner namespace. Keep the directory read-only to the runner and outside the guest. The runner records use before delivery. Only the command receives the sealed file at `$WERKLI_SECRET_FILE`. The receipt retains exit status and withholds output, diff and filenames.
+During the stopped interval, change the read-only mount target from `/run/concord-command-secrets` to `/run/werkli-command-secrets`. Keep the same source, workspace directories and runner journals. Verify the mount before resuming commands. Restore the old target on rollback. The runner reads only the new target and never retries a consumed grant.
+
+Provision a regular file of 1 to 8192 bytes at `/run/werkli-command-secrets/<workspace UUID>/<approved name>` in the runner namespace. Keep the directory read-only to the runner and outside the guest. The runner records use before delivery. Only the command receives the sealed file at `$WERKLI_SECRET_FILE`. The receipt retains exit status and withholds output, diff and filenames.

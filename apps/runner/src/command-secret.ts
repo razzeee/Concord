@@ -12,7 +12,7 @@ import {
 // namespace. Never resolve a requested name against the runner environment.
 export function createSecretDelivery(
   db: DatabaseSync,
-  root = "/run/concord-command-secrets",
+  root = "/run/werkli-command-secrets",
   consumePrivate?: (
     decisionId: string,
     operationId: string,

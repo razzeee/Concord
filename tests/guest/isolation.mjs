@@ -99,6 +99,7 @@ export async function checkIsolation(root, image) {
         join(other, "private"),
         join(root, "kernel"),
         "/var/run/docker.sock",
+        "/run/werkli-command-secrets",
         "/run/concord-command-secrets",
       );
       for (const [test, file, field] of [

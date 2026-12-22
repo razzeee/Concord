@@ -1,11 +1,33 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-pnpm test:isolation
-export KVM_GID=$(stat -c %g /dev/kvm)
-export COMPOSE_FILE=compose.yaml:compose.build.yaml:compose.runner-kvm.yaml:compose.command-acceptance.yaml
-export ACCEPTANCE_PROXY_TOKEN="${ACCEPTANCE_PROXY_TOKEN:-$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')}"
-export COMMAND_PROXY_URL="http://127.0.0.1:${COMMAND_PROXY_PORT:-4103}"
+override=
+case ${1:-} in
+  --published)
+    WERKLI_IMAGE_TAG=$(git rev-parse HEAD)
+    COMPOSE_PROJECT_NAME="werkli-browser-$(openssl rand -hex 12)"
+    export WERKLI_IMAGE_TAG COMPOSE_PROJECT_NAME
+    override=$(mktemp)
+    export COMPOSE_FILE="compose.yaml:$override"
+    cat > "$override" <<'YAML'
+services:
+  api:
+    environment:
+      WERKLI_ALLOW_DETERMINISTIC_ADAPTER: "true"
+  worker:
+    environment:
+      WERKLI_ALLOW_DETERMINISTIC_ADAPTER: "true"
+YAML
+    ;;
+  "")
+    pnpm test:isolation
+    export KVM_GID=$(stat -c %g /dev/kvm)
+    export COMPOSE_FILE=compose.yaml:compose.build.yaml:compose.runner-kvm.yaml:compose.command-acceptance.yaml
+    export ACCEPTANCE_PROXY_TOKEN="${ACCEPTANCE_PROXY_TOKEN:-$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')}"
+    export COMMAND_PROXY_URL="http://127.0.0.1:${COMMAND_PROXY_PORT:-4103}"
+    ;;
+  *) exit 2 ;;
+esac
 
 export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-werkli-acceptance}"
 export RUNNER_TOKEN="${RUNNER_TOKEN:-acceptance-runner-token-long-enough}"
@@ -24,6 +46,7 @@ export TEST_DATABASE_URL="postgres://werkli:${WERKLI_DB_PASSWORD}@127.0.0.1:${PO
 export WEB_ORIGIN="${WEB_ORIGIN:-http://localhost:${WEB_PORT}}"
 export PLAYWRIGHT_BASE_URL="${PLAYWRIGHT_BASE_URL:-$WEB_ORIGIN}"
 export FORGEJO_PORT="${FORGEJO_PORT:-3000}"
+tls=$(mktemp -d)
 
 cleanup() {
   status=$?
@@ -31,18 +54,66 @@ cleanup() {
     return
   fi
   docker compose down --volumes --remove-orphans
+  rm -rf "$tls"
+  if [[ -n $override ]]; then rm -f "$override"; fi
 }
 trap cleanup EXIT
 
-docker compose down --volumes --remove-orphans
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=forgejo \
+  -addext 'subjectAltName=DNS:forgejo,IP:127.0.0.1' \
+  -keyout "$tls/key.pem" -out "$tls/cert.pem" 2>/dev/null
+chmod 644 "$tls/key.pem"
+export FORGEJO_INTERNAL_URL=https://forgejo:3000
+export FORGEJO_HOST_URL="https://127.0.0.1:$FORGEJO_PORT"
+export NODE_EXTRA_CA_CERTS="$tls/cert.pem" GIT_SSL_CAINFO="$tls/cert.pem" CURL_CA_BUNDLE="$tls/cert.pem"
+export COMPOSE_FILE="$COMPOSE_FILE:$tls/forgejo.yaml"
+cat > "$tls/forgejo.yaml" <<YAML
+services:
+  forgejo:
+    environment:
+      FORGEJO__server__PROTOCOL: https
+      FORGEJO__server__ROOT_URL: https://forgejo:3000/
+      FORGEJO__server__CERT_FILE: /cert.pem
+      FORGEJO__server__KEY_FILE: /key.pem
+    volumes:
+      - $tls/cert.pem:/cert.pem:ro
+      - $tls/key.pem:/key.pem:ro
+    healthcheck:
+      test: ["CMD", "curl", "--cacert", "/cert.pem", "-f", "https://127.0.0.1:3000/api/healthz"]
+  api:
+    environment:
+      PENPOT_BASE_URL: ""
+      NODE_EXTRA_CA_CERTS: /cert.pem
+    volumes: &trust
+      - $tls/cert.pem:/cert.pem:ro
+  worker:
+    environment:
+      NODE_EXTRA_CA_CERTS: /cert.pem
+    volumes: *trust
+  runner:
+    environment:
+      GIT_SSL_CAINFO: /cert.pem
+      RUNNER_REPOSITORY_CA_FILE: /cert.pem
+    volumes: *trust
+YAML
+
+if [[ ${1:-} == --published ]]; then
+  docker compose pull api worker runner web
+else
+  docker compose down --volumes --remove-orphans
+fi
 docker compose up --wait forgejo postgres
 source scripts/forgejo-acceptance-bootstrap.sh
 export PROVISIONING_FORGEJO_URL="$FORGEJO_INTERNAL_URL"
 export PROVISIONING_FORGEJO_TOKEN="$FORGEJO_TEST_TOKEN"
-docker compose run --rm --build --no-deps api node packages/database/dist/migrate.js
-DATABASE_URL="postgres://werkli:${WERKLI_DB_PASSWORD}@postgres:5432/werkli" \
-  docker compose run --rm --build --no-deps -e DATABASE_URL runner node scripts/command-journal.mjs fresh
-docker compose up --build --wait
+if [[ ${1:-} == --published ]]; then
+  docker compose up --no-build --wait
+else
+  docker compose run --rm --build --no-deps api node packages/database/dist/migrate.js
+  DATABASE_URL="postgres://werkli:${WERKLI_DB_PASSWORD}@postgres:5432/werkli" \
+    docker compose run --rm --build --no-deps -e DATABASE_URL runner node scripts/command-journal.mjs fresh
+  docker compose up --build --wait
+fi
 running_services="$(docker compose ps --status running --services)"
 for service in postgres forgejo api worker runner web; do
   case $'\n'"$running_services"$'\n' in
@@ -51,10 +122,12 @@ for service in postgres forgejo api worker runner web; do
   esac
 done
 
-docker compose exec -T runner node --input-type=module -e '
-  const response = await fetch("http://localhost:4102/capabilities", {headers: {authorization: `Bearer ${process.env.RUNNER_TOKEN}`}});
-  if (!(await response.json()).execution) throw Error("Command guests unavailable");
-'
+if [[ ${1:-} != --published ]]; then
+  docker compose exec -T runner node --input-type=module -e '
+    const response = await fetch("http://localhost:4102/capabilities", {headers: {authorization: `Bearer ${process.env.RUNNER_TOKEN}`}});
+    if (!(await response.json()).execution) throw Error("Command guests unavailable");
+  '
+fi
 
 docker compose exec -T api node --input-type=module -e '
   const reference = await fetch("http://web:8080/api/openapi.json");
@@ -100,6 +173,12 @@ docker compose run --rm \
   -e BOOTSTRAP_EMAIL="$MEMBER_EMAIL" \
   -e BOOTSTRAP_PASSWORD="$BOOTSTRAP_PASSWORD" \
   api node packages/auth/dist/bootstrap.js
+if [[ ${1:-} == --published ]]; then
+  forgejo_status=0
+  pnpm --filter @werkli/git test:forgejo || forgejo_status=$?
+  pnpm test:e2e
+  exit "$forgejo_status"
+fi
 pnpm exec playwright test --config playwright.command-runtime.config.ts --retries=0
 pnpm test:e2e
 

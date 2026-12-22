@@ -2154,3 +2154,4 @@ export * from './putApiWorkspacesWorkspaceIdSuggestionPolicyBodyPrevious';
 export * from './putApiWorkspacesWorkspaceIdWebSearch200';
 export * from './putApiWorkspacesWorkspaceIdWebSearch200Provider';
 export * from './putApiWorkspacesWorkspaceIdWebSearchBody';
+export * from './putApiWorkspacesWorkspaceIdWebSearchBodyProvider';

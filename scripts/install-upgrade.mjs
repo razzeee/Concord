@@ -3,6 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  applicationIndexRuns,
   createDatabase,
   gitForgeConnections,
   workspaces,
@@ -16,7 +17,8 @@ import { encryptRepositoryCredential } from "./packages/git/dist/index.js";
 
 const [phase, context] = process.argv.slice(2);
 const park = phase === "park";
-const receipt = "/var/lib/concord-worktrees/install.json";
+const prefix = `/var/lib/${process.env.WERKLI_STORAGE_PREFIX}`;
+const receipt = `${prefix}-worktrees/install.json`;
 const saved = park ? {} : JSON.parse(await readFile(receipt));
 const password = "private-fixture";
 function client() {
@@ -35,7 +37,7 @@ function client() {
     });
     const session = response.headers
       .getSetCookie()
-      .find((c) => /^(?:werkli|concord)_session=/.test(c));
+      .find((c) => c.startsWith("werkli_session="));
     if (session) cookie = session.split(";")[0];
     const data = response.status === 204 ? undefined : await response.json();
     assert.ok(
@@ -103,7 +105,7 @@ if (park) {
       ].map(([user, role]) => ({
         workspaceId,
         userId: user.id,
-        ...("roles" in workspaceMemberships ? { roles: [role] } : { role }),
+        roles: [role],
       })),
     );
     const baseUrl = "http://forgejo:3000";
@@ -148,28 +150,60 @@ if (park) {
         webhookSecretEncrypted: encrypt("unused"),
       })
       .returning();
-    await db.insert(repositoryConnections).values([
-      {
-        workspaceId,
-        kind: "context",
-        url: "/var/lib/concord-runner/context",
-        ref: "main",
-        currentRevision: context,
-        status: "current",
+    const repositories = await db
+      .insert(repositoryConnections)
+      .values([
+        {
+          workspaceId,
+          kind: "context",
+          url: `${prefix}-runner/context`,
+          ref: "main",
+          currentRevision: context,
+          status: "current",
+        },
+        {
+          workspaceId,
+          kind: "primary_application",
+          url: repo.clone_url,
+          ref: "main",
+          currentRevision: branch.commit.id,
+          status: "current",
+          gitForgeConnectionId: connection.id,
+          externalRepositoryId: repo.id,
+          fullName: repo.full_name,
+          defaultBranch: "main",
+        },
+      ])
+      .returning();
+    const application = repositories.find(
+      (r) => r.kind === "primary_application",
+    );
+    await db.insert(applicationIndexRuns).values({
+      workspaceId,
+      connectionId: application.id,
+      revision: application.currentRevision,
+      sourceUrl: application.url,
+      sourceRef: application.ref,
+      sourceFullName: application.fullName,
+      sourceGeneration: application.sourceGeneration,
+      jobId: "installation",
+      status: "completed",
+      current: true,
+      completedAt: new Date(),
+      coverage: {
+        totalFileCount: 0,
+        indexedFileCount: 0,
+        excludedFileCount: 0,
+        exclusionCounts: {
+          binary: 0,
+          oversized: 0,
+          generated: 0,
+          ignored: 0,
+          policyDenied: 0,
+          symlink: 0,
+        },
       },
-      {
-        workspaceId,
-        kind: "primary_application",
-        url: repo.clone_url,
-        ref: "main",
-        currentRevision: branch.commit.id,
-        status: "current",
-        gitForgeConnectionId: connection.id,
-        externalRepositoryId: repo.id,
-        fullName: repo.full_name,
-        defaultBranch: "main",
-      },
-    ]);
+    });
     const [profile] = await db
       .insert(workspaceAgentProfiles)
       .values({
@@ -344,7 +378,7 @@ async function workspaceAccess(request) {
   const [workspace] = workspaces;
   return {
     id: workspace.id,
-    roles: workspace.roles ?? [workspace.role],
+    roles: workspace.roles,
     actions: workspace.actions.sort(),
   };
 }
@@ -420,7 +454,7 @@ if (phase === "answer") {
       ["queued", "running", "completed", "starting", "pending"].includes(
         runs[0].status,
       ),
-      runs[0].status,
+      runs[0].statusReason ?? runs[0].status,
     );
     return runs[0].status === "completed" && runs[0].worktreeCleaned;
   });
