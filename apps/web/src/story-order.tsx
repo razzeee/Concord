@@ -41,6 +41,7 @@ export function productSearch(search: Record<string, unknown>) {
   const sort = storyOrder(search.sort);
   return {
     ...storyFilters(search),
+    ...(search.showDelivered === true && { showDelivered: true as const }),
     ...(sort && { sort }),
     ...(search.tab === "reviews" || search.tab === "next"
       ? { tab: search.tab as "reviews" | "next" }
