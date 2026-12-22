@@ -25,7 +25,7 @@ record so validation states are visible. The application fixture includes
 
 ## Start, stop, and inspect
 
-Before rebuilding an existing demo that mounts `/var/lib/concord-runner`, set `WERKLI_STORAGE_PREFIX=concord` in `.env.local` to preserve absolute paths. If the database still uses the `concord` role, complete the [Concord cutover](reference-recovery.md#concord-cutover) first.
+Before rebuilding an existing demo, check [upgrade and rollback](reference-recovery.md#upgrade-and-rollback). If the runner mounts `/var/lib/concord-runner`, keep `WERKLI_STORAGE_PREFIX=concord` in `.env.local` to preserve absolute paths.
 
 Set `COMPOSE_FILE=compose.yaml:compose.build.yaml` in `.env.local` to keep using local builds. Run from the repository root:
 

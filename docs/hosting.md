@@ -65,9 +65,7 @@ Rehearse a [restore](reference-recovery.md#restore-drill) on an isolated host wi
 
 ## Upgrade an existing installation
 
-If the database is named `concord`, follow the [one-time Concord cutover](reference-recovery.md#concord-cutover) before replacing any files. Keep the original Compose project name so the new services use the existing volumes. Never run the installer again or use `down -v`.
-
-For later releases, follow [upgrade and rollback](reference-recovery.md#upgrade-and-rollback). Take a cold backup first. Keep the project name, `.env`, profiles, volume names and keys. Download the matching Compose files, set `WERKLI_IMAGE_TAG` to the new SHA and run `docker compose pull api worker runner web`. Keep traffic blocked through migration and verification. For older image overrides, follow [the migration steps](runner-host.md#upgrade-an-older-compose-installation).
+Follow [upgrade and rollback](reference-recovery.md#upgrade-and-rollback). Take a cold backup first. Keep the project name, `.env`, profiles, volume names and keys. Never run the installer again or use `down -v`. Download the matching Compose files, set `WERKLI_IMAGE_TAG` to the new SHA and run `docker compose pull api worker runner web`. Keep traffic blocked through migration and verification. For older image overrides, follow [the migration steps](runner-host.md#upgrade-an-older-compose-installation).
 
 `WERKLI_DB_PASSWORD` must match the stored password. There is no default. Editing `.env` alone cannot rotate the password. Take a new backup after rotation. For a first [Penpot install](integrations.md#penpot), generate its secrets separately.
 
