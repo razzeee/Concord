@@ -1,8 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
-test("choose a goal across story filters and inspect its prerequisites", async ({
-  page,
-}) => {
+async function setupStories(page: Page) {
   const id = "11111111-2222-4333-8444-555555555555";
   const base = `/api/workspaces/${id}`;
   const revision = "a".repeat(40);
@@ -16,7 +14,7 @@ test("choose a goal across story filters and inspect its prerequisites", async (
     path: `context/product/stories/${key}.md`,
     title,
     type: "story",
-    status: "proposed",
+    status: key === "upgrade" ? "approved" : "proposed",
     authoritative: true,
     capabilities: ["product"],
     owners: [],
@@ -77,6 +75,13 @@ test("choose a goal across story filters and inspect its prerequisites", async (
     };
     return route.fulfill({ json: responses[pathname] ?? [] });
   });
+  return { base, revision, stories };
+}
+
+test("choose a goal across story filters and inspect its prerequisites", async ({
+  page,
+}) => {
+  const { base, revision, stories } = await setupStories(page);
   await page.goto("/atlas/product?q=registration");
   await page.getByRole("tab", { name: "What's next?" }).click();
   const suggestion = page.getByRole("heading", {
@@ -141,4 +146,39 @@ test("choose a goal across story filters and inspect its prerequisites", async (
   await page.getByRole("tab", { name: /^Stories/ }).click();
   await expect(page.getByLabel("Sort stories")).toBeVisible();
   await expect(page).toHaveURL(/product\?q=registration$/);
+});
+
+test("hide delivered stories without changing their approval status", async ({
+  page,
+}) => {
+  const { base, revision, stories } = await setupStories(page);
+  const pr = {
+    number: 42,
+    url: "https://forge.example/team/app/pulls/42",
+    storyPath: stories[0]!.path,
+    storyRevision: revision,
+    state: "merged",
+  };
+  await page.route(`${base}/pull-requests**`, (route) =>
+    route.fulfill({
+      json: { repositoryFullName: "team/app", pullRequests: [pr] },
+    }),
+  );
+  const delivered = page.getByRole("listitem").filter({
+    hasText: "Upgrade a private installation",
+  });
+  await page.goto("/atlas/product");
+  const show = page.getByRole("button", { name: "Show delivered (1)" });
+  await expect(show).toBeVisible();
+  await expect(delivered).toHaveCount(0);
+  await expect(page.getByText("Copy the reviewed revision")).toBeVisible();
+  await show.click();
+  await expect(delivered).toContainText("approved");
+  await page.reload();
+  await expect(delivered).toContainText("Merged PR #42");
+  await page.getByRole("button", { name: "Hide delivered (1)" }).click();
+  await expect(delivered).toHaveCount(0);
+  pr.storyRevision = "b".repeat(40);
+  await page.reload();
+  await expect(delivered).toBeVisible();
 });

@@ -111,6 +111,7 @@ import { Toaster, toast } from "@/components/ui/toast";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CommandPalette } from "@/components/command-palette";
 import { useCreateStoryDraft } from "@/lib/use-create-story-draft";
+import { storyImplementation } from "@/lib/story-implementation";
 import {
   useStoryPullRequests,
   useStoryWork,
@@ -10993,6 +10994,7 @@ function ProductStories({
     workspaceId,
     tab === "next" ? [] : storyList,
     stories.data?.indexedRevision,
+    true,
   );
 
   const options =
@@ -11053,9 +11055,36 @@ function ProductStories({
     matches.push(draft);
     byPath.set(draft.path, matches);
   }
+  const delivered = new Map<string, string>();
+  const visibleStories = storyList.filter((story, index) => {
+    const threads = storyThreadQueries[index];
+    const prs = prsByPath.get(story.path);
+    if (
+      !story.authoritative ||
+      byPath.has(story.path) ||
+      !draftsReady ||
+      !stories.data ||
+      !threads?.isSuccess ||
+      threads.data.length === 30 ||
+      !prs ||
+      prs.pending ||
+      prs.hasUnavailableSource
+    )
+      return true;
+    const implementation = storyImplementation(
+      story,
+      stories.data.indexedRevision,
+      threads.data,
+      prs.pullRequests,
+      false,
+    );
+    if (implementation?.state !== "merged") return true;
+    delivered.set(story.path, implementation.label);
+    return filters.showDelivered;
+  });
   const rows = orderStories(
     [
-      ...storyList.map((story) => {
+      ...visibleStories.map((story) => {
         const latest = byPath.get(story.path)?.find(isSharedStoryEdit);
         return {
           ...story,
@@ -11079,10 +11108,10 @@ function ProductStories({
     workspaceId,
     publicationMode: workspace?.contextPublicationMode,
     enabled: canEdit && !workspace?.archivedAt,
-    scope: JSON.stringify([tab, storyFilters(filters)]),
+    scope: JSON.stringify([tab, storyFilters(filters), filters.showDelivered]),
     stories:
       tab === "stories" && stories.data
-        ? { ...stories.data, artifacts: storyList }
+        ? { ...stories.data, artifacts: visibleStories }
         : undefined,
     drafts: tab === "stories" ? activeDrafts : undefined,
     features: features.data,
@@ -11333,6 +11362,21 @@ function ProductStories({
               />
             ) : null}
 
+            {delivered.size > 0 || filters.showDelivered ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  updateFilter({
+                    showDelivered: filters.showDelivered ? undefined : true,
+                  })
+                }
+              >
+                {filters.showDelivered ? "Hide" : "Show"} delivered (
+                {delivered.size})
+              </Button>
+            ) : null}
             {hasFilters ? (
               <Button
                 type="button"
@@ -11598,6 +11642,11 @@ function ProductStories({
                       ) : null
                     }
                   >
+                    {delivered.has(story.path) && (
+                      <span className="text-xs text-muted-foreground">
+                        {delivered.get(story.path)}
+                      </span>
+                    )}
                     {changes.map((draft) => (
                       <div key={draft.id} className="flex items-center gap-2">
                         {draft !== latest && bulk.checkbox(draft.id)}
@@ -11696,6 +11745,10 @@ function ProductStories({
                 );
               })}
             </StoryList>
+          ) : delivered.size > 0 ? (
+            <p className="text-sm text-muted-foreground" role="status">
+              All matching stories have been delivered.
+            </p>
           ) : stories.isSuccess &&
             draftsReady &&
             (hasFilters || !localEdits) &&
