@@ -1,6 +1,6 @@
 import { createPrivateKey, randomUUID } from "node:crypto";
 import { importJwk, signRequest } from "@fedify/fedify";
-import { passphrase } from "@werkli/auth/federation";
+import { deliverReplyRemoval, passphrase } from "@werkli/auth/federation";
 import {
   type createDatabase,
   remoteWorkspaceFollows as follows,
@@ -26,6 +26,7 @@ export async function deliverRemoteFollow(
   secret: string,
   { origin, lookup }: FollowDeliveryOptions,
 ) {
+  if (await deliverReplyRemoval(db, origin, secret, lookup)) return;
   const attempt = randomUUID();
   const claim = await db.transaction(async (tx) => {
     const [row] = await tx

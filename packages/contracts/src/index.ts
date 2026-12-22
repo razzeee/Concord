@@ -1554,6 +1554,19 @@ const remoteStorySchema = z.object({
   permalink: z.string(),
 });
 export type RemoteStory = z.infer<typeof remoteStorySchema>;
+export const withdrawReplySchema = z.strictObject({
+  id: idSchema,
+  source: z.enum(["local", "home"]),
+  retry: z.literal(true).optional(),
+});
+const withdrawals = z
+  .array(
+    z.object({
+      id: idSchema,
+      status: z.enum(["local", "pending", "failed", "sent"]),
+    }),
+  )
+  .optional();
 export const sendRemoteReplySchema = z.strictObject({
   id: idSchema,
   followId: idSchema,
@@ -1582,7 +1595,10 @@ export const followingSchema = z.array(
     id: idSchema,
     workspace: remoteWorkspaceSchema,
     stories: z.array(
-      remoteStorySchema.extend({ replies: z.array(remoteReplySchema) }),
+      remoteStorySchema.extend({
+        replies: z.array(remoteReplySchema),
+        withdrawals,
+      }),
     ),
     status: z.enum(["pending", "accepted", "rejected", "unfollowed"]),
     delivery: z.enum(["queued", "sent", "failed"]),
@@ -1822,6 +1838,7 @@ export const storyCommentSchema = z.object({
 export const commentStatusSchema = z.enum(["pending", "approved", "hidden"]);
 export type CommentStatus = z.infer<typeof commentStatusSchema>;
 export const discussionSchema = z.object({
+  withdrawals,
   publicSend: publicAnswerSchema
     .extend({ parents: idSchema.array() })
     .optional(),

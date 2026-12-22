@@ -895,6 +895,31 @@ export const storyComments = pgTable(
   },
   (t) => [index("story_comments_thread").on(t.storyId, t.createdAt)],
 );
+export const replyRemovals = pgTable(
+  "reply_removals",
+  {
+    objectUri: text("object_uri").notNull(),
+    recipient: text("recipient").notNull(),
+    inbox: text("inbox").notNull(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    workspaceId: uuid("workspace_id").references(() => workspaces.id, {
+      onDelete: "cascade",
+    }),
+    status: text("status")
+      .$type<"pending" | "failed" | "sent">()
+      .notNull()
+      .default("pending"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.objectUri, t.recipient] }),
+    index("pending_reply_removals")
+      .on(t.userId)
+      .where(sql`${t.status} = 'pending'`),
+  ],
+);
+
 export const storyReplyDeliveries = pgTable(
   "story_reply_deliveries",
   {

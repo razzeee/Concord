@@ -13,6 +13,7 @@ import { parseFragment } from "parse5";
 import { plainText } from "./remote-stories.js";
 import { peerBlocked } from "./federation-blocks.js";
 import { pauseStatus } from "./federation-pause.js";
+import { removalStatus } from "./withdraw-reply.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
@@ -282,6 +283,7 @@ export async function queueReply(
     .where(
       and(
         eq(replies.id, id),
+        isNull(replies.deletedAt),
         eq(replies.followId, followId),
         eq(replies.author, author),
         eq(replies.parent, parent),
@@ -313,4 +315,8 @@ export const thread = sql`jsonb_build_object('replies', coalesce((
     'text', r.content, 'delivery', r.delivery, 'mentioned', r.mentioned
   ) order by r.created_at, r.id)
   from visible r left join visible p on p.object_uri = r.parent
-), '[]'::jsonb))`;
+), '[]'::jsonb)) || jsonb_strip_nulls(jsonb_build_object('withdrawals', (
+  select jsonb_agg(jsonb_build_object('id', r.id, 'status', ${removalStatus(sql`r.object_uri`)}) order by r.deleted_at desc)
+  from ${replies} r where r.follow_id=${stories.followId} and r.story_uri=${stories.objectUri}
+    and r.deleted_at is not null and r.delivery is not null
+)))`;

@@ -345,6 +345,11 @@ export const publicContracts: Record<string, HttpContract> = {
     c.workspaceLookupSchema,
   ),
   "GET /api/account/federation/following": read(c.followingSchema),
+  "POST /api/account/federation/withdraw": response(
+    204,
+    z.null(),
+    c.withdrawReplySchema,
+  ),
   "POST /api/account/federation/replies": response(
     200,
     object({ id: c.idSchema }),

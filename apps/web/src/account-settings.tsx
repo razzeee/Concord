@@ -142,7 +142,8 @@ function DeleteAccount({ email }: { email: string }) {
       <p className="text-sm text-muted-foreground">
         Your messages, answers and workspace activity will stay visible to the
         same people under the name Ghost. Your profile and sign-in methods will
-        be removed.
+        be removed. Other servers may keep copies of your public replies that
+        identify you.
       </p>
       <Button
         type="button"

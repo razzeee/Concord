@@ -85,7 +85,9 @@ for (const colorScheme of ["light", "dark"] as const) {
       .getByRole("button", { name: "Create personal identity" })
       .press("Enter");
     await expect(
-      section.getByText("@ada@social.example.test", { exact: true }),
+      section.locator("form").getByText("@ada@social.example.test", {
+        exact: true,
+      }),
     ).toBeVisible();
     const allow = section.getByRole("checkbox", { name: "Checkout" });
     await expect(allow).not.toBeChecked();

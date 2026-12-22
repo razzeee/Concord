@@ -27,6 +27,7 @@ import {
   deliverWorkspaceAcceptance,
   deliverStory,
   deliverStoryReply,
+  deliverReplyRemoval,
   deliverStoryRemoval,
 } from "@werkli/auth/federation";
 import { decideWorkspaceAction } from "@werkli/policy";
@@ -8220,6 +8221,7 @@ integration("walking-skeleton API", () => {
     }
     await queue();
     await identity(grant.version, false);
+    expect((await read()).outgoing[0].status).toBe("cancelled");
     await deliver();
     expect(deliveries).toHaveLength(2);
     expect(
@@ -8245,6 +8247,8 @@ integration("walking-skeleton API", () => {
       actor,
       send,
       reply,
+      decide,
+      proxy,
       deliveries,
       webOrigin,
       secret,
@@ -8294,13 +8298,13 @@ integration("walking-skeleton API", () => {
     expect((await read()).publicSend).toBeUndefined();
     await identity(person.version);
     await send(reply("Can I use a gift card?"));
-    const publish = () =>
+    const publish = (text = "We accept gift cards") =>
       server.inject({
         method: "POST",
         url,
         headers: visitor,
         payload: {
-          text: "We accept gift cards",
+          text,
           publish: {
             id: crypto.randomUUID(),
             post: parent,
@@ -8309,7 +8313,7 @@ integration("walking-skeleton API", () => {
           },
         },
       });
-    expect((await publish()).statusCode).toBe(201);
+    expect((await publish("Withdraw this answer")).statusCode).toBe(201);
     const deliver = () =>
       deliverStoryReply(
         database.db,
@@ -8325,6 +8329,14 @@ integration("walking-skeleton API", () => {
         cc: expect.arrayContaining([actor, object]),
       },
     });
+    expect((await publish("Keep this hidden")).statusCode).toBe(201);
+    const hidden = (await read()).outgoing[0].id;
+    expect(
+      await decide(
+        { action: "hide", commentId: hidden },
+        (await read(admin)).moderation.version,
+      ),
+    ).toBe(204);
     expect((await publish()).statusCode).toBe(201);
     expect(
       (
@@ -8339,6 +8351,58 @@ integration("walking-skeleton API", () => {
     expect(deliveries).toHaveLength(2);
     expect((await read()).publicSend).toBeUndefined();
     expect((await publish()).statusCode).toBe(409);
+    const [queued, , sent] = (await read()).outgoing;
+    expect(queued.status).toBe("cancelled");
+    expect((await read()).comments.at(-1).author).toBe(
+      "@author@social.example.test",
+    );
+    const withdraw = (headers: typeof visitor) =>
+      server.inject({
+        method: "POST",
+        url: "/api/account/federation/withdraw",
+        headers,
+        payload: { source: "local", id: sent.id },
+      });
+    expect((await withdraw(admin)).statusCode).toBe(404);
+    expect((await withdraw(visitor)).statusCode).toBe(204);
+    expect((await withdraw(visitor)).statusCode).toBe(204);
+    expect(
+      (await read()).comments.map((row: { id: string }) => row.id),
+    ).not.toContain(sent.id);
+    expect((await read()).withdrawals).toEqual([
+      { id: sent.id, status: "pending" },
+    ]);
+    expect(
+      await decide(
+        { action: "approve", commentId: sent.id },
+        (await read(admin)).moderation.version,
+      ),
+    ).toBe(409);
+    await deliverReplyRemoval(database.db, webOrigin, secret, lookup);
+    expect(await deliveries[2]!.json()).toMatchObject({
+      type: "Delete",
+      object: expect.stringContaining(sent.id),
+    });
+    expect((await read()).withdrawals).toEqual([
+      { id: sent.id, status: "sent" },
+    ]);
+    expect(
+      (await deleteAccount(visitor.cookie, "visitor@example.com")).statusCode,
+    ).toBe(204);
+    const remaining = await read(admin);
+    expect(remaining.comments.at(-1)).toMatchObject({
+      id: queued.id,
+      author: "Ghost",
+    });
+    expect(
+      remaining.moderation.queue.map((row: { id: string }) => row.id),
+    ).not.toContain(sent.id);
+    const page = await server.inject({ url: publication.url, headers: proxy });
+    expect(page.body).toContain("Ghost");
+    expect(page.body).toContain("We accept gift cards");
+    expect(page.body).not.toMatch(
+      /Keep this hidden|Withdraw this answer|@author@/,
+    );
   });
 
   test("signed public replies enter a separate workspace review queue", async () => {
@@ -10355,6 +10419,78 @@ integration("walking-skeleton API", () => {
     expect((await post("Canceled")).statusCode).toBe(200);
     await enable(false);
     expect((await post("No consent")).statusCode).toBe(403);
+    const home = async () => (await list())[0].stories[0];
+    expect((await home()).replies[0]).toMatchObject({
+      author: actor,
+      text: "Walk & ride?",
+    });
+    const id = (await home()).replies[0].id;
+    const withdraw = (retry = false, cookie = headers.cookie) =>
+      reader.inject({
+        method: "POST",
+        url: `${personalPath}/withdraw`,
+        headers: { ...headers, cookie },
+        payload: { source: "home", id, ...(retry ? { retry: true } : {}) },
+      });
+    expect((await withdraw(false, publisher.admin.cookie)).statusCode).toBe(
+      404,
+    );
+    expect((await withdraw()).statusCode).toBe(204);
+    expect((await home()).replies[0]).toMatchObject({
+      text: "Which crossing?",
+      parent: null,
+    });
+    expect(JSON.stringify(await home())).not.toContain("Walk & ride?");
+    const [failed] = deliverFollow(domain, true);
+    expect(JSON.parse(failed.body)).toMatchObject({
+      type: "Delete",
+      actor,
+      object: object.id,
+    });
+    expect((await home()).withdrawals).toEqual([{ id, status: "failed" }]);
+    expect((await withdraw(true, publisher.admin.cookie)).statusCode).toBe(404);
+    expect((await withdraw(true)).statusCode).toBe(204);
+    const profile = () =>
+      reader.inject({ url: new URL(actor).pathname, headers });
+    const verification = (await profile()).json();
+    expect(verification.publicKey.owner).toBe(actor);
+    expect(verification).not.toHaveProperty("preferredUsername");
+    expect(verification).not.toHaveProperty("name");
+    await publisher.setPause(true, true);
+    await deliverReplyRemoval(
+      database.db,
+      `https://${domain}`,
+      publisher.secret,
+      publisher.lookup,
+    );
+    expect(await deliveries.at(-1)!.text()).toBe(failed.body);
+    expect((await read()).comments).toMatchObject([
+      { text: "The east crossing." },
+    ]);
+    expect((await home()).withdrawals).toEqual([{ id, status: "sent" }]);
+    expect((await profile()).statusCode).toBe(404);
+    await publisher.setPause(false, true);
+    expect((await post("Still disabled")).statusCode).toBe(403);
+    const localRemoval = await publisher.server.inject({
+      method: "POST",
+      url: `${personalPath}/withdraw`,
+      headers: publisher.admin,
+      payload: { source: "local", id: answerId },
+    });
+    expect(localRemoval.statusCode).toBe(204);
+    await deliverReplyRemoval(
+      database.db,
+      publisher.webOrigin,
+      publisher.secret,
+      publisher.lookup,
+    );
+    expect((await read()).withdrawals).toEqual([
+      { id: answerId, status: "sent" },
+    ]);
+    expect((await home()).replies[0]).toMatchObject({
+      text: "The east crossing.",
+      parent: null,
+    });
     await enable(true);
     expect(deliverFollow(domain)).toEqual([]);
     expect((await post("Too late")).statusCode).toBe(200);

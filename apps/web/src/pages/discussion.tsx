@@ -11,6 +11,7 @@ import * as werkli from "@/api/generated/werkli";
 import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
+import { ReplyWithdrawal } from "@/reply-withdrawal";
 import {
   pagePad,
   pageTitle,
@@ -269,21 +270,39 @@ export default function DiscussionPage({ storyId }: { storyId: string }) {
             </>
           )}
           {discussion.outgoing?.map((row) => (
-            <p key={row.id} role="status" className="text-sm">
-              <span
-                key={row.status}
-                className="motion-safe:animate-in motion-safe:fade-in"
-              >
-                {deliveryLabels[row.status]}
-              </span>{" "}
-              {visible.has(row.id) ? (
-                <a className="underline" href={`#comment-${row.id}`}>
-                  View reply
-                </a>
-              ) : (
-                row.text
-              )}
-            </p>
+            <div
+              key={row.id}
+              className="flex flex-wrap items-center gap-2 text-sm"
+            >
+              <p role="status">
+                <span
+                  key={row.status}
+                  className="motion-safe:animate-in motion-safe:fade-in"
+                >
+                  {deliveryLabels[row.status]}
+                </span>{" "}
+                {visible.has(row.id) ? (
+                  <a className="underline" href={`#comment-${row.id}`}>
+                    View reply
+                  </a>
+                ) : (
+                  row.text
+                )}
+              </p>
+              <ReplyWithdrawal
+                id={row.id}
+                source="local"
+                refresh={query.refetch}
+              />
+            </div>
+          ))}
+          {discussion.withdrawals?.map((row) => (
+            <ReplyWithdrawal
+              key={row.id}
+              {...row}
+              source="local"
+              refresh={query.refetch}
+            />
           ))}
           {discussion.moderation ? (
             <Moderation

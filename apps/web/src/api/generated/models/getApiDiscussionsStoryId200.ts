@@ -9,8 +9,10 @@ import type { GetApiDiscussionsStoryId200Moderation } from './getApiDiscussionsS
 import type { GetApiDiscussionsStoryId200OutgoingItem } from './getApiDiscussionsStoryId200OutgoingItem';
 import type { GetApiDiscussionsStoryId200Policy } from './getApiDiscussionsStoryId200Policy';
 import type { GetApiDiscussionsStoryId200PublicSend } from './getApiDiscussionsStoryId200PublicSend';
+import type { GetApiDiscussionsStoryId200WithdrawalsItem } from './getApiDiscussionsStoryId200WithdrawalsItem';
 
 export type GetApiDiscussionsStoryId200 = {
+  withdrawals?: GetApiDiscussionsStoryId200WithdrawalsItem[];
   publicSend?: GetApiDiscussionsStoryId200PublicSend;
   outgoing?: GetApiDiscussionsStoryId200OutgoingItem[];
   title: string;

@@ -10,6 +10,7 @@ import {
   storyDeliveries as deliveries,
   storyComments as comments,
   storyReplyDeliveries as answers,
+  replyRemovals as removals,
   federationConsents as grants,
   commentDecisions as decisions,
   users,
@@ -614,6 +615,76 @@ export async function deliverStoryReply(
           eq(answers.actor, delivery.actor),
         ),
       );
+  });
+}
+
+export async function deliverReplyRemoval(
+  db: Database,
+  origin: string,
+  secret: string,
+  lookup?: SafeExternalUrlOptions["lookup"],
+) {
+  return db.transaction(async (tx) => {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock_shared(hashtext('federation_blocks'))`,
+    );
+    const [row] = await tx
+      .select({
+        removal: removals,
+        person: handles.personalActorId,
+        key: handles.signingKeyEncrypted,
+        allowed: sql<boolean>`not exists (select from federation_blocks b
+        where (b.workspace_id is null or b.workspace_id=${removals.workspaceId})
+        and ((b.kind='actor' and b.target in (${removals.recipient},${removals.inbox}))
+        or (b.kind='domain' and b.target=split_part(${removals.recipient},'/',3))))`,
+      })
+      .from(removals)
+      .innerJoin(handles, eq(handles.userId, removals.userId))
+      .innerJoin(users, eq(users.id, removals.userId))
+      .where(
+        and(
+          eq(removals.status, "pending"),
+          eq(handles.origin, origin),
+          isNull(users.deletedAt),
+          isNull(users.deactivatedAt),
+          eq(users.suspended, false),
+        ),
+      )
+      .limit(1)
+      .for("update", { of: removals, skipLocked: true });
+    if (!row) return false;
+    const { objectUri, recipient, inbox } = row.removal;
+    const identifier = `person-${row.person}`;
+    const actor = `${origin}/api/federation/actors/${identifier}`;
+    const accepted =
+      row.allowed &&
+      objectUri.startsWith(`${actor}/replies/`) &&
+      (await sendSignedActivity(
+        row.key,
+        secret,
+        identifier,
+        actor,
+        inbox,
+        JSON.stringify({
+          "@context": "https://www.w3.org/ns/activitystreams",
+          type: "Delete",
+          id: `${objectUri}/delete`,
+          actor,
+          object: objectUri,
+          to: "https://www.w3.org/ns/activitystreams#Public",
+        }),
+        lookup,
+      ));
+    await tx
+      .update(removals)
+      .set({ status: accepted ? "sent" : "failed" })
+      .where(
+        and(
+          eq(removals.objectUri, objectUri),
+          eq(removals.recipient, recipient),
+        ),
+      );
+    return true;
   });
 }
 

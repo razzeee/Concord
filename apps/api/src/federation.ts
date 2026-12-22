@@ -13,7 +13,7 @@ import {
   workspaces,
 } from "@werkli/database";
 import { idSchema } from "@werkli/contracts";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   passphrase,
@@ -107,6 +107,7 @@ export async function registerDiscovery(
         ? await db
             .select({
               name: users.name,
+              enabled: handles.enabled,
               handle: handles.handle,
               encrypted: handles.signingKeyEncrypted,
             })
@@ -114,7 +115,10 @@ export async function registerDiscovery(
             .innerJoin(users, eq(users.id, handles.userId))
             .where(
               and(
-                active,
+                eq(handles.origin, settings.origin),
+                sql`(${handles.enabled} or exists (
+                  select from reply_removals where user_id=${users.id} and status='pending'
+                ))`,
                 eq(handles.personalActorId, uuid),
                 isNull(users.deactivatedAt),
               ),
@@ -122,6 +126,7 @@ export async function registerDiscovery(
         : await db
             .select({
               name: workspaces.name,
+              enabled: handles.enabled,
               handle: handles.handle,
               encrypted: handles.signingKeyEncrypted,
             })
@@ -150,8 +155,9 @@ export async function registerDiscovery(
         const Actor = personal ? Person : Group;
         return new Actor({
           id,
-          name: row.name,
-          preferredUsername: row.handle,
+          ...(row.enabled
+            ? { name: row.name, preferredUsername: row.handle }
+            : {}),
           inbox: new URL(`${id}/inbox`),
           publicKey: new CryptographicKey({
             id: new URL("#main-key", id),
@@ -167,7 +173,7 @@ export async function registerDiscovery(
       const [row] = await db
         .select({ id: handles.workspaceId, person: handles.personalActorId })
         .from(handles)
-        .where(eq(handles.handle, username));
+        .where(and(eq(handles.handle, username), eq(handles.enabled, true)));
       return row?.person ? `person-${row.person}` : (row?.id ?? null);
     });
   async function discover(request: FastifyRequest, reply: FastifyReply) {

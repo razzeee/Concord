@@ -7,9 +7,11 @@ import { Separator } from "@/components/ui/separator";
 import { RemoteDiscussion } from "./remote-discussion";
 
 export function RemoteWorkspaces({
+  enabled,
   userId,
   handle,
 }: {
+  enabled: boolean;
   userId: string;
   handle: string;
 }) {
@@ -41,6 +43,7 @@ export function RemoteWorkspaces({
   const rows = list.data ?? [];
   const known = rows.find((row) => row.workspace.actor === verified?.actor);
   const busy = lookup.isPending || change.isPending;
+  if (!enabled && !rows.length && !list.isError) return null;
   return (
     <section
       aria-labelledby="remote-workspaces"
@@ -50,45 +53,49 @@ export function RemoteWorkspaces({
       <h3 id="remote-workspaces" className="text-lg font-semibold">
         Remote workspaces
       </h3>
-      <p>
-        Follow as <strong>{handle}</strong>. The remote server can keep a record
-        of your request.
-      </p>
-      <form
-        className="flex flex-wrap items-end gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!busy) lookup.mutate({ data: { address } });
-        }}
-      >
-        <Field className="min-w-0 flex-1 basis-56">
-          <FieldLabel htmlFor="remote-address">
-            Workspace handle or actor URL
-          </FieldLabel>
-          <Input
-            id="remote-address"
-            required
-            maxLength={2048}
-            autoCapitalize="none"
-            spellCheck={false}
-            placeholder="@roads@example.org"
-            disabled={busy}
-            value={address}
-            onChange={(event) => {
-              lookup.reset();
-              change.reset();
-              setAddress(event.target.value);
+      {enabled && (
+        <>
+          <p>
+            Follow as <strong>{handle}</strong>. The remote server can keep a
+            record of your request.
+          </p>
+          <form
+            className="flex flex-wrap items-end gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!busy) lookup.mutate({ data: { address } });
             }}
-          />
-        </Field>
-        <Button
-          type="submit"
-          variant="outline"
-          disabled={busy || !address.trim()}
-        >
-          Look up
-        </Button>
-      </form>
+          >
+            <Field className="min-w-0 flex-1 basis-56">
+              <FieldLabel htmlFor="remote-address">
+                Workspace handle or actor URL
+              </FieldLabel>
+              <Input
+                id="remote-address"
+                required
+                maxLength={2048}
+                autoCapitalize="none"
+                spellCheck={false}
+                placeholder="@roads@example.org"
+                disabled={busy}
+                value={address}
+                onChange={(event) => {
+                  lookup.reset();
+                  change.reset();
+                  setAddress(event.target.value);
+                }}
+              />
+            </Field>
+            <Button
+              type="submit"
+              variant="outline"
+              disabled={busy || !address.trim()}
+            >
+              Look up
+            </Button>
+          </form>
+        </>
+      )}
       {lookup.isPending && <p role="status">Looking up workspace...</p>}
       {list.isPending && <p role="status">Loading workspaces...</p>}
       {list.isError && (
@@ -170,32 +177,33 @@ export function RemoteWorkspaces({
                   {label}
                 </p>
               </div>
-              {failed && (
+              {enabled && failed && (
                 <Button size="sm" disabled={busy} onClick={() => save("retry")}>
                   Retry
                 </Button>
               )}
-              {status === "rejected" || (stopped && delivery === "sent") ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => save("follow")}
-                >
-                  Follow again
-                </Button>
-              ) : (
-                !stopped && (
+              {enabled &&
+                (status === "rejected" || (stopped && delivery === "sent") ? (
                   <Button
                     size="sm"
                     variant="outline"
                     disabled={busy}
-                    onClick={() => save("unfollow")}
+                    onClick={() => save("follow")}
                   >
-                    Unfollow
+                    Follow again
                   </Button>
-                )
-              )}
+                ) : (
+                  !stopped && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => save("unfollow")}
+                    >
+                      Unfollow
+                    </Button>
+                  )
+                ))}
               {stories.length > 0 && (
                 <ul className="flex w-full min-w-0 flex-col gap-3">
                   {stories.map((story) => (
@@ -217,7 +225,7 @@ export function RemoteWorkspaces({
                         story={story}
                         followId={id}
                         handle={handle}
-                        active={status === "accepted"}
+                        active={enabled && status === "accepted"}
                         refresh={list.refetch}
                       />
                     </li>

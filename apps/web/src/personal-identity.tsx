@@ -160,9 +160,10 @@ export function PersonalIdentity({ userId }: { userId: string }) {
             {change.error.message}
           </p>
         )}
-        {ready && status.enabled && (
+        {ready && status.handle && (
           <RemoteWorkspaces
-            key={userId}
+            key={`${userId}-${status.enabled}`}
+            enabled={status.enabled}
             userId={userId}
             handle={`@${handle}@${status.domain}`}
           />

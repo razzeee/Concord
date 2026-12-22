@@ -27,6 +27,7 @@ import {
   workspaceLookupSchema,
   changeFollowingSchema,
   sendRemoteReplySchema,
+  withdrawReplySchema,
 } from "@werkli/contracts";
 import {
   blockStatus,
@@ -47,6 +48,7 @@ import {
 } from "@werkli/database";
 import { resolveWorkspace } from "./remote-workspaces.js";
 import { queueReply, thread as homeThread } from "./home-replies.js";
+import { withdrawReply } from "./withdraw-reply.js";
 import { visibleWorkspaceAnalysisSessions } from "./analysis-session-visibility.js";
 import { generateModelText } from "@werkli/agents/pi-durable";
 import { contracts, discoverCatalog } from "./remote-catalog.js";
@@ -7477,6 +7479,17 @@ export async function createApp(options: AppOptions) {
         options.repositoryEncryptionKey,
       );
     const followingPath = "/api/account/federation/following";
+    app.post("/api/account/federation/withdraw", async (request, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const input = withdrawReplySchema.parse(request.body);
+      const status = await db.transaction(async (tx) => {
+        await lockAccount(tx, request, user.id);
+        return withdrawReply(tx, user.id, input);
+      });
+      return reply.code(status).send();
+    });
     app.post(
       "/api/account/federation/replies",
       { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } },

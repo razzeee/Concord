@@ -5,6 +5,7 @@
  * OpenAPI spec version: 1.0
  */
 import type { PutApiAccountFederationFollowing200ItemStoriesItemRepliesItem } from './putApiAccountFederationFollowing200ItemStoriesItemRepliesItem';
+import type { PutApiAccountFederationFollowing200ItemStoriesItemWithdrawalsItem } from './putApiAccountFederationFollowing200ItemStoriesItemWithdrawalsItem';
 
 export type PutApiAccountFederationFollowing200ItemStoriesItem = {
   objectUri: string;
@@ -12,4 +13,5 @@ export type PutApiAccountFederationFollowing200ItemStoriesItem = {
   summary: string;
   permalink: string;
   replies: PutApiAccountFederationFollowing200ItemStoriesItemRepliesItem[];
+  withdrawals?: PutApiAccountFederationFollowing200ItemStoriesItemWithdrawalsItem[];
 };

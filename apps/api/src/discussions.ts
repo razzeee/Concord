@@ -4,6 +4,7 @@ import { loadWorkspaceMembership } from "@werkli/auth";
 import { decideWorkspaceAction } from "@werkli/policy";
 import { availableComment, answerContext } from "@werkli/auth/federation";
 import type { federationSettings } from "./federation.js";
+import { removalStatus } from "./withdraw-reply.js";
 import {
   idSchema,
   moderateDiscussionSchema,
@@ -395,6 +396,20 @@ export function registerDiscussions(
           }
           return { status: 201, body: { approved } };
         }
+        const withdrawals = await tx
+          .select({
+            id: comments.id,
+            status: removalStatus(comments.objectUri),
+          })
+          .from(comments)
+          .where(
+            and(
+              eq(comments.storyId, storyId),
+              eq(comments.authorId, user.id),
+              sql`${comments.personalActor} is not null and ${comments.remoteDeletedAt} is not null`,
+            ),
+          )
+          .orderBy(desc(comments.remoteDeletedAt));
         const outgoing = await tx
           .select({
             id: comments.id,
@@ -451,6 +466,7 @@ export function registerDiscussions(
                 }
               : undefined,
             outgoing: outgoing.length ? outgoing : undefined,
+            withdrawals: withdrawals.length ? withdrawals : undefined,
             policy,
             locked,
             blocked,

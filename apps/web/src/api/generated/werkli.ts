@@ -215,6 +215,7 @@ import type {
   PostApiAccountFederationFollowingBody,
   PostApiAccountFederationReplies200,
   PostApiAccountFederationRepliesBody,
+  PostApiAccountFederationWithdrawBody,
   PostApiAccountGithubLink200,
   PostApiAccountGithubLinkBody,
   PostApiAccountGithubUnlinkBody,
@@ -21754,6 +21755,74 @@ export function useGetApiPublicStoriesStoryIdRevisionAttachmentsIndex<TData = Aw
 
 
 
+
+export const getPostApiAccountFederationWithdrawUrl = () => {
+
+
+
+
+  return `/api/account/federation/withdraw`
+}
+
+export const postApiAccountFederationWithdraw = async (postApiAccountFederationWithdrawBody: PostApiAccountFederationWithdrawBody, options?: Parameters<typeof werkliFetch>[1]): Promise<void> => {
+
+  return werkliFetch<void>(getPostApiAccountFederationWithdrawUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiAccountFederationWithdrawBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiAccountFederationWithdrawMutationKey = () => ['postApiAccountFederationWithdraw'] as const;
+
+export const getPostApiAccountFederationWithdrawMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAccountFederationWithdraw>>, TError,PostApiAccountFederationWithdrawMutationVariables, TContext>, request?: SecondParameter<typeof werkliFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiAccountFederationWithdraw>>, TError,PostApiAccountFederationWithdrawMutationVariables, TContext> => {
+
+const mutationKey = getPostApiAccountFederationWithdrawMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiAccountFederationWithdraw>>, PostApiAccountFederationWithdrawMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  postApiAccountFederationWithdraw(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiAccountFederationWithdrawMutationResult = NonNullable<Awaited<ReturnType<typeof postApiAccountFederationWithdraw>>>
+    export type PostApiAccountFederationWithdrawMutationBody = PostApiAccountFederationWithdrawBody
+    export type PostApiAccountFederationWithdrawMutationError = ErrorType<ApiError>
+    export type PostApiAccountFederationWithdrawMutationVariables = {data: PostApiAccountFederationWithdrawBody}
+
+    export const usePostApiAccountFederationWithdraw = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAccountFederationWithdraw>>, TError,PostApiAccountFederationWithdrawMutationVariables, TContext>, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiAccountFederationWithdraw>>,
+        TError,
+        PostApiAccountFederationWithdrawMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiAccountFederationWithdrawMutationOptions(options), queryClient);
+    }
 
 export const getPostApiAccountFederationRepliesUrl = () => {
 

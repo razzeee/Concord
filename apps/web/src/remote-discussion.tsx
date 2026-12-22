@@ -4,6 +4,7 @@ import type { GetApiAccountFederationFollowing200ItemStoriesItem as Story } from
 import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
+import { ReplyWithdrawal } from "./reply-withdrawal";
 
 type Reply = Story["replies"][number];
 
@@ -154,6 +155,13 @@ export function RemoteDiscussion({
                     }
                   </p>
                 )}
+                {reply.delivery && (
+                  <ReplyWithdrawal
+                    id={reply.id}
+                    source="home"
+                    refresh={refresh}
+                  />
+                )}
                 {active && reply.parent && reply.delivery === "failed" && (
                   <Button
                     size="sm"
@@ -192,6 +200,14 @@ export function RemoteDiscussion({
   return (
     <div className="mt-2">
       {branch(story.objectUri, 0)}
+      {story.withdrawals?.map((row) => (
+        <ReplyWithdrawal
+          key={row.id}
+          {...row}
+          source="home"
+          refresh={refresh}
+        />
+      ))}
       {send.isPending && <p role="status">Sending reply...</p>}
       {send.error && <p role="alert">{send.error.message}</p>}
     </div>
