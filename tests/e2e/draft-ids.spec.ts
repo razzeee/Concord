@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 const workspaceId = "2ec2e12b-826b-4eb8-a51b-49912c035be1";
 const draftId = "2ec2e12b-826b-4eb8-a51b-49912c035be2";
 const authorId = "2ec2e12b-826b-4eb8-a51b-49912c035be3";
+const authorHandle = "@author@team.example";
 const draftNumber = 1;
 const base = `/api/workspaces/${workspaceId}`;
 const uuid =
@@ -18,6 +19,9 @@ test.beforeEach(async ({ page }) => {
     Object.defineProperty(Crypto.prototype, "randomUUID", { value: undefined });
   });
   const responses: Record<string, unknown> = {
+    [`${base}/member-identities`]: [
+      { id: authorId, name: "Author", handle: authorHandle },
+    ],
     "/api/session": {
       user: {
         id: authorId,
@@ -993,7 +997,9 @@ test("autosaves the first edit and resumes it from Stories without crypto.random
     page.getByLabel("Title", { exact: true }).fill("Order history"),
   ]);
   expect(response.request().postDataJSON().requestId).toMatch(uuid);
-  expect(response.request().postDataJSON().artifact.owners).toEqual([authorId]);
+  expect(response.request().postDataJSON().artifact.owners).toEqual([
+    authorHandle,
+  ]);
   await expect(page).toHaveURL(
     new RegExp(`/drafts/${draftNumber}[?]q=order&sort=az$`),
   );
@@ -1788,7 +1794,7 @@ test("drafts each document type without changing metadata and restores notes on 
         title: "Refund amount",
         markdown: template,
         status: "proposed",
-        owners: [authorId],
+        owners: [authorHandle],
       },
     });
     await expect(page).toHaveURL(new RegExp(`/drafts/${draftNumber}$`));

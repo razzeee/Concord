@@ -2,16 +2,53 @@ import { createHmac } from "node:crypto";
 import type { ContextDraftConflict } from "@werkli/contracts";
 import {
   type createDatabase,
+  federationHandles,
   organizationMemberships,
   users,
   workspaceMemberships,
   workspaceOwners,
 } from "@werkli/database";
 import { and, eq, inArray, isNull, or } from "drizzle-orm";
+import { ExtensionHttpError } from "./extension-http-error.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 type SqlExecutor =
   Database | Parameters<Parameters<Database["transaction"]>[0]>[0];
+
+export async function validateOwnerHandles(db: SqlExecutor, owners: string[]) {
+  const addresses = new Set(
+    owners
+      .map((owner) => owner.trim().toLowerCase())
+      .filter((owner) => owner.startsWith("@")),
+  );
+  if (!addresses.size) return;
+  const handles = await db
+    .select({
+      handle: federationHandles.handle,
+      origin: federationHandles.origin,
+    })
+    .from(federationHandles)
+    .where(
+      and(
+        isNull(federationHandles.userId),
+        isNull(federationHandles.personalActorId),
+        inArray(
+          federationHandles.handle,
+          [...addresses].map((owner) => owner.split("@")[1]!),
+        ),
+      ),
+    );
+  if (
+    handles.some(({ handle, origin }) =>
+      addresses.has(`@${handle}@${new URL(origin).host}`),
+    )
+  )
+    throw new ExtensionHttpError(
+      422,
+      "invalid_owners",
+      "Choose a personal Handle. A workspace cannot own a document.",
+    );
+}
 
 export function workspaceAccounts(db: SqlExecutor, workspaceId: string) {
   const direct = db
@@ -48,7 +85,7 @@ export async function documentOwners(
     accounts.map(({ email, id }) => [email.toLowerCase(), id]),
   );
   const publicRef = (owner: string) => {
-    if (!owner.includes("@")) return owner;
+    if (!owner.includes("@") || /^@[^@\s]+@[^@\s]+$/.test(owner)) return owner;
     const email = owner.trim().toLowerCase();
     const id = idsByEmail.get(email);
     if (id) return id;
@@ -93,7 +130,8 @@ export async function documentOwners(
         current: conflictValue(field, current),
       }));
     },
-    restore(selection: string[], stored: string[]) {
+    async restore(selection: string[], stored: string[]) {
+      await validateOwnerHandles(db, selection);
       const byRef = new Map<string, string[]>();
       for (const owner of stored) {
         const ref = publicRef(owner);

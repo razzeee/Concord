@@ -57203,11 +57203,18 @@
                       },
                       "name": {
                         "type": "string"
+                      },
+                      "handle": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
                       }
                     },
                     "required": [
                       "id",
-                      "name"
+                      "name",
+                      "handle"
                     ],
                     "additionalProperties": false
                   }

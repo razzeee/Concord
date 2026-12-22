@@ -5,7 +5,7 @@ import {
 } from "./code-review-recording.js";
 import { ExtensionHttpError } from "./extension-http-error.js";
 import { lockActiveAccount } from "./account-lock.js";
-import { documentOwners } from "./document-owners.js";
+import { documentOwners, validateOwnerHandles } from "./document-owners.js";
 import { preferredRunner, runnerConnection } from "./personal-runner-access.js";
 import {
   confirmRunnerJournal,
@@ -5460,6 +5460,7 @@ export function registerPlatformExtensionRoutes(
         );
       const { paths, changes, baseRevision, publicationMode } =
         bulkStoryEditSchema.parse(request.body);
+      if (changes.owners) await validateOwnerHandles(db, changes.owners);
       const row = await contextRepository(ctx);
       if (
         !row?.repo.url ||

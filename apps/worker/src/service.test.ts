@@ -8179,6 +8179,8 @@ integration("workspace worker durability", () => {
 
   test.each([
     ["story", "product", "stories"],
+    ["feature", "product", "features"],
+    ["requirement", "product", "requirements"],
     ["flow", "design", "flows"],
     ["plan", "delivery", "plans"],
   ] as const)(
@@ -8195,7 +8197,8 @@ integration("workspace worker durability", () => {
         type === "story"
           ? "## Description\nPublished.\n\n## Acceptance criteria\n- Retained.\n"
           : "Published.\n";
-      const content = `---\nid: ${type}-payments\ntype: ${type}\ntitle: Payments\nstatus: active\nowners: [product@example.com]\ncapabilities: [${capability}]\nrelationships: []\n---\n${markdown}`;
+      const owners = ["Product", "@sam@team.example", "@sam@remote.example"];
+      const content = `---\nid: ${type}-payments\ntype: ${type}\ntitle: Payments\nstatus: active\nowners: [Product, "@sam@team.example", "@sam@remote.example"]\ncapabilities: [${capability}]\nrelationships: []\n---\n${markdown}`;
       const [connection] = await database.db
         .insert(repositoryConnections)
         .values({
@@ -8222,7 +8225,7 @@ integration("workspace worker durability", () => {
             type,
             title: "Payments",
             status: "active",
-            owners: ["product@example.com"],
+            owners,
             capabilities: [capability],
             relationships: [],
             markdown,
@@ -8396,6 +8399,12 @@ integration("workspace worker durability", () => {
         }),
         encryptionKey,
       );
+      expect(
+        await database.db
+          .select({ owners: indexedContextArtifacts.owners })
+          .from(indexedContextArtifacts)
+          .where(eq(indexedContextArtifacts.path, path)),
+      ).toEqual([{ owners }]);
       expect(await database.db.select().from(contextIndexRuns)).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ revision: nextRevision, current: true }),

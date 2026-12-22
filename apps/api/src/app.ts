@@ -165,7 +165,11 @@ import {
   runnerPulseSchema,
 } from "@werkli/contracts";
 import { isLastOrganizationOwner } from "./organization-owners.js";
-import { documentOwners, workspaceAccounts } from "./document-owners.js";
+import {
+  documentOwners,
+  validateOwnerHandles,
+  workspaceAccounts,
+} from "./document-owners.js";
 import { revokeWorkspaceAccess } from "./revoke-workspace-access.js";
 import {
   changeRunnerAccess,
@@ -3045,6 +3049,7 @@ export async function createApp(options: AppOptions) {
         workspaceId,
         draftAction(draft.path),
       );
+      await validateOwnerHandles(db, draft.artifact.owners);
       if (
         source.revision !== draft.baseRevision ||
         !draftSourceMatches(draft, source.connection)
@@ -5504,11 +5509,23 @@ export async function createApp(options: AppOptions) {
           allowArchived: true,
           organizationSettings: true,
         });
-        return db
-          .select({ id: users.id, name: users.name })
+        const members = await db
+          .select({
+            id: users.id,
+            name: users.name,
+            handle: federationHandles.handle,
+            origin: federationHandles.origin,
+          })
           .from(users)
+          .leftJoin(federationHandles, eq(federationHandles.userId, users.id))
           .where(workspaceAccounts(db, workspaceId))
           .orderBy(asc(users.name), asc(users.id));
+        return members.map(({ id, name, handle, origin }) => ({
+          id,
+          name,
+          handle:
+            handle && origin ? `@${handle}@${new URL(origin).host}` : null,
+        }));
       },
     );
 
@@ -11308,6 +11325,7 @@ export async function createApp(options: AppOptions) {
           await tx.execute(
             sql`select pg_advisory_xact_lock(hashtext(${`story-create:${workspaceId}`}))`,
           );
+          await validateOwnerHandles(tx, input.artifact.owners);
           const baseSlug =
             input.artifact.title
               .toLowerCase()
@@ -11869,7 +11887,7 @@ export async function createApp(options: AppOptions) {
       );
       const artifact = {
         ...input.artifact,
-        owners: ownerRefs.restore(
+        owners: await ownerRefs.restore(
           input.artifact.owners,
           (draft ?? reviewDraft)?.artifact.owners ?? original?.owners ?? [],
         ),
@@ -11978,7 +11996,7 @@ export async function createApp(options: AppOptions) {
               base.content,
               {
                 ...input.artifact,
-                owners: ownerRefs.restore(
+                owners: await ownerRefs.restore(
                   input.artifact.owners,
                   reviewed.artifact.owners,
                 ),
@@ -12072,7 +12090,7 @@ export async function createApp(options: AppOptions) {
           baseContent,
           {
             ...input.artifact,
-            owners: ownerRefs.restore(
+            owners: await ownerRefs.restore(
               input.artifact.owners,
               savedBase?.artifact.owners ?? original?.owners ?? [],
             ),
@@ -13157,7 +13175,7 @@ export async function createApp(options: AppOptions) {
       const artifact: DraftArtifactInput = input.artifact
         ? {
             ...input.artifact,
-            owners: ownerRefs.restore(
+            owners: await ownerRefs.restore(
               input.artifact.owners,
               previous?.artifact.owners ?? parsed?.owners ?? [],
             ),
@@ -13636,7 +13654,7 @@ export async function createApp(options: AppOptions) {
           );
           const artifact = rebased?.artifact ?? {
             ...submittedArtifact,
-            owners: ownerRefs.restore(
+            owners: await ownerRefs.restore(
               submittedArtifact.owners,
               draft.artifact.owners,
             ),
@@ -14391,7 +14409,7 @@ export async function createApp(options: AppOptions) {
         );
         const artifact = {
           ...input.artifact,
-          owners: ownerRefs.restore(input.artifact.owners, [
+          owners: await ownerRefs.restore(input.artifact.owners, [
             ...new Set([
               ...draft.artifact.owners,
               ...(source.artifacts.find((item) => item.path === draft.path)

@@ -6,9 +6,9 @@
 
 **Classification:** local-acceptance
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] Select owners by full personal Handle on Stories, Features, Requirements and documents. Quote addresses in YAML and display the same owners after publication and reindexing.
-- [ ] Preserve legacy and unresolved entries through unrelated edits. Offer explicit mapping without changing other owners or rewriting other artifacts.
-- [ ] Reject a Workspace identity as a person. Never resolve ambiguous entries by display name or local part alone. Retain owner validation and authorization.
-- [ ] Exercise mixed owner formats through parsing, editing, publication and reload. Verify that changing ownership grants no workspace access.
+- [x] Select owners by full personal Handle on Stories, Features, Requirements and documents. Quote addresses in YAML and display the same owners after publication and reindexing.
+- [x] Preserve legacy and unresolved entries through unrelated edits. Offer explicit mapping without changing other owners or rewriting other artifacts.
+- [x] Reject a Workspace identity as a person. Never resolve ambiguous entries by display name or local part alone. Retain owner validation and authorization.
+- [x] Exercise mixed owner formats through parsing, editing, publication and reload. Verify that changing ownership grants no workspace access.

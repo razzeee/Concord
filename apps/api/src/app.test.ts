@@ -4952,6 +4952,14 @@ integration("walking-skeleton API", () => {
     const roster = await app.inject({ url: `${base}/members`, headers: owner });
     expect(roster.statusCode).toBe(200);
     expect(roster.body).not.toContain("manager@example.com");
+    await database.db.insert(federationHandles).values({
+      handle: "manager",
+      origin: "https://team.example",
+      userId: added.json().id,
+      personalActorId: crypto.randomUUID(),
+      enabled: false,
+      signingKeyEncrypted: "",
+    });
     const identities = await app.inject({
       url: `${base}/member-identities`,
       headers: owner,
@@ -4960,6 +4968,7 @@ integration("walking-skeleton API", () => {
     expect(identities.json()).toContainEqual({
       id: added.json().id,
       name: added.json().name,
+      handle: "@manager@team.example",
     });
     expect(identities.body).not.toContain("manager@example.com");
     await database.db
@@ -18896,7 +18905,7 @@ export const requestRefundsAfterDays = 7;`,
         type: "requirement",
         title: "Checkout",
         status: "approved",
-        owners: ["VIEWER@example.com"],
+        owners: ["VIEWER@example.com", "@sam@remote.example"],
         capabilities: ["product"],
         properties: {},
         markdown: "Checkout flow",
@@ -18963,7 +18972,7 @@ export const requestRefundsAfterDays = 7;`,
           path: "context/product/requirements/checkout.md",
           artifactId: expect.any(String),
           id: "requirement-checkout",
-          owners: [viewer!.id],
+          owners: [viewer!.id, "@sam@remote.example"],
           links: [],
           relationships: [],
         },
@@ -18992,6 +19001,11 @@ export const requestRefundsAfterDays = 7;`,
       ],
       ["owner=bob%40example.com", ["context/product/requirements/other.md"]],
       [`owner=${legacyRef}`, ["context/product/requirements/other.md"]],
+      [
+        "owner=%40sam%40remote.example",
+        ["context/product/requirements/checkout.md"],
+      ],
+      ["owner=%40sam%40team.example", []],
       [
         "capability=product",
         [
@@ -20197,7 +20211,11 @@ export const requestRefundsAfterDays = 7;`,
     }));
     const original =
       "---\n# imported comment\nid: story-imported\ntype: story\ntitle: Imported\nstatus: proposed\nowners: [one@example.com, two@example.com]\ncapabilities: [product, core]\ncustom: retained\nrelationships:\n  - type: part-of\n    target: feature-a\n  - type: depends-on # keep relation comment\n    target: feature-extra\n---\nPreamble\n\n## Description\nOriginal outcome\n\n## Notes\nKeep this comment <!-- note -->.\n\n## Acceptance criteria\n- Original condition\n\n# Appendix\nKeep this appendix.\n";
-    repositoryFiles = [{ path, content: original }, ...parents];
+    const mixed = original.replace(
+      "two@example.com]",
+      'two@example.com, "Sam Lee", "@sam@team.example", "@sam@remote.example"]',
+    );
+    repositoryFiles = [{ path, content: mixed }, ...parents];
     const started = await app.inject({
       method: "POST",
       url: `/api/workspaces/${workspaceId}/drafts`,
@@ -20234,7 +20252,7 @@ export const requestRefundsAfterDays = 7;`,
     repositoryFiles = [
       {
         path,
-        content: original
+        content: mixed
           .replace("custom: retained", "custom: retained\nupstream: preserved")
           .replace("status: proposed", "status: approved"),
       },
@@ -20266,6 +20284,9 @@ export const requestRefundsAfterDays = 7;`,
         owners: [
           expect.stringMatching(/^legacy-owner:[0-9a-f]{64}$/),
           expect.stringMatching(/^legacy-owner:[0-9a-f]{64}$/),
+          "Sam Lee",
+          "@sam@team.example",
+          "@sam@remote.example",
         ],
       },
     });
@@ -20439,6 +20460,9 @@ export const requestRefundsAfterDays = 7;`,
     expect(persisted?.artifact.owners).toEqual([
       "one@example.com",
       "two@example.com",
+      "Sam Lee",
+      "@sam@team.example",
+      "@sam@remote.example",
     ]);
   });
 
@@ -20556,6 +20580,104 @@ export const requestRefundsAfterDays = 7;`,
         })
       ).statusCode,
     ).toBe(202);
+  });
+
+  test("Story owners exclude Workspace identities and grant no access", async () => {
+    const headers = { origin, cookie: await signIn() };
+    const outsider = await signIn("sam@example.com");
+    const [sam] = await database.db
+      .update(users)
+      .set({ isAdministrator: false })
+      .where(eq(users.email, "sam@example.com"))
+      .returning();
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers,
+        payload: {
+          name: "Team",
+          slug: "team",
+          capabilities: ["core", "product"],
+        },
+      })
+    ).json().id;
+    await database.db.insert(repositoryConnections).values({
+      workspaceId,
+      kind: "context",
+      url: "https://git.example/context.git",
+      ref: "main",
+      status: "current",
+      currentRevision: pinnedRevision,
+    });
+    const identity = {
+      origin: "https://team.example",
+      enabled: false,
+      signingKeyEncrypted: "",
+    };
+    await database.db.insert(federationHandles).values([
+      { ...identity, handle: "team", workspaceId },
+      {
+        ...identity,
+        handle: "sam",
+        userId: sam!.id,
+        personalActorId: crypto.randomUUID(),
+      },
+    ]);
+    const base = `/api/workspaces/${workspaceId}`;
+    const create = (owner: string) =>
+      app.inject({
+        method: "POST",
+        url: `${base}/stories/drafts`,
+        headers,
+        payload: {
+          requestId: crypto.randomUUID(),
+          artifact: {
+            title: "Checkout",
+            status: "proposed",
+            relationships: [],
+            markdown: "",
+            owners: ["Sam Lee", owner, "@team@elsewhere.example"],
+          },
+        },
+      });
+    const invalid = await create("@team@team.example");
+    expect(invalid.statusCode, invalid.body).toBe(422);
+    const created = await create("Sam");
+    expect(created.statusCode, created.body).toBe(201);
+    const url = `${base}/drafts/${created.json().id}`;
+    const mapped = await app.inject({
+      method: "PATCH",
+      url,
+      headers,
+      payload: {
+        ...created.json().artifact,
+        expectedUpdatedAt: created.json().updatedAt,
+        owners: ["Sam Lee", "@sam@team.example", "@team@elsewhere.example"],
+      },
+    });
+    expect(mapped.statusCode, mapped.body).toBe(200);
+    const loaded = await app.inject({ url, headers });
+    expect(loaded.json().artifact.owners).toEqual([
+      "Sam Lee",
+      "@sam@team.example",
+      "@team@elsewhere.example",
+    ]);
+    expect(loaded.json().markdown).toContain('"@sam@team.example"');
+    const edited = await app.inject({
+      method: "PATCH",
+      url,
+      headers,
+      payload: {
+        ...loaded.json().artifact,
+        expectedUpdatedAt: loaded.json().updatedAt,
+        owners: ["@team@team.example"],
+      },
+    });
+    expect(edited.statusCode, edited.body).toBe(422);
+    expect(
+      (await app.inject({ url, headers: { cookie: outsider } })).statusCode,
+    ).toBe(404);
   });
 
   test("Product story creation is retry-safe and saved drafts are discoverable only with Product access", async () => {

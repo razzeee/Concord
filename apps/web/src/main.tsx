@@ -4776,9 +4776,7 @@ function ArtifactPage() {
         ? { stage: "In progress", dotClass: "bg-warning" }
         : { stage: "Published", dotClass: "bg-muted-foreground/70" };
 
-  const owners = Array.isArray(artifact?.properties?.owners)
-    ? (artifact.properties.owners as string[])
-    : [];
+  const owners = artifact?.owners ?? [];
   const capabilities = Array.isArray(artifact?.properties?.capabilities)
     ? (artifact.properties.capabilities as string[])
     : [];
@@ -6787,10 +6785,7 @@ function artifactInput(data: FormData): DraftArtifactInput {
     type: String(data.get("type")) as ArtifactType,
     title: String(data.get("title")),
     status: String(data.get("status")) as ArtifactStatus,
-    owners: String(data.get("owners"))
-      .split(",")
-      .map((item) => item.trim())
-      .filter(Boolean),
+    owners: data.getAll("owner").map(String),
     capabilities: String(data.get("capabilities"))
       .split(",")
       .map((item) => item.trim())
@@ -6995,7 +6990,8 @@ function LocalChangeEditor({
   const { data: workspace } = useWorkspace(workspaceId);
   const session = werkli.useGetApiSession(sessionOptions);
   const user = session.data?.user.email;
-  const ownerId = session.data?.user.id;
+  const { currentUserHandle, loadingMembers } =
+    useWorkspaceMembersDirectory(workspaceId);
   const [initialRouteId] = useState(routeId);
   const [mappedId] = useState(() => {
     try {
@@ -7129,14 +7125,14 @@ function LocalChangeEditor({
           }),
         }
       : initial ||
-        (path || !ownerId
+        (path || !user || loadingMembers
           ? null
           : {
               id: `story-${editId}`,
               type: "story",
               title: idea?.title ?? "",
               status: "proposed",
-              owners: [ownerId],
+              owners: currentUserHandle ? [currentUserHandle] : [],
               capabilities: ["product"],
               relationships: [],
               markdown: `## Description\n\n${idea ? `${idea.description}\n\n` : ""}## Acceptance criteria\n`,
@@ -8381,7 +8377,7 @@ function ArtifactFields({
   relationships: controlledRelationships,
   onRelationshipsChange,
 }: {
-  workspaceId?: string;
+  workspaceId: string;
   artifact?: DraftArtifactInput;
   owners?: DraftArtifactInput["owners"];
   onOwnersChange?: (next: DraftArtifactInput["owners"]) => void;
@@ -8475,25 +8471,15 @@ function ArtifactFields({
       <FieldGroup className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <Field>
           <FieldLabel htmlFor="draft-owners">Owners</FieldLabel>
-          {workspaceId ? (
-            <>
-              <input type="hidden" name="owners" value={owners.join(", ")} />
-              <OwnerPicker
-                workspaceId={workspaceId}
-                value={owners}
-                onChange={setOwners}
-                id="draft-owners"
-              />
-            </>
-          ) : (
-            <Input
-              id="draft-owners"
-              name="owners"
-              defaultValue={artifact?.owners.join(", ") ?? ""}
-              placeholder="product@example.com"
-              required
-            />
-          )}
+          {owners.map((owner) => (
+            <input key={owner} type="hidden" name="owner" value={owner} />
+          ))}
+          <OwnerPicker
+            workspaceId={workspaceId}
+            value={owners}
+            onChange={setOwners}
+            id="draft-owners"
+          />
         </Field>
         <Field>
           <FieldLabel htmlFor="draft-capabilities">Capabilities</FieldLabel>
@@ -9832,6 +9818,7 @@ function ArtifactDraftEditor({
   ) {
     if (!form.current) return;
     const fields = Object.fromEntries(new FormData(form.current));
+    delete fields.owner;
     const next = {
       ...artifactInput(new FormData(form.current)),
       owners: nextOwners,

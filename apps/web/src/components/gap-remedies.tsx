@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { MarkdownPreview } from "@/components/markdown-editor";
+import { useWorkspaceMembersDirectory } from "@/components/document-pickers";
 import {
   artifactTypeSchema,
   documentDirectories,
@@ -164,11 +165,12 @@ export function GapRemedies({
 function proposal(
   { gap, remedy, requestId }: Preview,
   documents: Document[],
-  owner: string,
+  owner: string | null | undefined,
   selected: string,
 ) {
   const { evidence, relatedEvidence: other } = gap;
   if (remedy === "new") {
+    if (!owner) return;
     const type = missingType(gap);
     const id = gap.missingId ?? `story-${requestId}`;
     const { folder, capability } = documentDirectories[type];
@@ -322,6 +324,8 @@ function Review({
 )) {
   const { gap, requestId, remedy } = preview;
   const session = werkli.useGetApiSession();
+  const { currentUserHandle, loadingMembers } =
+    useWorkspaceMembersDirectory(workspaceId);
   const documents = werkli.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId);
   const [selection, select] = useState("");
   const [text, edit] = useState<string>();
@@ -334,7 +338,7 @@ function Review({
   const result =
     data &&
     session.data &&
-    proposal(preview, published, session.data.user.id, selected);
+    proposal(preview, published, currentUserHandle, selected);
   const link = remedy === "choose" || remedy === "link";
   const markdown = text ?? result?.artifact.markdown;
   const stale =
@@ -432,9 +436,11 @@ function Review({
       ) : (
         !result && (
           <p role="status">
-            {documents.isPending || session.isPending
+            {documents.isPending || session.isPending || loadingMembers
               ? "Loading documents..."
-              : "No matching published document is available for this change."}
+              : remedy === "new"
+                ? "Could not load your Handle. Reload to try again."
+                : "No matching published document is available for this change."}
           </p>
         )
       )}

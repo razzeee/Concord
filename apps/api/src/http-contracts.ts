@@ -661,7 +661,9 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "DELETE /": response(200, c.ownedWorkspaceSchema),
   "POST /recover": response(200, c.ownedWorkspaceSchema),
   "GET /members": read(z.array(c.workspaceMemberSchema)),
-  "GET /member-identities": read(z.array(c.actorSchema)),
+  "GET /member-identities": read(
+    z.array(c.actorSchema.extend({ handle: z.string().nullable() })),
+  ),
   "POST /member-options": response(
     200,
     z.array(c.memberOptionSchema),

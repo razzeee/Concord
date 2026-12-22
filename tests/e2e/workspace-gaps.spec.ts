@@ -262,6 +262,13 @@ async function workspaceGaps(page: Page) {
           email: "sam@example.com",
         },
       },
+      [`${base}/member-identities`]: [
+        {
+          id: "aaaaaaaa-2222-4333-8444-555555555555",
+          name: "Sam Lee",
+          handle: "@sam@team.example",
+        },
+      ],
       "/api/account/theme": { themePreference: "system" },
       "/api/workspaces": [
         {
@@ -357,11 +364,13 @@ test("save only confirmed gap drafts and retry only the failed save", async ({
 }) => {
   await workspaceGaps(page);
   const saves: string[] = [];
+  const owners: string[][] = [];
   let requestId: string | undefined;
   await page.route("**/drafts", (route) => {
     if (route.request().method() !== "POST") return route.fallback();
     const body = route.request().postDataJSON();
     saves.push(body.gap.id);
+    owners.push(body.artifact.owners);
     if (body.gap.id === "mobile") {
       if (!requestId) {
         requestId = body.requestId;
@@ -395,6 +404,7 @@ test("save only confirmed gap drafts and retry only the failed save", async ({
   await page.getByRole("button", { name: "Retry failed" }).click();
   await expect(page.getByText("Draft saved")).toHaveCount(2);
   expect(saves).toEqual(["refund", "mobile", "mobile"]);
+  expect(owners[0]).toEqual(["@sam@team.example"]);
 });
 
 for (const action of ["Dismiss", "Resolve"] as const) {
