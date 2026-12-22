@@ -6,6 +6,8 @@
  */
 
 export type PostApiAuthSignupVerifyBody = {
+  /** @pattern ^[a-z0-9_]{1,30}$ */
+  handle: string;
   /**
      * @minLength 1
      * @maxLength 120

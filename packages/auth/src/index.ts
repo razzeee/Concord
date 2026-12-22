@@ -22,6 +22,7 @@ export * from "./repository-access.js";
 export { activateRepositoryAccess } from "./repository-activation.js";
 
 export { bootstrapAdministrator } from "./bootstrap-administrator.js";
+export { claimHandle, suggestHandle } from "./handles.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 type SqlExecutor = Pick<Database, "execute">;

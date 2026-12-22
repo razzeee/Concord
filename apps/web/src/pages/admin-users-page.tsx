@@ -1,4 +1,5 @@
 import * as werkli from "@/api/generated/werkli";
+import { useRegistrationHandle } from "@/registration-handle";
 import { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -344,6 +345,7 @@ function CreateUserDialog({
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [isAdministrator, setIsAdministrator] = useState(false);
+  const choice = useRegistrationHandle(() => createUser.reset(), open);
 
   const createUser = werkli.usePostApiAdminUsers({
     mutation: {
@@ -353,6 +355,7 @@ function CreateUserDialog({
         setEmail("");
         setPassword("");
         setIsAdministrator(false);
+        choice.reset();
         onOpenChange(false);
         await onCreated();
       },
@@ -379,8 +382,15 @@ function CreateUserDialog({
           className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault();
+            if (!choice.ready) return;
             createUser.mutate({
-              data: { name, email, password, isAdministrator },
+              data: {
+                name,
+                email,
+                password,
+                isAdministrator,
+                handle: choice.handle,
+              },
             });
           }}
         >
@@ -428,6 +438,7 @@ function CreateUserDialog({
               required
             />
           </Field>
+          <fieldset disabled={createUser.isPending}>{choice.field}</fieldset>
           <label className="flex cursor-pointer items-center gap-2.5 text-sm">
             <Checkbox
               checked={isAdministrator}
@@ -445,7 +456,10 @@ function CreateUserDialog({
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={createUser.isPending}>
+            <Button
+              type="submit"
+              disabled={createUser.isPending || !choice.ready}
+            >
               {createUser.isPending ? "Creating..." : "Create user"}
             </Button>
           </DialogFooter>

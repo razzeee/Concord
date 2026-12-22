@@ -406,6 +406,45 @@ test("administrators can change registration unless the deployment sets it", asy
   await expect(mode).toHaveValue("closed");
 });
 
+test("administrators preview the permanent handle for a new local user", async ({
+  page,
+}) => {
+  const user = await mockSession(page, true);
+  await page.route("**/api/auth/handle", (route) =>
+    route.fulfill({ json: { handle: "guest", domain: "werkli.example.org" } }),
+  );
+  await page.route("**/api/admin/users", (route) => {
+    if (route.request().method() === "POST") {
+      expect(route.request().postDataJSON()).toMatchObject({
+        handle: "guest_2",
+        isAdministrator: false,
+      });
+      return route.fulfill({
+        status: 201,
+        json: {
+          ...user,
+          email: "guest@example.org",
+          name: "Guest",
+          isAdministrator: false,
+        },
+      });
+    }
+    return route.fulfill({ json: { users: [], configuredOidcIssuer: null } });
+  });
+  await page.goto("/admin/users");
+  await page.getByRole("button", { name: "New user" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("@guest@werkli.example.org")).toBeVisible();
+  await expect(dialog.getByText(/permanent.*Git history/)).toBeVisible();
+  await dialog.getByLabel("Name", { exact: true }).fill("Guest");
+  await dialog.getByLabel("Email", { exact: true }).fill("guest@example.org");
+  await dialog.getByLabel("Initial password").fill("private-password");
+  await dialog.getByLabel("Handle", { exact: true }).fill("guest_2");
+  await expect(dialog.getByText("@guest_2@werkli.example.org")).toBeVisible();
+  await dialog.getByRole("button", { name: "Create user" }).click();
+  await expect(dialog).toHaveCount(0);
+});
+
 test("public signup sends a verification link before asking for a password", async ({
   page,
 }) => {
@@ -417,6 +456,12 @@ test("public signup sends a verification link before asking for a password", asy
   );
   const email = "guest@example.org";
   const token = "z".repeat(43);
+  let suggested = "guest";
+  await page.route("**/api/auth/handle", (route) =>
+    route.fulfill({
+      json: { handle: suggested, domain: "werkli.example.org" },
+    }),
+  );
   await page.route("**/api/auth/signup/request", (route) => {
     expect(route.request().postDataJSON()).toEqual({
       email,
@@ -425,7 +470,21 @@ test("public signup sends a verification link before asking for a password", asy
     return route.fulfill({ status: 204 });
   });
   await page.route("**/api/auth/signup/verify", (route) => {
+    if (route.request().postDataJSON().handle === "guest") {
+      suggested = "guest2";
+      return route.fulfill({
+        status: 409,
+        json: {
+          error: {
+            code: "reserved_handle",
+            message: "That handle is reserved. Choose another handle.",
+            requestId: "taken",
+          },
+        },
+      });
+    }
     expect(route.request().postDataJSON()).toEqual({
+      handle: "guest_3",
       email,
       token,
       name: "Guest",
@@ -452,6 +511,16 @@ test("public signup sends a verification link before asking for a password", asy
   expect(page.url()).not.toContain(token);
   await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByLabel("Password").fill("private-password");
+  const handle = page.getByLabel("Handle", { exact: true });
+  await expect(handle).toHaveValue("guest");
+  await expect(page.getByText("@guest@werkli.example.org")).toBeVisible();
+  await expect(page.getByText(/permanent.*Git history/)).toBeVisible();
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page.getByText(/That handle is reserved/)).toBeVisible();
+  await page.getByRole("button", { name: "Suggest another" }).click();
+  await expect(handle).toHaveValue("guest2");
+  await handle.fill("guest_3");
+  await expect(page.getByText("@guest_3@werkli.example.org")).toBeVisible();
   await page.getByRole("button", { name: "Create account" }).click();
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 });

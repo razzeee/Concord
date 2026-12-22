@@ -4,7 +4,7 @@ export { sharedDisplayNameSchema } from "./shared-identity.js";
 export * from "./remote-catalog.js";
 import { workspaceTokenPrefixPattern } from "./remote-catalog.js";
 export * from "./gaps.js";
-import { adminUserOidcIdentitySchema } from "./admin.js";
+import { adminUserOidcIdentitySchema, handleSchema } from "./admin.js";
 import {
   commandDestinationSchema,
   commandSecretNameSchema,
@@ -1710,7 +1710,7 @@ export const federationStatusSchema = z.object({
   version: idSchema.nullable(),
 });
 export const changeFederationSchema = z.strictObject({
-  handle: z.string().regex(/^[a-z0-9_]{1,30}$/),
+  handle: handleSchema,
   enabled: z.boolean(),
   previous: idSchema.nullable(),
 });

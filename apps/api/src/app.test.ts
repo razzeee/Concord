@@ -38,6 +38,7 @@ import { and, asc, eq, sql, type SQL } from "drizzle-orm";
 import {
   activateRepositoryAccess,
   bootstrapAdministrator,
+  hashPassword,
   withRepositoryVerification,
 } from "@werkli/auth";
 import {
@@ -248,7 +249,10 @@ integration("walking-skeleton API", () => {
   });
 
   async function signIn(email = "admin@example.com") {
-    await bootstrapAdministrator(database.db, email, password);
+    await database.db.execute(sql`
+      insert into users (email, name, password_hash, is_administrator)
+      values (${email.toLowerCase()}, 'Administrator', ${await hashPassword(password)}, true)
+      on conflict (lower(email)) do update set is_administrator = true`);
     const response = await app.inject({
       method: "POST",
       url: "/api/auth/login",
@@ -359,7 +363,7 @@ integration("walking-skeleton API", () => {
           method: "POST",
           url: "/api/admin/users",
           headers,
-          payload: { name: "Member", email, password },
+          payload: { name: "Member", email, password, handle: "member" },
         });
         expect(created.statusCode).toBe(201);
         const login = await restarted.inject({
@@ -402,7 +406,12 @@ integration("walking-skeleton API", () => {
         method: "POST",
         url,
         headers: { origin },
-        payload: { name: "Visitor", email: "visitor@example.com", password },
+        payload: {
+          name: "Visitor",
+          email: "visitor@example.com",
+          password,
+          handle: "visitor",
+        },
       });
       expect(response.statusCode).toBe(url === "/api/admin/users" ? 401 : 404);
       expect(response.headers["set-cookie"]).toBeUndefined();
@@ -467,7 +476,10 @@ integration("walking-skeleton API", () => {
 
   test("bootstrap is idempotent and its administrator can sign in", async () => {
     expect(
-      await bootstrapAdministrator(database.db, "Admin@example.com", password),
+      await bootstrapAdministrator(database.db, "Admin@example.com", password, {
+        origin,
+        handle: "admin",
+      }),
     ).toBe(true);
     expect(
       await bootstrapAdministrator(database.db, "admin@example.com", password),
@@ -484,6 +496,19 @@ integration("walking-skeleton API", () => {
     });
     expect(response.statusCode).toBe(200);
     expect(String(response.headers["set-cookie"])).toContain("HttpOnly");
+    const cookie = `${response.cookies[0]!.name}=${response.cookies[0]!.value}`;
+    expect(
+      (
+        await app.inject({
+          url: "/api/account/federation",
+          headers: { cookie },
+        })
+      ).json(),
+    ).toMatchObject({
+      handle: "admin",
+      domain: new URL(origin).host,
+      enabled: false,
+    });
     expect(response.json()).toMatchObject({
       user: { themePreference: "system" },
     });
@@ -917,7 +942,7 @@ integration("walking-skeleton API", () => {
       method: "POST",
       url: "/api/admin/users",
       headers: { cookie, origin },
-      payload: { email, password, name: "Casey" },
+      payload: { email, password, name: "Casey", handle: "casey" },
     });
     const url = `/api/admin/users/${created.json().id}`;
     const change = (session: string, payload: object) =>
@@ -11751,7 +11776,141 @@ integration("walking-skeleton API", () => {
     expect((await change("retry", third.id)).statusCode).toBe(409);
   }, 30000);
 
-  test("personal handles are optional, unique and retired when the account is deleted", async () => {
+  test("workspace and account registrations cannot reserve the same handle", async () => {
+    const { preview, publish, story, base, headers } =
+      await publicationFixture();
+    const selection = [story.id];
+    const approval = (await preview({ selection })).json().fingerprint;
+    expect(
+      (await publish({ selection, approval, confirm: true })).statusCode,
+    ).toBe(200);
+    const server = await socialServer();
+    onTestFinished(async () => server.close());
+    const handle = "joint";
+    const email = "joint@example.com";
+    const cookie = await signIn("operator@example.com");
+    const account = (name: string) =>
+      server.inject({
+        method: "POST",
+        url: "/api/admin/users",
+        headers: { ...socialProxy, cookie },
+        payload: { handle: name, name: "Joint", email, password },
+      });
+    const attempts = await database.db.transaction(async (tx) => {
+      await tx.execute(sql`lock table federation_handles in share mode`);
+      const person = account(handle).then((r) => r.statusCode);
+      const workspace = server
+        .inject({
+          method: "PUT",
+          url: `${base}/federation`,
+          headers: { ...socialProxy, cookie: headers.cookie },
+          payload: { handle, enabled: true, previous: null },
+        })
+        .then((r) => r.statusCode);
+      await vi.waitFor(
+        async () => {
+          const blocked = await tx.execute(
+            sql`select 1 from pg_locks where relation = 'federation_handles'::regclass
+              and not granted and pg_backend_pid() = any(pg_blocking_pids(pid))`,
+          );
+          expect(blocked.rowCount).toBe(2);
+        },
+        { timeout: 5000 },
+      );
+      return [person, workspace];
+    });
+    const results = await Promise.all(attempts);
+    expect([
+      [201, 409],
+      [409, 200],
+    ]).toContainEqual(results);
+    if (results[0] === 409)
+      expect((await account("other")).statusCode).toBe(201);
+  }, 15000);
+
+  test("a local handle stays private until enabled and stays reserved after deletion", async () => {
+    const server = await socialServer();
+    onTestFinished(async () => server.close());
+    const admin = { ...socialProxy, cookie: await signIn() };
+    const email = "writer@example.com";
+    const handle = "writer";
+    const create = (address: string) =>
+      server.inject({
+        method: "POST",
+        url: "/api/admin/users",
+        headers: admin,
+        payload: { email: address, handle, name: "Writer", password },
+      });
+    const created = await create(email);
+    expect(created.statusCode, created.body).toBe(201);
+    const login = await server.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      headers: socialProxy,
+      payload: { email, password },
+    });
+    const cookie = `${login.cookies[0]!.name}=${login.cookies[0]!.value}`;
+    const headers = { ...socialProxy, cookie };
+    const finger = () =>
+      server.inject({
+        url: `/.well-known/webfinger?resource=acct:writer@${socialDomain}`,
+        headers: { ...socialProxy, accept: "application/jrd+json" },
+      });
+    expect((await finger()).statusCode).toBe(404);
+    const read = async () =>
+      (await server.inject({ url: personalPath, headers })).json();
+    const initial = await read();
+    expect(initial).toMatchObject({
+      handle,
+      domain: socialDomain,
+      enabled: false,
+      workspaces: [],
+    });
+    for (const enabled of [true, false]) {
+      const changed = await server.inject({
+        method: "PUT",
+        url: personalPath,
+        headers,
+        payload: { handle, enabled, previous: (await read()).version },
+      });
+      expect(changed.json()).toMatchObject({
+        handle,
+        domain: socialDomain,
+        enabled,
+        workspaces: [],
+      });
+      if (enabled) expect((await finger()).statusCode).toBe(200);
+    }
+    const nextEmail = "updated@example.com";
+    expect(
+      (
+        await server.inject({
+          method: "PATCH",
+          url: `/api/admin/users/${created.json().id}`,
+          headers: admin,
+          payload: { email: nextEmail, name: "New name" },
+        })
+      ).statusCode,
+    ).toBe(200);
+    const again = await server.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      headers: socialProxy,
+      payload: { email: nextEmail, password },
+    });
+    headers.cookie = `${again.cookies[0]!.name}=${again.cookies[0]!.value}`;
+    expect(await read()).toMatchObject({
+      handle,
+      domain: socialDomain,
+      enabled: false,
+    });
+    expect((await deleteAccount(headers.cookie, nextEmail)).statusCode).toBe(
+      204,
+    );
+    expect((await create("other@example.com")).statusCode).toBe(409);
+  });
+
+  test("legacy personal identities are unique and retired when the account is deleted", async () => {
     const email = "author@example.com";
     const cookie = await signIn(email);
     const other = await signIn();
@@ -23426,6 +23585,7 @@ export const requestRefundsAfterDays = 7;`,
       payload: {
         name: "Ada Lovelace",
         email: "Ada@Example.com",
+        handle: "ada",
         password: initialUserPassword,
         isAdministrator: false,
       },
@@ -23446,6 +23606,7 @@ export const requestRefundsAfterDays = 7;`,
       headers: { cookie: adminCookie, origin },
       payload: {
         name: "Ada Duplicate",
+        handle: "duplicate",
         email: "ada@example.com",
         password: "another-long-password",
       },
@@ -23484,6 +23645,7 @@ export const requestRefundsAfterDays = 7;`,
           headers: { cookie: memberCookie, origin },
           payload: {
             name: "X",
+            handle: "x",
             email: "x@example.com",
             password: "long-enough-password",
           },

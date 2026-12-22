@@ -199,7 +199,7 @@ describe.skipIf(!databaseUrl)("Registration and workspace invitations", () => {
     expect((await invite()).statusCode).toBe(204);
     const account = await post(
       "/api/admin/users",
-      { email, name: "Guest", password },
+      { email, name: "Guest", password, handle: "guest" },
       cookie,
     );
     expect(account.statusCode).toBe(201);
@@ -287,14 +287,76 @@ describe.skipIf(!databaseUrl)("Registration and workspace invitations", () => {
   function signup(version: string, address = email) {
     return post("/api/auth/signup/request", { email: address, version });
   }
-  function verify(address = email) {
+  function verify(address = email, handle = "guest_1") {
     return post("/api/auth/signup/verify", {
+      handle,
       token: token(),
       email: address,
       name: "Guest",
       password,
     });
   }
+  test("concurrent registrations leave one account and let the other retry", async () => {
+    await mode("public");
+    const { version } = await signupOptions();
+    const requests = [];
+    for (const address of [email, "second@example.org"]) {
+      expect((await signup(version, address)).statusCode).toBe(204);
+      requests.push({
+        email: address,
+        name: "Guest",
+        password,
+        token: token(),
+        handle: "shared",
+      });
+    }
+    const url = "/api/auth/signup/verify";
+    const results = await Promise.all(
+      requests.map((input) => post(url, input)),
+    );
+    expect(results.map((response) => response.statusCode).sort()).toEqual([
+      204, 409,
+    ]);
+    const loser =
+      requests[results.findIndex((response) => response.statusCode === 409)]!;
+    expect(
+      (await post("/api/auth/login", { email: loser.email, password }))
+        .statusCode,
+    ).toBe(401);
+    expect(
+      (await post(url, { ...loser, handle: "alternative" })).statusCode,
+    ).toBe(204);
+  });
+  test("a lost handle claim leaves the verification link and email available for retry", async () => {
+    await mode("public");
+    const { version } = await signupOptions();
+    expect((await signup(version)).statusCode).toBe(204);
+    const suggestion = (await app.inject("/api/auth/handle")).json();
+    expect(suggestion).toEqual({
+      domain: "werkli.example.org",
+      handle: expect.stringMatching(/^[a-z0-9_]{1,30}$/),
+    });
+    for (const invalid of ["", "UPPER", "a-b", "a".repeat(31)])
+      expect((await verify(email, invalid)).statusCode).toBe(400);
+    const competitor = await post(
+      "/api/admin/users",
+      {
+        email: "other@example.org",
+        name: "Other",
+        password,
+        handle: suggestion.handle,
+      },
+      cookie,
+    );
+    expect(competitor.statusCode).toBe(201);
+    const lost = await verify(email, suggestion.handle);
+    expect(lost.statusCode).toBe(409);
+    expect(lost.json().error.code).toBe("reserved_handle");
+    expect(
+      (await post("/api/auth/login", { email, password })).statusCode,
+    ).toBe(401);
+    expect((await verify(email, "a".repeat(30))).statusCode).toBe(204);
+  });
   test("public signup requires a single-use mailbox link and grants no access", async () => {
     expect(await signupOptions()).toEqual({ version: null });
     await mode("public");
@@ -321,6 +383,15 @@ describe.skipIf(!databaseUrl)("Registration and workspace invitations", () => {
     expect(results.map((r) => r.statusCode).sort()).toEqual([204, 400]);
     expect(results.every((r) => !r.headers["set-cookie"])).toBe(true);
     const headers = { cookie: await login(email) };
+    expect(
+      (await app.inject({ url: "/api/account/federation", headers })).json(),
+    ).toMatchObject({
+      handle: "guest_1",
+      domain: "werkli.example.org",
+      enabled: false,
+      operatorEnabled: false,
+      workspaces: [],
+    });
     expect(
       (await app.inject({ url: "/api/session", headers })).json().user
         .isAdministrator,

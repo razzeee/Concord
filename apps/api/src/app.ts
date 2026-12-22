@@ -833,6 +833,7 @@ export async function createApp(options: AppOptions) {
             routeUrl,
           )) ||
         routeUrl === "/api/auth/oidc/start" ||
+        routeUrl === "/api/auth/signup/oidc" ||
         routeUrl.startsWith("/api/auth/github/") ||
         routeUrl === "/api/auth/oidc/callback" ||
         routeUrl.startsWith("/api/admin/")
@@ -7720,6 +7721,7 @@ export async function createApp(options: AppOptions) {
           version: federationHandles.version,
           origin: federationHandles.origin,
           actor: federationHandles.personalActorId,
+          key: federationHandles.signingKeyEncrypted,
         };
         const owner = eq(federationHandles.userId, user.id);
         let [identity] = await tx
@@ -7836,11 +7838,18 @@ export async function createApp(options: AppOptions) {
               .delete(federationConsents)
               .where(eq(federationConsents.userId, user.id));
           }
+          const signingKeyEncrypted =
+            identity?.key ||
+            (await reserveSigningKey(
+              options.repositoryEncryptionKey,
+              `person-${actor}`,
+            ));
           [identity] = identity
             ? await tx
                 .update(federationHandles)
                 .set({
                   enabled: workspaceId ? true : change.enabled,
+                  signingKeyEncrypted,
                   version: randomUUID(),
                 })
                 .where(owner)
@@ -7853,10 +7862,7 @@ export async function createApp(options: AppOptions) {
                   handle: change.handle,
                   origin: settings.origin,
                   enabled: true,
-                  signingKeyEncrypted: await reserveSigningKey(
-                    options.repositoryEncryptionKey,
-                    `person-${actor}`,
-                  ),
+                  signingKeyEncrypted,
                 })
                 .onConflictDoNothing()
                 .returning(fields);

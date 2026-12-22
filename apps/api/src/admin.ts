@@ -6,6 +6,8 @@ import { renderSignupEmail } from "./signup-email.js";
 import { isLastOrganizationOwner } from "./organization-owners.js";
 import { revokeWorkspaceAccess } from "./revoke-workspace-access.js";
 import {
+  claimHandle,
+  suggestHandle,
   createImpersonationSession,
   getSessionContext,
   getSessionUser,
@@ -302,8 +304,16 @@ export function registerAdminRoutes(
     return reply.code(204).send();
   });
 
+  app.get("/api/auth/handle", async (_request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    return {
+      handle: await suggestHandle(db),
+      domain: new URL(options.webOrigin).host,
+    };
+  });
+
   app.post("/api/auth/signup/verify", async (request, reply) => {
-    const { email, name, password, token } = verifySignupSchema.parse(
+    const { email, name, password, token, handle } = verifySignupSchema.parse(
       request.body,
     );
     const invalid = new AdminHttpError(
@@ -338,6 +348,7 @@ export function registerAdminRoutes(
         .onConflictDoNothing()
         .returning({ id: users.id });
       if (!user) throw invalid;
+      await claimHandle(tx, user.id, options.webOrigin, handle);
       await recordAudit(tx, {
         workspaceId: null,
         actorId: user.id,
@@ -796,6 +807,7 @@ export function registerAdminRoutes(
             isAdministrator: users.isAdministrator,
             createdAt: users.createdAt,
           });
+        await claimHandle(tx, inserted!.id, options.webOrigin, input.handle);
         await recordAudit(tx, {
           workspaceId: null,
           actorId: actor.id,

@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { recordAudit } from "@werkli/audit";
-import { hashToken } from "@werkli/auth";
+import { claimHandle, hashToken } from "@werkli/auth";
 import {
   normalizedEmailSchema,
+  completeOidcSignupSchema,
   oidcIssuerSchema,
   oidcStartSchema,
   type OperatorLinks,
@@ -204,25 +205,30 @@ export function registerOidcRoutes(
     return configuration;
   }
 
-  async function provisionNewUserByVerifiedEmail(
-    request: FastifyRequest,
+  function providerId({ issuer, clientId, clientSecret }: OidcOptions) {
+    return hashToken(JSON.stringify([issuer, clientId, clientSecret]));
+  }
+
+  function allowsDomain(provider: ActiveOidcProvider, email: string) {
+    return (
+      !provider.allowedEmailDomains.length ||
+      provider.allowedEmailDomains.includes(email.split("@")[1]!)
+    );
+  }
+
+  async function prepareRegistration(
+    reply: FastifyReply,
     provider: ActiveOidcProvider,
-    issuer: string,
     subject: string,
     claims: Record<string, unknown>,
-    attempt: { signupVersion: string | null; expiresAt: Date },
-  ): Promise<string | null> {
-    const signup = attempt.signupVersion;
+    attempt: typeof oidcLoginAttempts.$inferSelect,
+  ) {
     if (claims.email_verified !== true || typeof claims.email !== "string")
       return null;
     const parsedEmail = normalizedEmailSchema.safeParse(claims.email);
     if (!parsedEmail.success) return null;
     const email = parsedEmail.data;
-    const domain = email.split("@")[1]?.toLowerCase();
-    const allowsDomain = ({ allowedEmailDomains }: ActiveOidcProvider) =>
-      !allowedEmailDomains.length ||
-      (domain && allowedEmailDomains.includes(domain));
-    if (!allowsDomain(provider)) return null;
+    if (!allowsDomain(provider, email)) return null;
     const rawName =
       typeof claims.name === "string" && claims.name.trim()
         ? claims.name.trim()
@@ -232,39 +238,96 @@ export function registerOidcRoutes(
           : (email.split("@")[0] ?? email);
     const displayName = rawName.slice(0, 120);
 
-    return db.transaction(async (tx) => {
+    const cookie = randomBytes(32).toString("base64url");
+    const ready = await db.transaction(async (tx) => {
       const current = await lockProvider(tx, provider);
-      if (!current.autoProvisionUsers || !allowsDomain(current)) return null;
-      const [concurrentIdentity] = await tx
-        .select({ userId: oidcIdentities.userId })
-        .from(oidcIdentities)
-        .where(
-          and(
-            eq(oidcIdentities.issuer, issuer),
-            eq(oidcIdentities.subject, subject),
-          ),
-        )
-        .limit(1);
-      if (concurrentIdentity) return signup ? null : concurrentIdentity.userId;
+      if (!current.autoProvisionUsers || !allowsDomain(current, email))
+        return false;
+      if (attempt.signupVersion)
+        await requireSignup(
+          tx,
+          options.registrationMode,
+          attempt.signupVersion,
+        );
 
       const [existingUser] = await tx
         .select({ id: users.id })
         .from(users)
         .where(eq(sql`lower(${users.email})`, email))
         .limit(1);
-      if (existingUser) return null;
+      if (existingUser) return false;
+      await tx.insert(oidcLoginAttempts).values({
+        ...attempt,
+        cookieHash: hashToken(cookie),
+        verifier: "",
+        nonce: "",
+        state: "",
+        registration: {
+          provider: providerId(current),
+          subject,
+          email,
+          name: displayName,
+        },
+      });
+      return true;
+    });
+    if (ready)
+      reply.setCookie(attemptCookie, cookie, {
+        ...cookieOptions,
+        maxAge: lifetimeSeconds,
+      });
+    return ready;
+  }
 
+  app.post("/api/auth/signup/oidc", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const { handle } = completeOidcSignupSchema.parse(request.body);
+    const cookie = request.cookies[attemptCookie];
+    const invalid = Object.assign(
+      new Error("Start single sign-on again to create your account."),
+      { statusCode: 400, errorCode: "invalid_registration" },
+    );
+    if (!cookie || request.headers.origin !== options.webOrigin) throw invalid;
+    const created = await db.transaction(async (tx) => {
+      const [attempt] = await tx
+        .delete(oidcLoginAttempts)
+        .where(
+          and(
+            eq(oidcLoginAttempts.cookieHash, hashToken(cookie)),
+            gt(oidcLoginAttempts.expiresAt, new Date()),
+          ),
+        )
+        .returning();
+      if (!attempt?.registration) throw invalid;
+      const { provider, subject, email, name } = attempt.registration;
+      const active = await resolveActiveProvider(tx);
+      if (
+        !active?.autoProvisionUsers ||
+        providerId(active) !== provider ||
+        !allowsDomain(active, email)
+      )
+        throw invalid;
+      const { issuer } = active;
+      const signup = attempt.signupVersion;
       const [created] = await tx
         .insert(users)
         .values({
-          name: displayName,
+          name,
           email,
           passwordHash: null,
           isAdministrator: false,
         })
+        .onConflictDoNothing()
         .returning({ id: users.id });
-      const userId = created!.id;
-      await tx.insert(oidcIdentities).values({ issuer, subject, userId });
+      if (!created) throw invalid;
+      const userId = created.id;
+      await claimHandle(tx, userId, options.webOrigin, handle);
+      const [linked] = await tx
+        .insert(oidcIdentities)
+        .values({ issuer, subject, userId })
+        .onConflictDoNothing()
+        .returning();
+      if (!linked) throw invalid;
       await recordAudit(tx, {
         workspaceId: null,
         actorId: userId,
@@ -276,11 +339,22 @@ export function registerOidcRoutes(
         metadata: { issuer, subject, email },
       });
       if (signup) await requireSignup(tx, options.registrationMode, signup);
-      if (attempt.expiresAt <= new Date())
-        throw new Error("OIDC provisioning attempt expired");
-      return userId;
+      if (attempt.expiresAt <= new Date()) throw invalid;
+      return { userId, active, subject, attempt };
     });
-  }
+    reply.clearCookie(attemptCookie, cookieOptions);
+    const signedIn = !created.attempt.signupVersion;
+    if (signedIn)
+      await signInLinked(
+        request,
+        reply,
+        created.userId,
+        created.active,
+        created.subject,
+        created.attempt,
+      );
+    return { signedIn };
+  });
 
   app.get("/api/auth/options", async () => ({
     oidcEnabled: Boolean(await resolveActiveProvider()),
@@ -374,7 +448,8 @@ export function registerOidcRoutes(
           ),
         )
         .returning();
-      if (!attempt) return reply.redirect(failureLocation);
+      if (!attempt || attempt.registration)
+        return reply.redirect(failureLocation);
       const url = new URL(callbackUrl);
       url.search = new URL(request.url, callbackUrl).search;
       const tokens = await client.authorizationCodeGrant(
@@ -409,41 +484,55 @@ export function registerOidcRoutes(
         );
       if (identity?.deactivatedAt || (identity && attempt.signupVersion))
         return reply.redirect(failureLocation);
-      let userId = identity?.userId ?? null;
-      if (!userId && active.autoProvisionUsers) {
-        userId = await provisionNewUserByVerifiedEmail(
-          request,
+      if (!identity && active.autoProvisionUsers) {
+        const ready = await prepareRegistration(
+          reply,
           active,
-          claims.iss,
           claims.sub,
           claims as Record<string, unknown>,
           attempt,
         );
+        return reply.redirect(ready ? "/login?oidc=handle" : failureLocation);
       }
-      if (!userId) return reply.redirect(failureLocation);
-      if (attempt.signupVersion) return reply.redirect("/login?oidc=created");
-      const linkedUserId = userId;
-      await signIn(request, reply, linkedUserId, attempt, async (tx) => {
-        await lockProvider(tx, active);
-        const [linked] = await tx
-          .select({ userId: oidcIdentities.userId })
-          .from(oidcIdentities)
-          .where(
-            and(
-              eq(oidcIdentities.issuer, claims.iss),
-              eq(oidcIdentities.subject, claims.sub),
-              eq(oidcIdentities.userId, linkedUserId),
-            ),
-          )
-          .for("share");
-        if (!linked) throw new Error("OIDC identity changed");
-      });
+      if (!identity) return reply.redirect(failureLocation);
+      await signInLinked(
+        request,
+        reply,
+        identity.userId,
+        active,
+        claims.sub,
+        attempt,
+      );
       return reply.redirect("/");
     } catch {
       request.log.warn("Could not complete OIDC sign-in");
       return reply.redirect(failureLocation);
     }
   });
+  async function signInLinked(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    linkedUserId: string,
+    active: ActiveOidcProvider,
+    subject: string,
+    attempt: { expiresAt: Date },
+  ) {
+    await signIn(request, reply, linkedUserId, attempt, async (tx) => {
+      await lockProvider(tx, active);
+      const [linked] = await tx
+        .select({ userId: oidcIdentities.userId })
+        .from(oidcIdentities)
+        .where(
+          and(
+            eq(oidcIdentities.issuer, active.issuer),
+            eq(oidcIdentities.subject, subject),
+            eq(oidcIdentities.userId, linkedUserId),
+          ),
+        )
+        .for("share");
+      if (!linked) throw new Error("OIDC identity changed");
+    });
+  }
   return async () => (await resolveActiveProvider())?.issuer;
 }
 

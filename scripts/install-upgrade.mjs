@@ -69,7 +69,13 @@ if (park) {
   for (const name of ["member", "outsider"])
     await admin(
       "/admin/users",
-      { name, email: `${name}@example.test`, password, isAdministrator: false },
+      {
+        name,
+        handle: name,
+        email: `${name}@example.test`,
+        password,
+        isAdministrator: false,
+      },
       201,
     );
 }
@@ -571,7 +577,7 @@ async function checkRegistration() {
     return (status) =>
       anonymous(
         "/auth/signup/verify",
-        { email, name: "Visitor", password, token },
+        { email, name: "Visitor", password, token, handle: "visitor" },
         status,
       );
   };

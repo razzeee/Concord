@@ -1,5 +1,29 @@
 import { expect, test } from "@playwright/test";
 
+test("new single sign-on users confirm a permanent handle before account creation", async ({
+  page,
+}) => {
+  await page.route("**/api/auth/handle", (route) =>
+    route.fulfill({
+      json: { handle: "member_123", domain: "werkli.example.org" },
+    }),
+  );
+  await page.route("**/api/auth/signup/oidc", (route) => {
+    expect(route.request().postDataJSON()).toEqual({ handle: "ada" });
+    return route.fulfill({ json: { signedIn: false } });
+  });
+  await page.goto("/login?oidc=handle");
+  await expect(page.getByText("@member_123@werkli.example.org")).toBeVisible();
+  await expect(page.getByText(/permanent.*Git history/)).toBeVisible();
+  await expect(page.getByLabel("Password")).toHaveCount(0);
+  await page.getByLabel("Handle", { exact: true }).fill("ada");
+  await expect(page.getByText("@ada@werkli.example.org")).toBeVisible();
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(
+    page.getByText(/Account created. Sign in with single sign-on/),
+  ).toBeVisible();
+});
+
 test("visitors can find operator policies and report abuse throughout registration", async ({
   page,
 }) => {

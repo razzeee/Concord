@@ -26,7 +26,7 @@ test("Owners and Admins manage an organization while Members read its workspaces
     const data = { email, password: `local-${suffix}-password` };
     const account = await operator.request.post("/api/admin/users", {
       headers: { origin },
-      data: { name, ...data },
+      data: { name, ...data, handle: email.split("@")[0]!.replace("-", "_") },
     });
     expect(account.ok()).toBeTruthy();
     const participant = await browser.newPage({

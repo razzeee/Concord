@@ -90,6 +90,7 @@ export * from './getApiAdminUsers200';
 export * from './getApiAdminUsers200UsersItem';
 export * from './getApiAdminUsers200UsersItemOidcIdentitiesItem';
 export * from './getApiAgentsviewAccess200';
+export * from './getApiAuthHandle200';
 export * from './getApiAuthOidcStartParams';
 export * from './getApiAuthOptions200';
 export * from './getApiAuthOptions200OperatorLinks';
@@ -1110,6 +1111,8 @@ export * from './postApiAuthLogin200UserThemeConfigCustomThemesItemVariantsDark'
 export * from './postApiAuthLogin200UserThemeConfigCustomThemesItemVariantsLight';
 export * from './postApiAuthLogin200UserThemePreference';
 export * from './postApiAuthLoginBody';
+export * from './postApiAuthSignupOidc200';
+export * from './postApiAuthSignupOidcBody';
 export * from './postApiAuthSignupRequestBody';
 export * from './postApiAuthSignupVerifyBody';
 export * from './postApiDiscussionsStoryId201';

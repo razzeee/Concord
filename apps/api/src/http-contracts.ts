@@ -309,6 +309,12 @@ export const publicContracts: Record<string, HttpContract> = {
   },
   "HEAD /api/webhooks/penpot/:webhookId/:secret": noContent,
   "GET /api/auth/signup": read(c.signupOptionsSchema),
+  "GET /api/auth/handle": read(c.handleSuggestionSchema),
+  "POST /api/auth/signup/oidc": response(
+    200,
+    c.oidcSignupResultSchema,
+    c.completeOidcSignupSchema,
+  ),
   "POST /api/auth/signup/request": response(
     204,
     z.null(),

@@ -385,6 +385,12 @@ export const oidcLoginAttempts = pgTable(
   {
     cookieHash: text("cookie_hash").primaryKey(),
     signupVersion: text("signup_version"),
+    registration: jsonb("registration").$type<{
+      provider: string;
+      subject: string;
+      email: string;
+      name: string;
+    }>(),
     state: text("state").notNull(),
     nonce: text("nonce").notNull(),
     verifier: text("verifier").notNull(),

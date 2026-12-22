@@ -1,4 +1,5 @@
 import * as werkli from "@/api/generated/werkli";
+import { useRegistrationHandle } from "@/registration-handle";
 import type { GetApiAuthOptions200OperatorLinks } from "@/api/generated/models";
 import { useEffect, useState } from "react";
 import { toast } from "@/components/ui/toast";
@@ -224,11 +225,13 @@ function CreateAccountPage({
   onCreated,
   links,
 }: LinkProps & {
-  token: string;
+  token: string | null;
   onCreated: () => void;
 }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const choice = useRegistrationHandle(() => setError(""));
+  const oidc = werkli.usePostApiAuthSignupOidc();
   return (
     <main className="grid min-h-dvh place-items-center bg-background p-6">
       <Card className="w-full max-w-md">
@@ -246,11 +249,23 @@ function CreateAccountPage({
         <form
           onSubmit={async (event) => {
             event.preventDefault();
+            if (!choice.ready || pending) return;
             const data = new FormData(event.currentTarget);
             setPending(true);
+            setError("");
             try {
+              if (token === null) {
+                const result = await oidc.mutateAsync({
+                  data: { handle: choice.handle },
+                });
+                window.location.replace(
+                  result.signedIn ? "/" : "/login?oidc=created",
+                );
+                return;
+              }
               await werkli.postApiAuthSignupVerify({
                 token,
+                handle: choice.handle,
                 name: String(data.get("name")),
                 email: String(data.get("email")),
                 password: String(data.get("password")),
@@ -268,46 +283,51 @@ function CreateAccountPage({
         >
           <CardContent>
             <FieldGroup>
-              <Field>
-                <FieldLabel htmlFor="signup-name">Name</FieldLabel>
-                <Input
-                  id="signup-name"
-                  name="name"
-                  autoComplete="name"
-                  maxLength={120}
-                  required
-                />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="signup-email">Email</FieldLabel>
-                <Input
-                  id="signup-email"
-                  name="email"
-                  type="email"
-                  autoComplete="email"
-                  required
-                />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="signup-password">Password</FieldLabel>
-                <Input
-                  id="signup-password"
-                  name="password"
-                  type="password"
-                  autoComplete="new-password"
-                  minLength={12}
-                  maxLength={256}
-                  required
-                />
-                <p className="text-xs text-muted-foreground">
-                  Use at least 12 characters.
-                </p>
-              </Field>
+              {token !== null && (
+                <>
+                  <Field>
+                    <FieldLabel htmlFor="signup-name">Name</FieldLabel>
+                    <Input
+                      id="signup-name"
+                      name="name"
+                      autoComplete="name"
+                      maxLength={120}
+                      required
+                    />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="signup-email">Email</FieldLabel>
+                    <Input
+                      id="signup-email"
+                      name="email"
+                      type="email"
+                      autoComplete="email"
+                      required
+                    />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="signup-password">Password</FieldLabel>
+                    <Input
+                      id="signup-password"
+                      name="password"
+                      type="password"
+                      autoComplete="new-password"
+                      minLength={12}
+                      maxLength={256}
+                      required
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      Use at least 12 characters.
+                    </p>
+                  </Field>
+                </>
+              )}
+              <fieldset disabled={pending}>{choice.field}</fieldset>
               {error ? <ErrorAlert message={error} /> : null}
             </FieldGroup>
           </CardContent>
           <CardFooter className="mt-6 flex-wrap gap-3">
-            <Button type="submit" disabled={pending}>
+            <Button type="submit" disabled={pending || !choice.ready}>
               {pending ? "Creating account..." : "Create account"}
             </Button>
             <a className={buttonVariants({ variant: "ghost" })} href="/login">
@@ -375,10 +395,10 @@ export function LoginPage({
       onError: (error) => setMessage(error.message),
     },
   });
-  if (token)
+  if (token || new URLSearchParams(location.search).get("oidc") === "handle")
     return (
       <CreateAccountPage
-        token={token}
+        token={token ?? null}
         links={options?.operatorLinks}
         onCreated={() => {
           setToken(null);

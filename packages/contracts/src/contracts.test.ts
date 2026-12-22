@@ -1015,12 +1015,14 @@ describe("Git forge connection contract", () => {
 describe("admin user management contracts", () => {
   it("normalizes user creation input and rejects weak passwords or password hashes in responses", () => {
     const parsed = createAdminUserSchema.parse({
+      handle: "ada",
       name: "  Ada Lovelace  ",
       email: "  Ada@Example.com ",
       password: "a-very-long-password",
     });
     expect(parsed).toEqual({
       name: "Ada Lovelace",
+      handle: "ada",
       email: "ada@example.com",
       password: "a-very-long-password",
       isAdministrator: false,
