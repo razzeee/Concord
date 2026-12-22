@@ -759,41 +759,58 @@ export function DocumentsPage({
                 )}
 
                 {abandonedDrafts.length > 0 ? (
-                  <details className="rounded-md border bg-card/40 px-4 py-3 text-sm">
-                    <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground">
+                  <details className="group rounded-lg bg-card text-sm">
+                    <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-4 py-3 font-semibold hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+                      <ChevronRightIcon
+                        aria-hidden="true"
+                        className="size-4 text-muted-foreground group-open:rotate-90 motion-safe:transition-transform"
+                      />
                       Abandoned drafts ({abandonedDrafts.length})
                     </summary>
-                    <ul className="mt-3 flex flex-col gap-2 border-t pt-3">
+                    <p className="px-4 pb-2 text-muted-foreground">
+                      Open a draft to review the saved changes or reopen them in
+                      a new draft.
+                    </p>
+                    <ul className="px-2 pb-2">
                       {abandonedDrafts.map((draft) => (
-                        <li
-                          key={draft.id}
-                          className="flex items-center justify-between gap-3 text-xs"
-                        >
-                          <div className="flex min-w-0 items-center gap-2">
-                            <Link
-                              className="truncate font-medium text-primary hover:underline"
-                              to="/$workspaceSlug/drafts/$draftNumber"
-                              params={{
-                                workspaceSlug,
-                                draftNumber: String(draft.number),
-                              }}
-                              search={navigation}
-                            >
-                              {draftDisplayTitle(draft)}
-                            </Link>
-                            <Badge
-                              variant="outline"
-                              className="shrink-0 capitalize text-3xs"
-                            >
-                              {draftTypeLabel(draft)}
-                            </Badge>
-                          </div>
-                          <Badge
-                            variant="outline"
-                            className="shrink-0 capitalize"
+                        <li key={draft.id}>
+                          <Link
+                            className="flex items-center gap-3 rounded-md px-2 py-3 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+                            to="/$workspaceSlug/drafts/$draftNumber"
+                            params={{
+                              workspaceSlug,
+                              draftNumber: String(draft.number),
+                            }}
+                            search={navigation}
                           >
-                            {draft.status}
-                          </Badge>
+                            <span className="flex min-w-0 flex-1 flex-col gap-1 wrap-anywhere">
+                              <span className="font-semibold">
+                                {draftDisplayTitle(draft)}
+                              </span>
+                              <span className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                                <span className="first-letter:uppercase">
+                                  {draftTypeLabel(draft)} #{draft.number}
+                                </span>
+                                {draft.savedBy && (
+                                  <span>Last saved by {draft.savedBy}</span>
+                                )}
+                                <time dateTime={draft.updatedAt}>
+                                  Updated{" "}
+                                  {new Date(draft.updatedAt).toLocaleDateString(
+                                    undefined,
+                                    { dateStyle: "medium" },
+                                  )}
+                                </time>
+                              </span>
+                            </span>
+                            <span className="flex items-center gap-1 font-medium text-primary">
+                              View
+                              <ChevronRightIcon
+                                aria-hidden="true"
+                                className="size-4"
+                              />
+                            </span>
+                          </Link>
                         </li>
                       ))}
                     </ul>
