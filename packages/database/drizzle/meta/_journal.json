@@ -596,6 +596,104 @@
       "when": 1797349333237,
       "tag": "0084_searxng",
       "breakpoints": true
+    },
+    {
+      "idx": 85,
+      "version": "7",
+      "when": 1797349333238,
+      "tag": "0085_personal_identities",
+      "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "7",
+      "when": 1797349333239,
+      "tag": "0086_federation_blocks",
+      "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1797349333240,
+      "tag": "0087_workspace_follows",
+      "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "7",
+      "when": 1797349333241,
+      "tag": "0088_remote_workspace_follows",
+      "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1797349333242,
+      "tag": "0089_federated_stories",
+      "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1797349333243,
+      "tag": "0090_remote_stories",
+      "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "7",
+      "when": 1797349333244,
+      "tag": "0091_story_updates",
+      "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "7",
+      "when": 1797349333245,
+      "tag": "0092_federation_pauses",
+      "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "7",
+      "when": 1797349333246,
+      "tag": "0093_story_removals",
+      "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "7",
+      "when": 1797349333247,
+      "tag": "0094_remote_replies",
+      "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1797349333248,
+      "tag": "0095_reply_changes",
+      "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1797349333249,
+      "tag": "0096_local_answers",
+      "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "7",
+      "when": 1797349333250,
+      "tag": "0097_remote_story_replies",
+      "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1797349333251,
+      "tag": "0098_reply_removals",
+      "breakpoints": true
     }
   ]
 }

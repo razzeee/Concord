@@ -1,4 +1,5 @@
 import * as werkli from "@/api/generated/werkli";
+import { PersonalIdentity } from "@/personal-identity";
 import { Link } from "@tanstack/react-router";
 import { useDocumentTitle, pagePad, pageTitle } from "@/lib/page-primitives";
 import { RouteNotFound } from "@/components/error-page";
@@ -141,7 +142,8 @@ function DeleteAccount({ email }: { email: string }) {
       <p className="text-sm text-muted-foreground">
         Your messages, answers and workspace activity will stay visible to the
         same people under the name Ghost. Your profile and sign-in methods will
-        be removed.
+        be removed. Other servers may keep copies of your public replies that
+        identify you.
       </p>
       <Button
         type="button"
@@ -545,6 +547,7 @@ export function AccountSettingsPage({
 
                 {!isImpersonating && (
                   <>
+                    <PersonalIdentity key={user.id} userId={user.id} />
                     <Separator />
                     <DeleteAccount email={user.email} />
                   </>

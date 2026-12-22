@@ -1,6 +1,8 @@
 import { useState } from "react";
+import { FederationBlocks } from "./federation-blocks";
+import { FederationPause, useFederationPause } from "./federation-pause";
 import { Link, Navigate } from "@tanstack/react-router";
-import type { AbuseReport } from "@werkli/contracts";
+import { idSchema, type AbuseReport } from "@werkli/contracts";
 import * as werkli from "@/api/generated/werkli";
 import { AdminNav } from "@/components/admin-nav";
 import { Badge } from "@/components/ui/badge";
@@ -27,13 +29,16 @@ export function ReportPage({
   const [reason, setReason] = useState("");
   const [status, setStatus] = useState("");
   const account = /^\d+$/.test(target);
-  const title = account
-    ? "Report account"
-    : target === "workspace"
-      ? "Report workspace"
-      : "Report Story revision";
+  const reply = idSchema.safeParse(target).success;
+  const title = reply
+    ? "Report reply"
+    : account
+      ? "Report account"
+      : target === "workspace"
+        ? "Report workspace"
+        : "Report Story revision";
   useDocumentTitle(title);
-  if (!account && target !== "workspace" && target !== "contribution")
+  if (!reply && !account && target !== "workspace" && target !== "contribution")
     return <Navigate to="/" replace />;
   async function send() {
     setStatus("Sending");
@@ -41,9 +46,13 @@ export function ReportPage({
       await werkli.postApiReports({
         revision,
         reason: reason.trim(),
-        ...(account
-          ? { target: "account", contributor: Number(target) }
-          : { target: target === "workspace" ? "workspace" : "contribution" }),
+        ...(reply
+          ? { target: "reply", commentId: target }
+          : account
+            ? { target: "account", contributor: Number(target) }
+            : {
+                target: target === "workspace" ? "workspace" : "contribution",
+              }),
       });
       setReason("");
       setStatus("Report sent");
@@ -372,6 +381,7 @@ function Suspensions({ refresh }: { refresh: () => void }) {
 }
 
 export function ReportsPage() {
+  const [blocksOpen, setBlocksOpen] = useState(false);
   const [managing, setManaging] = useState(false);
   const [openOnly, setOpenOnly] = useState(false);
   useDocumentTitle("Reports");
@@ -387,6 +397,7 @@ export function ReportsPage() {
       refetchInterval: 10000,
     },
   });
+  const pause = useFederationPause(undefined, allowed);
   if (session.isPending) return null;
   if (!allowed) return <Navigate to="/" replace />;
   const openCount = reports.data?.filter((report) => !report.decision).length;
@@ -404,6 +415,19 @@ export function ReportsPage() {
         </Button>
       </div>
       {managing && <Suspensions refresh={() => void reports.refetch()} />}
+      <FederationPause query={pause} />
+      <details
+        className="my-4 max-w-2xl text-sm"
+        onToggle={(event) => setBlocksOpen(event.currentTarget.open)}
+      >
+        <summary className="cursor-pointer font-medium">
+          Installation blocks
+        </summary>
+        <p className="my-3 text-muted-foreground">
+          Block a remote actor or an exact domain across all workspaces.
+        </p>
+        {blocksOpen && <FederationBlocks />}
+      </details>
       <p className="mt-2 text-sm text-muted-foreground">
         Decisions close reports. They do not change access or remove content.
       </p>

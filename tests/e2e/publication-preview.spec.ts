@@ -2,7 +2,9 @@ import { expect, test } from "@playwright/test";
 
 test("an admin previews, publishes and withdraws a Story", async ({
   page,
+  browser,
 }, info) => {
+  test.setTimeout(60000);
   const id = "10000000-0000-4000-8000-000000000042";
   const base = `/api/workspaces/${id}`;
   const source = { connectionId: id, generation: 1 };
@@ -13,6 +15,29 @@ test("an admin previews, publishes and withdraws a Story", async ({
     url: "/api/public/stories/checkout",
   };
   let published = false;
+  const permalink = `https://social.example.test${publication.url}?revision=one`;
+  const loadPost = Promise.withResolvers<void>();
+  const sendPost = Promise.withResolvers<void>();
+  let stalePost = true;
+  const replacement = {
+    title: "Installments",
+    summary: "Pay later.",
+    permalink: `https://social.example.test${publication.url}?revision=two`,
+  };
+  const sendUpdate = Promise.withResolvers<void>();
+  let updateAvailable = false;
+  let updated = false;
+  let delivery: {
+    pending: number;
+    retrying: number;
+    sent: number;
+    cancelled: number;
+  } | null = null;
+  let blocked = false;
+  let paused = false;
+  let answerStatus = "retrying";
+  let installationPaused = false;
+  let blockVersion = 0;
   let identity: {
     enabled: boolean;
     handle: string | null;
@@ -25,6 +50,17 @@ test("an admin previews, publishes and withdraws a Story", async ({
   let projectPublished = false;
   let reviewUnavailable = false;
   const projectLink = { revision: "two", url: "/api/public/projects/billing" };
+  const workspace = {
+    id,
+    name: "Billing",
+    slug: "billing",
+    capabilities: ["core", "product"],
+    roles: ["admin"],
+    actions: ["workspace.view", "workspace.setup", "product.use"],
+    contextPublicationMode: "direct",
+    workbenchPermissionMode: "supervised",
+    archivedAt: null,
+  };
   const responses: Record<string, unknown> = {
     "/api/session": {
       user: {
@@ -35,29 +71,156 @@ test("an admin previews, publishes and withdraws a Story", async ({
       },
     },
     "/api/account/theme": { themePreference: "system" },
-    "/api/workspaces": [
-      {
-        id,
-        name: "Billing",
-        slug: "billing",
-        capabilities: ["core", "product"],
-        roles: ["admin"],
-        actions: ["workspace.view", "workspace.setup", "product.use"],
-        contextPublicationMode: "direct",
-        workbenchPermissionMode: "supervised",
-        archivedAt: null,
-      },
-    ],
+    "/api/workspaces": [workspace],
     [`${base}/repositories`]: [],
     [`${base}/workbench/threads`]: [],
     [`${base}/git-forge`]: null,
   };
-  await page.route("**/api/**", (route) => {
+  let removal: "pending" | "failed" | "accepted" | null = null;
+  await page.route("**/api/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (!path.startsWith("/api/")) return route.continue();
     if (path === `${base}/events`)
       return route.fulfill({ contentType: "text/event-stream", body: "" });
+    if (path === `${base}/federation/pause`) {
+      if (route.request().method() === "PUT") {
+        expect(route.request().postDataJSON()).toEqual({
+          paused: !paused,
+          previous: String(paused),
+        });
+        paused = !paused;
+        if (paused && delivery) answerStatus = "cancelled";
+      }
+      return route.fulfill({
+        json: {
+          paused: paused || installationPaused,
+          installationPaused,
+          version: String(paused),
+          changedBy: "Ada",
+        },
+      });
+    }
+    if (path === `${base}/federation/blocks`) {
+      const target = "https://peer.example/users/ada";
+      if (request.method() === "PUT") {
+        expect(request.postDataJSON()).toEqual({
+          kind: "actor",
+          target,
+          previous: blockVersion,
+          blocked: !blocked,
+          reason: blocked ? "Reviewed" : "Spam",
+        });
+        if (blocked && blockVersion === 1) {
+          blockVersion++;
+          return route.fulfill({
+            status: 409,
+            json: {
+              error: {
+                message: "Check the current blocks before trying again.",
+                code: "conflict",
+                requestId: "blocks",
+              },
+            },
+          });
+        }
+        blocked = !blocked;
+        blockVersion++;
+      }
+      return route.fulfill({
+        json: {
+          version: blockVersion,
+          active: [
+            { scope: "installation", kind: "domain", target: "peer.example" },
+            ...(blocked ? [{ scope: "workspace", kind: "actor", target }] : []),
+          ],
+          history: [],
+        },
+      });
+    }
+    if (path === `${base}/federation/stories/posts/removals`) {
+      if (request.method() === "POST") {
+        expect(request.postDataJSON()).toEqual(
+          removal
+            ? { action: "retry", postId: "first", followId: "reader" }
+            : { action: "remove", postId: "first" },
+        );
+        delivery = null;
+        removal = "pending";
+      }
+      return route.fulfill({
+        json: removal
+          ? [
+              {
+                postId: "first",
+                title: replacement.title,
+                retiredAt: "2026-10-12T10:00:00Z",
+                recipients: [
+                  {
+                    actor: "https://reader.example/users/ada",
+                    followId: "reader",
+                    status: removal,
+                  },
+                ],
+              },
+            ]
+          : [],
+      });
+    }
+    if (path === `${base}/federation/stories/checkout`) {
+      await loadPost.promise;
+      if (request.method() === "POST" && updateAvailable) {
+        expect(request.postDataJSON()).toEqual({ approval: "replacement" });
+        await sendUpdate.promise;
+        if (stalePost)
+          return route.fulfill({
+            status: 409,
+            json: {
+              error: { message: "Check the latest story and sharing status." },
+            },
+          });
+        updated = true;
+        updateAvailable = false;
+        delivery = { pending: 1, retrying: 0, sent: 0, cancelled: 0 };
+      } else if (request.method() === "POST") {
+        expect(request.postDataJSON()).toEqual({
+          approval: removal ? "resumed" : "reviewed",
+        });
+        expect(delivery).toBeNull();
+        await sendPost.promise;
+        if (stalePost)
+          return route.fulfill({
+            status: 409,
+            json: {
+              error: { message: "Check the latest story and sharing status." },
+            },
+          });
+        delivery = { pending: 1, retrying: 0, sent: 0, cancelled: 0 };
+      }
+      return route.fulfill({
+        json: {
+          title: "Checkout",
+          summary: "Pay now.",
+          permalink,
+          handle: "@billing@social.example.test",
+          actor: `https://social.example.test/api/federation/actors/${id}`,
+          audience: "Public",
+          postId: delivery ? (removal ? "second" : "first") : null,
+          approval: delivery
+            ? null
+            : removal
+              ? paused
+                ? "paused"
+                : "resumed"
+              : "reviewed",
+          ...(updated ? replacement : {}),
+          update: updateAvailable
+            ? { ...replacement, approval: "replacement" }
+            : undefined,
+          delivery,
+        },
+      });
+    }
     if (path === `${base}/federation`) {
       if (request.method() === "PUT") {
         const change = request.postDataJSON();
@@ -72,6 +235,14 @@ test("an admin previews, publishes and withdraws a Story", async ({
       return route.fulfill({
         json: {
           ...identity,
+          followers: identity.enabled
+            ? [
+                {
+                  actor: "https://reader.example/users/ada",
+                  acceptance: "sent",
+                },
+              ]
+            : [],
           publicWorkspace: published || projectPublished,
           domain: "social.example.test",
           operatorEnabled: true,
@@ -370,16 +541,260 @@ test("an admin previews, publishes and withdraws a Story", async ({
   const publish = page.getByRole("button", { name: "Make story public" });
   await expect(publish).toBeVisible();
   await publish.click();
-  const link = page.getByRole("link", { name: "Checkout" });
+  const link = page.getByRole("link", { name: "Checkout", exact: true });
   await expect(link).toHaveAttribute("href", publication.url);
   await page.reload();
   await expect(link).toBeVisible();
   const handle = page.getByLabel("Workspace handle");
   await handle.fill("billing");
   await handle.press("Enter");
+  const blocks = page.getByRole("region", { name: "Workspace blocks" });
+  await expect(blocks.getByText("Installation: peer.example")).toBeVisible();
+  await blocks.getByLabel("Actor URL").fill("https://peer.example/users/ada");
+  const reason = blocks.getByLabel("Reason");
+  await reason.fill("Spam");
+  await reason.press("Enter");
+  await blocks.getByRole("button", { name: "Unblock" }).click();
+  await expect(reason).toHaveValue("");
+  await reason.fill("Reviewed");
+  await blocks.getByRole("button", { name: "Confirm unblock" }).click();
+  await expect(blocks.getByRole("alert")).toBeVisible();
+  await expect(
+    blocks.getByRole("button", { name: "Confirm unblock" }),
+  ).toHaveCount(0);
+  await blocks.getByRole("button", { name: "Unblock" }).click();
+  await reason.fill("Reviewed");
+  await blocks.getByRole("button", { name: "Confirm unblock" }).click();
+  await expect(blocks.getByRole("button", { name: "Unblock" })).toHaveCount(0);
+  await expect(blocks.getByText("Installation: peer.example")).toBeVisible();
   await expect(
     page.getByText("@billing@social.example.test", { exact: true }),
   ).toBeVisible();
+  await expect(
+    page.getByText("https://reader.example/users/ada"),
+  ).toBeVisible();
+  await expect(page.getByText("Acceptance sent")).toBeVisible();
+  const share = page.getByRole("button", { name: "Preview post for Checkout" });
+  await share.press("Enter");
+  const post = page.getByRole("region", {
+    name: "Fediverse post for Checkout",
+  });
+  await expect(post.getByText("Loading post…")).toBeVisible();
+  loadPost.resolve();
+  await expect(post.getByText(/copies/)).toBeVisible();
+  await expect(post).toContainText("@billing@social.example.test");
+  await expect(post).toContainText("Public");
+  await expect(post).toContainText("Pay now.");
+  await expect(post.getByRole("link", { name: permalink })).toHaveAttribute(
+    "href",
+    permalink,
+  );
+  const pauseButton = page.getByRole("button", { name: "Pause federation" });
+  await pauseButton.click();
+  const resumeButton = page.getByRole("button", { name: "Resume federation" });
+  await expect(resumeButton).toBeEnabled();
+  await expect(
+    post.getByRole("button", { name: "Share publicly" }),
+  ).toBeDisabled();
+  await resumeButton.press("Enter");
+  await expect(
+    post.getByRole("button", { name: "Share publicly" }),
+  ).toBeEnabled();
+  await post.getByRole("button", { name: "Cancel" }).click();
+  await expect(post).toHaveCount(0);
+  await share.click();
+  await post.getByRole("button", { name: "Share publicly" }).press("Enter");
+  await expect(post.getByRole("button", { name: "Sharing…" })).toBeDisabled();
+  sendPost.resolve();
+  await expect(post.getByRole("alert")).toBeVisible();
+  stalePost = false;
+  await post.getByRole("button", { name: "Share publicly" }).click();
+  await expect(post.getByText("Pending: 1")).toBeVisible();
+  delivery = { pending: 0, retrying: 1, sent: 0, cancelled: 0 };
+  await page.clock.fastForward(11000);
+  await expect(post.getByText("Retrying: 1")).toBeVisible();
+  delivery = { pending: 0, retrying: 0, sent: 1, cancelled: 0 };
+  await page.clock.fastForward(11000);
+  await expect(post.getByText("Sent: 1")).toBeVisible();
+  const moderator = await browser.newPage();
+  const participant = await browser.newPage();
+  const local = {
+    id: crypto.randomUUID(),
+    author: "Lee",
+    text: "Will vouchers still work?",
+    createdAt: "2026-10-12T09:00:00Z",
+  };
+  const remote = {
+    ...local,
+    id: crypto.randomUUID(),
+    author: "https://reader.example/users/ada",
+    text: "Can I split the payment?",
+  };
+  const answer = {
+    ...local,
+    id: crypto.randomUUID(),
+    author: "@sam@social.example.test",
+    replyTo: remote.id,
+    text: "Yes, in two installments.",
+  };
+  for (const tab of [moderator, participant]) {
+    const name = tab === moderator ? "Jo" : "Sam";
+    const user = {
+      id: crypto.randomUUID(),
+      name,
+      email: `${name}@example.test`,
+      themePreference: "system",
+    };
+    await tab.emulateMedia({
+      colorScheme: info.project.name === "narrow" ? "dark" : "light",
+      reducedMotion: "reduce",
+    });
+    await tab.route(
+      (url) => url.pathname.startsWith("/api/"),
+      (route) => {
+        const path = new URL(route.request().url()).pathname;
+        if (path === "/api/session")
+          return route.fulfill({ json: { user, impersonation: null } });
+        if (path === `/api/discussions/${id}`)
+          return route.fulfill({
+            json: {
+              title: "Checkout",
+              locked: false,
+              blocked: false,
+              policy: "immediate",
+              comments: removal ? [local] : [local, remote, answer],
+              moderation:
+                tab === moderator
+                  ? {
+                      version: null,
+                      remotePolicy: "first-post",
+                      blockedAuthors: [],
+                      history: [],
+                      queue: (removal ? [local] : [local, remote, answer]).map(
+                        (comment) => ({
+                          ...comment,
+                          authorId: null,
+                          status: "approved",
+                        }),
+                      ),
+                    }
+                  : null,
+              outgoing:
+                tab === participant && !removal
+                  ? [{ id: answer.id, text: answer.text, status: answerStatus }]
+                  : [],
+            },
+          });
+        return route.fulfill({ json: [] });
+      },
+    );
+    await tab.goto(`/discussion/${id}`);
+    await expect(tab.getByText(answer.text, { exact: true })).toHaveCount(1);
+  }
+  await expect(
+    moderator.getByRole("heading", { name: "Moderation" }),
+  ).toBeVisible();
+  await expect(
+    participant.getByRole("heading", { name: "Moderation" }),
+  ).toHaveCount(0);
+  await expect(
+    participant.getByText("Delivery failed. Retrying automatically."),
+  ).toBeVisible();
+  installationPaused = true;
+  await page.clock.fastForward(11000);
+  await expect(
+    page.getByText("Federation is paused across this installation."),
+  ).toBeVisible();
+  await expect(resumeButton).toBeDisabled();
+  installationPaused = false;
+  await page.clock.fastForward(11000);
+  await expect(pauseButton).toBeEnabled();
+  await expect(
+    post.getByRole("button", { name: "Share publicly" }),
+  ).toHaveCount(0);
+  updateAvailable = true;
+  await page.clock.fastForward(11000);
+  await expect(post.getByText("Pay later.")).toBeVisible();
+  await expect(post.getByText("Pay now.")).toBeVisible();
+  await expect(
+    post.getByRole("link", { name: replacement.permalink }),
+  ).toHaveAttribute("href", replacement.permalink);
+  await expect(post.getByText(/copies/)).toBeVisible();
+  await post.getByRole("button", { name: "Close" }).click();
+  await share.press("Enter");
+  stalePost = true;
+  const update = post.getByRole("button", { name: "Update publicly" });
+  await pauseButton.press("Enter");
+  await expect(update).toBeDisabled();
+  await resumeButton.click();
+  await expect(participant.getByText("Public delivery stopped")).toBeVisible();
+  await expect(update).toBeEnabled();
+  await update.press("Enter");
+  await expect(post.getByRole("button", { name: "Updating…" })).toBeDisabled();
+  sendUpdate.resolve();
+  await expect(post.getByRole("alert")).toBeVisible();
+  stalePost = false;
+  await update.click();
+  await expect(post.getByText("Pay now.")).toHaveCount(0);
+  await expect(post.getByText("Pending: 1")).toBeVisible();
+  await expect(post.getByRole("link")).toHaveAttribute(
+    "href",
+    replacement.permalink,
+  );
+  await expect(update).toHaveCount(0);
+  await pauseButton.press("Enter");
+  await expect(resumeButton).toBeEnabled();
+  await expect(participant.getByText("Public delivery stopped")).toBeVisible();
+  await page.getByRole("button", { name: "Disable discovery" }).click();
+  const enableDiscovery = page.getByRole("button", {
+    name: "Enable discovery",
+  });
+  await expect(enableDiscovery).toBeEnabled();
+  await page.getByRole("button", { name: "Check post for Checkout" }).click();
+  const remove = post.getByRole("button", { name: "Remove post" });
+  await remove.press("Enter");
+  await expect(post.getByText("Confirm removal")).toBeVisible();
+  await post.getByRole("button", { name: "Cancel" }).click();
+  await remove.click();
+  await post.getByRole("button", { name: "Confirm removal" }).press("Enter");
+  await expect(page.getByText("Request pending")).toBeVisible();
+  await expect(page.getByText("Removed locally")).toBeVisible();
+  await expect(post.getByText("This story has no active post.")).toBeVisible();
+  await expect(
+    post.getByRole("button", { name: "Share publicly" }),
+  ).toHaveCount(0);
+  await enableDiscovery.click();
+  await share.click();
+  await expect(link).toBeVisible();
+  removal = "failed";
+  await page.clock.fastForward(11000);
+  await expect(page.getByText("Request failed")).toBeVisible();
+  for (const tab of [moderator, participant]) {
+    await expect(tab.getByText(remote.text)).toHaveCount(0);
+    await expect(tab.getByText(local.text)).toBeVisible();
+  }
+  await page.getByRole("button", { name: "Retry request" }).press("Enter");
+  await expect(page.getByText("Request pending")).toBeVisible();
+  removal = "accepted";
+  await page.clock.fastForward(11000);
+  await expect(page.getByText("Request accepted")).toBeVisible();
+  await expect(
+    post.getByRole("link", { name: replacement.permalink }),
+  ).toBeVisible();
+  const reshare = post.getByRole("button", { name: "Share publicly" });
+  await expect(reshare).toBeDisabled();
+  await resumeButton.click();
+  await reshare.click();
+  await expect(post.getByText("Pending: 1")).toBeVisible();
+  for (const tab of [moderator, participant]) {
+    await tab.reload();
+    await expect(tab.getByText(local.text)).toBeVisible();
+    await expect(tab.getByText(remote.text)).toHaveCount(0);
+    await expect(
+      tab.getByText("Delivery failed. Retrying automatically."),
+    ).toHaveCount(0);
+    await tab.close();
+  }
   await page.getByRole("button", { name: "Disable discovery" }).click();
   await expect(
     page.getByRole("button", { name: "Enable discovery" }),
@@ -407,6 +822,14 @@ test("an admin previews, publishes and withdraws a Story", async ({
   await expect(
     page.getByRole("button", { name: "Preview as a visitor" }),
   ).toBeVisible();
+  removal = "failed";
+  workspace.capabilities = ["core"];
+  workspace.actions = ["workspace.view", "workspace.setup"];
+  await page.reload();
+  await expect(page.getByText("Request failed")).toBeVisible();
+  await expect(page.getByText("Fediverse discovery")).toHaveCount(0);
+  await page.getByRole("button", { name: "Retry request" }).click();
+  await expect(page.getByText("Request pending")).toBeVisible();
 });
 
 test("a nonmember previews, revises and withdraws a suggestion", async ({

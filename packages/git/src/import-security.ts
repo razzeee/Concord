@@ -194,8 +194,9 @@ export function validateExternalImportUrl(
 export async function assertSafeExternalUrl(
   rawUrl: string,
   options: SafeExternalUrlOptions = {},
+  signal?: AbortSignal,
 ): Promise<URL> {
-  return (await resolveSafeExternalUrl(rawUrl, options)).url;
+  return (await resolveBeforeAbort(rawUrl, options, signal)).url;
 }
 
 async function resolveSafeExternalUrl(

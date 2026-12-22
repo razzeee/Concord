@@ -11,6 +11,7 @@ import * as werkli from "@/api/generated/werkli";
 import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
+import { ReplyWithdrawal } from "@/reply-withdrawal";
 import {
   pagePad,
   pageTitle,
@@ -26,6 +27,15 @@ const policies = {
   immediate: "Comments appear immediately.",
 };
 
+const deliveryLabels = {
+  review: "Public reply awaiting review",
+  pending: "Public delivery pending",
+  retrying: "Delivery failed. Retrying automatically.",
+  sent: "Public reply sent",
+  published: "Published here. No remote participants.",
+  cancelled: "Public delivery stopped",
+};
+
 export default function DiscussionPage({ storyId }: { storyId: string }) {
   const session = werkli.useGetApiSession(sessionOptions);
   const query = werkli.useGetApiDiscussionsStoryId(storyId, {
@@ -37,6 +47,7 @@ export default function DiscussionPage({ storyId }: { storyId: string }) {
     },
   });
   const post = werkli.usePostApiDiscussionsStoryId();
+  const sendId = useRef<string | null>(null);
   const [text, setText] = useState("");
   const [replyTo, setReplyTo] = useState<string>();
   const input = useRef<HTMLTextAreaElement>(null);
@@ -45,6 +56,37 @@ export default function DiscussionPage({ storyId }: { storyId: string }) {
     discussion?.comments.map((comment) => [comment.id, comment]),
   );
   const parent = replyTo && visible.get(replyTo);
+  const audience = discussion?.publicSend;
+  const canSend = audience && (!replyTo || audience.parents.includes(replyTo));
+  function submit(publicly: boolean) {
+    const publish =
+      publicly && audience
+        ? {
+            post: audience.post,
+            identity: audience.identity,
+            audience: audience.audience,
+            id: (sendId.current ??= crypto.randomUUID()),
+          }
+        : undefined;
+    post.mutate(
+      {
+        storyId,
+        data: {
+          text,
+          ...(replyTo ? { replyTo } : {}),
+          ...(publish ? { publish } : {}),
+        },
+      },
+      {
+        onSuccess: () => {
+          setText("");
+          setReplyTo(undefined);
+          sendId.current = null;
+        },
+        onSettled: () => void query.refetch(),
+      },
+    );
+  }
   const canReply =
     discussion &&
     !discussion.locked &&
@@ -61,6 +103,14 @@ export default function DiscussionPage({ storyId }: { storyId: string }) {
         >
           Public link
         </a>
+        {comment.remoteRevision && (
+          <a
+            className="text-sm underline"
+            href={`/report/${comment.remoteRevision}/${id}`}
+          >
+            Report reply
+          </a>
+        )}
         {comment.replyTo && (
           <a className="text-sm underline" href={`#comment-${comment.replyTo}`}>
             In reply to
@@ -73,6 +123,7 @@ export default function DiscussionPage({ storyId }: { storyId: string }) {
             disabled={post.isPending}
             onClick={() => {
               setReplyTo(id);
+              sendId.current = null;
               post.reset();
               input.current?.focus();
             }}
@@ -124,16 +175,7 @@ export default function DiscussionPage({ storyId }: { storyId: string }) {
                   className="flex flex-col gap-3"
                   onSubmit={(event) => {
                     event.preventDefault();
-                    post.mutate(
-                      { storyId, data: replyTo ? { text, replyTo } : { text } },
-                      {
-                        onSuccess: () => {
-                          setText("");
-                          setReplyTo(undefined);
-                        },
-                        onSettled: () => void query.refetch(),
-                      },
-                    );
+                    submit(false);
                   }}
                 >
                   {replyTo && (
@@ -152,6 +194,7 @@ export default function DiscussionPage({ storyId }: { storyId: string }) {
                         disabled={post.isPending}
                         onClick={() => {
                           setReplyTo(undefined);
+                          sendId.current = null;
                           post.reset();
                           input.current?.focus();
                         }}
@@ -171,6 +214,7 @@ export default function DiscussionPage({ storyId }: { storyId: string }) {
                       disabled={post.isPending}
                       onChange={(event) => {
                         setText(event.target.value);
+                        sendId.current = null;
                         post.reset();
                       }}
                     />
@@ -182,9 +226,13 @@ export default function DiscussionPage({ storyId }: { storyId: string }) {
                         !text.trim() || post.isPending || (!!replyTo && !parent)
                       }
                     >
-                      {replyTo ? "Post reply" : "Post comment"}
+                      {canSend
+                        ? "Post locally"
+                        : replyTo
+                          ? "Post reply"
+                          : "Post comment"}
                     </Button>
-                    {post.isSuccess && (
+                    {post.isSuccess && !post.variables?.data.publish && (
                       <span role="status">
                         {post.data.approved
                           ? "Comment posted"
@@ -197,10 +245,65 @@ export default function DiscussionPage({ storyId }: { storyId: string }) {
                       </span>
                     )}
                   </div>
+                  {canSend && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
+                      <div className="flex-1 basis-64 text-sm">
+                        <p>
+                          Public reply as <strong>{audience.identity}</strong>
+                        </p>
+                        <p className="text-muted-foreground">
+                          Anyone can read it. Other servers can keep a copy.
+                        </p>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={!text.trim() || post.isPending}
+                        onClick={() => submit(true)}
+                      >
+                        Send publicly
+                      </Button>
+                    </div>
+                  )}
                 </form>
               )}
             </>
           )}
+          {discussion.outgoing?.map((row) => (
+            <div
+              key={row.id}
+              className="flex flex-wrap items-center gap-2 text-sm"
+            >
+              <p role="status">
+                <span
+                  key={row.status}
+                  className="motion-safe:animate-in motion-safe:fade-in"
+                >
+                  {deliveryLabels[row.status]}
+                </span>{" "}
+                {visible.has(row.id) ? (
+                  <a className="underline" href={`#comment-${row.id}`}>
+                    View reply
+                  </a>
+                ) : (
+                  row.text
+                )}
+              </p>
+              <ReplyWithdrawal
+                id={row.id}
+                source="local"
+                refresh={query.refetch}
+              />
+            </div>
+          ))}
+          {discussion.withdrawals?.map((row) => (
+            <ReplyWithdrawal
+              key={row.id}
+              {...row}
+              source="local"
+              refresh={query.refetch}
+            />
+          ))}
           {discussion.moderation ? (
             <Moderation
               commentLinks={commentLinks}
@@ -264,7 +367,7 @@ function Moderation({
   const [reason, setReason] = useState("");
   const { moderation, locked, policy } = discussion;
   if (!moderation) return null;
-  const { version, blockedAuthors, queue, history } = moderation;
+  const { version, blockedAuthors, queue, history, remotePolicy } = moderation;
   function decide(title: string, change: CommentDecision) {
     moderate.reset();
     setReason("");
@@ -295,6 +398,44 @@ function Moderation({
             ))}
           </NativeSelect>
         </Field>
+        {remotePolicy === "disabled" ? (
+          <Button
+            variant="outline"
+            onClick={() =>
+              decide(
+                "Enable remote replies and review each author's first post?",
+                { action: "remote-policy", policy: "first-post" },
+              )
+            }
+          >
+            Enable remote replies
+          </Button>
+        ) : (
+          remotePolicy && (
+            <Field className="w-auto">
+              <FieldLabel htmlFor="remote-policy">
+                Workspace remote replies
+              </FieldLabel>
+              <NativeSelect
+                id="remote-policy"
+                value={remotePolicy}
+                onChange={(event) => {
+                  const next = commentPolicySchema.parse(event.target.value);
+                  decide(`Change remote replies to "${policyLabels[next]}"?`, {
+                    action: "remote-policy",
+                    policy: next,
+                  });
+                }}
+              >
+                {commentPolicySchema.options.map((value) => (
+                  <NativeSelectOption key={value} value={value}>
+                    {policyLabels[value]}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+            </Field>
+          )
+        )}
         <Button
           variant="outline"
           onClick={() =>
@@ -304,6 +445,13 @@ function Moderation({
           {lock}
         </Button>
       </div>
+      {remotePolicy && (
+        <p className="text-sm text-muted-foreground">
+          {(remotePolicy === "disabled" || remotePolicy === "first-post") &&
+            "First-post review lets remote authors post immediately while a reply you approved stays public in this workspace. "}
+          Hiding a reply here cannot remove copies on other servers.
+        </p>
+      )}
       {blockedAuthors.map((author) => (
         <Button
           className="self-start"
@@ -319,7 +467,7 @@ function Moderation({
           Unblock {author.name}
         </Button>
       ))}
-      {queue.map((comment) => (
+      {queue.map(({ authorId, ...comment }) => (
         <article
           className="flex flex-col gap-2 border-t pt-4"
           key={comment.id}
@@ -371,22 +519,21 @@ function Moderation({
                 Hide
               </Button>
             )}
-            {!blockedAuthors.some(
-              (person) => person.id === comment.authorId,
-            ) && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() =>
-                  decide(
-                    `Block comments by ${comment.author} in this workspace?`,
-                    { action: "block", authorId: comment.authorId },
-                  )
-                }
-              >
-                Block participant
-              </Button>
-            )}
+            {authorId &&
+              !blockedAuthors.some((person) => person.id === authorId) && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    decide(
+                      `Block comments by ${comment.author} in this workspace?`,
+                      { action: "block", authorId },
+                    )
+                  }
+                >
+                  Block participant
+                </Button>
+              )}
           </div>
         </article>
       ))}
@@ -402,9 +549,11 @@ function Moderation({
                 <strong>{actor}</strong> ·{" "}
                 {new Date(createdAt).toLocaleString()}
                 <p>
-                  {change.action === "policy"
-                    ? policyLabels[change.policy]
-                    : `${change.action}: ${"commentId" in change ? change.commentId : "authorId" in change ? change.authorId : target}`}
+                  {change.action === "remote-policy"
+                    ? `Remote replies: ${policyLabels[change.policy]}`
+                    : change.action === "policy"
+                      ? policyLabels[change.policy]
+                      : `${change.action}: ${"commentId" in change ? change.commentId : "authorId" in change ? change.authorId : target}`}
                 </p>
                 <p className="whitespace-pre-wrap">{reason}</p>
                 <p className="text-muted-foreground">Moderator ID: {actorId}</p>

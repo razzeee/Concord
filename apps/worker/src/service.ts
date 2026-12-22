@@ -1,5 +1,9 @@
 import { reportException } from "@werkli/reporting/node";
 import {
+  deliverRemoteFollow,
+  type FollowDeliveryOptions,
+} from "./remote-workspace-follows.js";
+import {
   scheduleDispatchToken,
   workbenchNotificationToken,
 } from "@werkli/commands/protocol";
@@ -100,6 +104,12 @@ import {
   repositoryWriteAccess,
   verifyRepositoryAccess,
 } from "@werkli/auth";
+import {
+  deliverStory,
+  deliverStoryReply,
+  deliverStoryRemoval,
+  deliverWorkspaceAcceptance,
+} from "@werkli/auth/federation";
 import {
   analysisExecutionProvenanceSchema,
   analysisSessionFindingSchema,
@@ -7140,6 +7150,7 @@ export async function startWorker(
   port: number,
   repositoryOptions?: {
     resolver: RepositoryResolver;
+    federationLookup?: FollowDeliveryOptions["lookup"];
     snapshotReader?: RepositorySnapshotReader;
     applicationSnapshotReader?: ApplicationRepositorySnapshotReader;
     draftPublisher?: RepositoryDraftPublisher;
@@ -7157,6 +7168,7 @@ export async function startWorker(
     penpot?: PenpotWorkerOptions;
     workbenchApiUrl?: string;
     workbenchCommandNotifier?: WorkbenchCommandNotifier;
+    federationOrigin?: string;
   },
 ) {
   const boss = new PgBoss(databaseUrl);
@@ -7731,7 +7743,24 @@ export async function startWorker(
       await db.select({ id: jobOutbox.id }).from(jobOutbox).limit(1);
     });
     let dispatching: Promise<void> | undefined;
+    let remoteFollowDelivery: Promise<void> | undefined;
     outboxInterval = setInterval(() => {
+      if (repositoryOptions?.federationOrigin && !remoteFollowDelivery) {
+        remoteFollowDelivery = deliverRemoteFollow(
+          db,
+          repositoryOptions.encryptionKey,
+          {
+            origin: repositoryOptions.federationOrigin,
+            lookup: repositoryOptions.federationLookup,
+          },
+        )
+          .catch(() =>
+            reportException(new Error("Remote follow dispatch failed")),
+          )
+          .finally(() => {
+            remoteFollowDelivery = undefined;
+          });
+      }
       if (dispatching) return;
       dispatching = (async () => {
         if (Date.now() >= nextSourceSweep) {
@@ -7759,9 +7788,58 @@ export async function startWorker(
         });
     }, 1000);
 
+    let delivering: Promise<void> | undefined;
+    const origin = repositoryOptions?.federationOrigin;
+    const federationInterval =
+      origin && repositoryOptions
+        ? setInterval(() => {
+            if (delivering) return;
+            delivering = deliverWorkspaceAcceptance(
+              db,
+              origin,
+              repositoryOptions.encryptionKey,
+              repositoryOptions.federationLookup,
+            )
+              .then(() =>
+                deliverStoryRemoval(
+                  db,
+                  origin,
+                  repositoryOptions.encryptionKey,
+                  repositoryOptions.federationLookup,
+                ),
+              )
+              .then(() =>
+                deliverStory(
+                  db,
+                  origin,
+                  repositoryOptions.encryptionKey,
+                  decideWorkspaceAction,
+                  repositoryOptions.federationLookup,
+                ),
+              )
+              .then(() =>
+                deliverStoryReply(
+                  db,
+                  origin,
+                  repositoryOptions.encryptionKey,
+                  decideWorkspaceAction,
+                  repositoryOptions.federationLookup,
+                ),
+              )
+              .catch(() =>
+                console.error("Workspace federation delivery failed"),
+              )
+              .finally(() => {
+                delivering = undefined;
+              });
+          }, 1000)
+        : undefined;
     return async () => {
+      clearInterval(federationInterval);
       clearInterval(outboxInterval);
+      await delivering;
       await dispatching;
+      await remoteFollowDelivery;
       await healthServer?.close();
       await boss.stop({ graceful: true });
       await pool.end();

@@ -39,6 +39,8 @@ import type {
   DeleteApiWorkspacesWorkspaceIdSkillsSkillIdParams,
   DeleteApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinksLinkId200,
   GetApiAccountDiffPreferences200,
+  GetApiAccountFederation200,
+  GetApiAccountFederationFollowing200Item,
   GetApiAccountIdentities200,
   GetApiAccountPenpot200,
   GetApiAccountPenpotParams,
@@ -49,6 +51,8 @@ import type {
   GetApiAdminAuthOidc200,
   GetApiAdminAuthRegistration200,
   GetApiAdminAuthSignup200,
+  GetApiAdminFederationBlocks200,
+  GetApiAdminFederationPause200,
   GetApiAdminInvitations200,
   GetApiAdminReports200Item,
   GetApiAdminSuspensions200Item,
@@ -101,6 +105,10 @@ import type {
   GetApiWorkspacesWorkspaceIdDraftsDraftIdAiReview200,
   GetApiWorkspacesWorkspaceIdDraftsParams,
   GetApiWorkspacesWorkspaceIdFederation200,
+  GetApiWorkspacesWorkspaceIdFederationBlocks200,
+  GetApiWorkspacesWorkspaceIdFederationPause200,
+  GetApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals200Item,
+  GetApiWorkspacesWorkspaceIdFederationStoriesStoryId200,
   GetApiWorkspacesWorkspaceIdForgeIssues200,
   GetApiWorkspacesWorkspaceIdForgeIssuesParams,
   GetApiWorkspacesWorkspaceIdGapAssignees200Item,
@@ -203,6 +211,11 @@ import type {
   PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200,
   PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdBody,
   PostApiAccountDeleteBody,
+  PostApiAccountFederationFollowing200,
+  PostApiAccountFederationFollowingBody,
+  PostApiAccountFederationReplies200,
+  PostApiAccountFederationRepliesBody,
+  PostApiAccountFederationWithdrawBody,
   PostApiAccountGithubLink200,
   PostApiAccountGithubLinkBody,
   PostApiAccountGithubUnlinkBody,
@@ -333,6 +346,10 @@ import type {
   PostApiWorkspacesWorkspaceIdDraftsDraftIdRebaseBody,
   PostApiWorkspacesWorkspaceIdDraftsDraftIdResolve200,
   PostApiWorkspacesWorkspaceIdDraftsDraftIdResolveBody,
+  PostApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals200Item,
+  PostApiWorkspacesWorkspaceIdFederationStoriesPostsRemovalsBody,
+  PostApiWorkspacesWorkspaceIdFederationStoriesStoryId200,
+  PostApiWorkspacesWorkspaceIdFederationStoriesStoryIdBody,
   PostApiWorkspacesWorkspaceIdGapScans202,
   PostApiWorkspacesWorkspaceIdGapScansBody,
   PostApiWorkspacesWorkspaceIdGapScansPreview200,
@@ -464,6 +481,10 @@ import type {
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancel200,
   PutApiAccountDiffSeenComparisonKey200,
   PutApiAccountDiffSeenComparisonKeyBody,
+  PutApiAccountFederation200,
+  PutApiAccountFederationBody,
+  PutApiAccountFederationFollowing200Item,
+  PutApiAccountFederationFollowingBody,
   PutApiAccountPenpot200,
   PutApiAccountPenpotBody,
   PutApiAdminAuthOidc200,
@@ -471,13 +492,21 @@ import type {
   PutApiAdminAuthRegistration200,
   PutApiAdminAuthRegistrationBody,
   PutApiAdminAuthSignupBody,
+  PutApiAdminFederationBlocks200,
+  PutApiAdminFederationBlocksBody,
+  PutApiAdminFederationPause200,
+  PutApiAdminFederationPauseBody,
   PutApiAdminInvitationsPolicyBody,
   PutApiOrganizationsOrganizationIdMembers200,
   PutApiOrganizationsOrganizationIdMembersBody,
   PutApiWorkspacesWorkspaceIdCommandAccessPolicy200,
   PutApiWorkspacesWorkspaceIdCommandAccessPolicyBody,
   PutApiWorkspacesWorkspaceIdFederation200,
+  PutApiWorkspacesWorkspaceIdFederationBlocks200,
+  PutApiWorkspacesWorkspaceIdFederationBlocksBody,
   PutApiWorkspacesWorkspaceIdFederationBody,
+  PutApiWorkspacesWorkspaceIdFederationPause200,
+  PutApiWorkspacesWorkspaceIdFederationPauseBody,
   PutApiWorkspacesWorkspaceIdGitForge200,
   PutApiWorkspacesWorkspaceIdGitForgeBody,
   PutApiWorkspacesWorkspaceIdGitForgePersonal200,
@@ -21727,6 +21756,534 @@ export function useGetApiPublicStoriesStoryIdRevisionAttachmentsIndex<TData = Aw
 
 
 
+export const getPostApiAccountFederationWithdrawUrl = () => {
+
+
+
+
+  return `/api/account/federation/withdraw`
+}
+
+export const postApiAccountFederationWithdraw = async (postApiAccountFederationWithdrawBody: PostApiAccountFederationWithdrawBody, options?: Parameters<typeof werkliFetch>[1]): Promise<void> => {
+
+  return werkliFetch<void>(getPostApiAccountFederationWithdrawUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiAccountFederationWithdrawBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiAccountFederationWithdrawMutationKey = () => ['postApiAccountFederationWithdraw'] as const;
+
+export const getPostApiAccountFederationWithdrawMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAccountFederationWithdraw>>, TError,PostApiAccountFederationWithdrawMutationVariables, TContext>, request?: SecondParameter<typeof werkliFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiAccountFederationWithdraw>>, TError,PostApiAccountFederationWithdrawMutationVariables, TContext> => {
+
+const mutationKey = getPostApiAccountFederationWithdrawMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiAccountFederationWithdraw>>, PostApiAccountFederationWithdrawMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  postApiAccountFederationWithdraw(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiAccountFederationWithdrawMutationResult = NonNullable<Awaited<ReturnType<typeof postApiAccountFederationWithdraw>>>
+    export type PostApiAccountFederationWithdrawMutationBody = PostApiAccountFederationWithdrawBody
+    export type PostApiAccountFederationWithdrawMutationError = ErrorType<ApiError>
+    export type PostApiAccountFederationWithdrawMutationVariables = {data: PostApiAccountFederationWithdrawBody}
+
+    export const usePostApiAccountFederationWithdraw = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAccountFederationWithdraw>>, TError,PostApiAccountFederationWithdrawMutationVariables, TContext>, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiAccountFederationWithdraw>>,
+        TError,
+        PostApiAccountFederationWithdrawMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiAccountFederationWithdrawMutationOptions(options), queryClient);
+    }
+
+export const getPostApiAccountFederationRepliesUrl = () => {
+
+
+
+
+  return `/api/account/federation/replies`
+}
+
+export const postApiAccountFederationReplies = async (postApiAccountFederationRepliesBody: PostApiAccountFederationRepliesBody, options?: Parameters<typeof werkliFetch>[1]): Promise<PostApiAccountFederationReplies200> => {
+
+  return werkliFetch<PostApiAccountFederationReplies200>(getPostApiAccountFederationRepliesUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiAccountFederationRepliesBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiAccountFederationRepliesMutationKey = () => ['postApiAccountFederationReplies'] as const;
+
+export const getPostApiAccountFederationRepliesMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAccountFederationReplies>>, TError,PostApiAccountFederationRepliesMutationVariables, TContext>, request?: SecondParameter<typeof werkliFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiAccountFederationReplies>>, TError,PostApiAccountFederationRepliesMutationVariables, TContext> => {
+
+const mutationKey = getPostApiAccountFederationRepliesMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiAccountFederationReplies>>, PostApiAccountFederationRepliesMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  postApiAccountFederationReplies(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiAccountFederationRepliesMutationResult = NonNullable<Awaited<ReturnType<typeof postApiAccountFederationReplies>>>
+    export type PostApiAccountFederationRepliesMutationBody = PostApiAccountFederationRepliesBody
+    export type PostApiAccountFederationRepliesMutationError = ErrorType<ApiError>
+    export type PostApiAccountFederationRepliesMutationVariables = {data: PostApiAccountFederationRepliesBody}
+
+    export const usePostApiAccountFederationReplies = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAccountFederationReplies>>, TError,PostApiAccountFederationRepliesMutationVariables, TContext>, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiAccountFederationReplies>>,
+        TError,
+        PostApiAccountFederationRepliesMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiAccountFederationRepliesMutationOptions(options), queryClient);
+    }
+
+export const getGetApiAccountFederationFollowingUrl = () => {
+
+
+
+
+  return `/api/account/federation/following`
+}
+
+export const getApiAccountFederationFollowing = async ( options?: Parameters<typeof werkliFetch>[1]): Promise<GetApiAccountFederationFollowing200Item[]> => {
+
+  return werkliFetch<GetApiAccountFederationFollowing200Item[]>(getGetApiAccountFederationFollowingUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiAccountFederationFollowingQueryKey = () => {
+    return [
+    'api','account','federation','following'
+    ] as const;
+    }
+
+
+export const getGetApiAccountFederationFollowingQueryOptions = <TData = Awaited<ReturnType<typeof getApiAccountFederationFollowing>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountFederationFollowing>>, TError, TData>>, request?: SecondParameter<typeof werkliFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiAccountFederationFollowingQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiAccountFederationFollowing>>> = ({ signal }) => getApiAccountFederationFollowing({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiAccountFederationFollowing>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiAccountFederationFollowingQueryResult = NonNullable<Awaited<ReturnType<typeof getApiAccountFederationFollowing>>>
+export type GetApiAccountFederationFollowingQueryError = ErrorType<ApiError>
+
+
+export function useGetApiAccountFederationFollowing<TData = Awaited<ReturnType<typeof getApiAccountFederationFollowing>>, TError = ErrorType<ApiError>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountFederationFollowing>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAccountFederationFollowing>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAccountFederationFollowing>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAccountFederationFollowing<TData = Awaited<ReturnType<typeof getApiAccountFederationFollowing>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountFederationFollowing>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAccountFederationFollowing>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAccountFederationFollowing>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAccountFederationFollowing<TData = Awaited<ReturnType<typeof getApiAccountFederationFollowing>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountFederationFollowing>>, TError, TData>>, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAccountFederationFollowing<TData = Awaited<ReturnType<typeof getApiAccountFederationFollowing>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountFederationFollowing>>, TError, TData>>, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiAccountFederationFollowingQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPutApiAccountFederationFollowingUrl = () => {
+
+
+
+
+  return `/api/account/federation/following`
+}
+
+export const putApiAccountFederationFollowing = async (putApiAccountFederationFollowingBody: PutApiAccountFederationFollowingBody, options?: Parameters<typeof werkliFetch>[1]): Promise<PutApiAccountFederationFollowing200Item[]> => {
+
+  return werkliFetch<PutApiAccountFederationFollowing200Item[]>(getPutApiAccountFederationFollowingUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(putApiAccountFederationFollowingBody)
+  }
+);}
+
+
+
+
+
+export const getPutApiAccountFederationFollowingMutationKey = () => ['putApiAccountFederationFollowing'] as const;
+
+export const getPutApiAccountFederationFollowingMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiAccountFederationFollowing>>, TError,PutApiAccountFederationFollowingMutationVariables, TContext>, request?: SecondParameter<typeof werkliFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof putApiAccountFederationFollowing>>, TError,PutApiAccountFederationFollowingMutationVariables, TContext> => {
+
+const mutationKey = getPutApiAccountFederationFollowingMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putApiAccountFederationFollowing>>, PutApiAccountFederationFollowingMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  putApiAccountFederationFollowing(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PutApiAccountFederationFollowingMutationResult = NonNullable<Awaited<ReturnType<typeof putApiAccountFederationFollowing>>>
+    export type PutApiAccountFederationFollowingMutationBody = PutApiAccountFederationFollowingBody
+    export type PutApiAccountFederationFollowingMutationError = ErrorType<ApiError>
+    export type PutApiAccountFederationFollowingMutationVariables = {data: PutApiAccountFederationFollowingBody}
+
+    export const usePutApiAccountFederationFollowing = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiAccountFederationFollowing>>, TError,PutApiAccountFederationFollowingMutationVariables, TContext>, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof putApiAccountFederationFollowing>>,
+        TError,
+        PutApiAccountFederationFollowingMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPutApiAccountFederationFollowingMutationOptions(options), queryClient);
+    }
+
+export const getPostApiAccountFederationFollowingUrl = () => {
+
+
+
+
+  return `/api/account/federation/following`
+}
+
+export const postApiAccountFederationFollowing = async (postApiAccountFederationFollowingBody: PostApiAccountFederationFollowingBody, options?: Parameters<typeof werkliFetch>[1]): Promise<PostApiAccountFederationFollowing200> => {
+
+  return werkliFetch<PostApiAccountFederationFollowing200>(getPostApiAccountFederationFollowingUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiAccountFederationFollowingBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiAccountFederationFollowingMutationKey = () => ['postApiAccountFederationFollowing'] as const;
+
+export const getPostApiAccountFederationFollowingMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAccountFederationFollowing>>, TError,PostApiAccountFederationFollowingMutationVariables, TContext>, request?: SecondParameter<typeof werkliFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiAccountFederationFollowing>>, TError,PostApiAccountFederationFollowingMutationVariables, TContext> => {
+
+const mutationKey = getPostApiAccountFederationFollowingMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiAccountFederationFollowing>>, PostApiAccountFederationFollowingMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  postApiAccountFederationFollowing(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiAccountFederationFollowingMutationResult = NonNullable<Awaited<ReturnType<typeof postApiAccountFederationFollowing>>>
+    export type PostApiAccountFederationFollowingMutationBody = PostApiAccountFederationFollowingBody
+    export type PostApiAccountFederationFollowingMutationError = ErrorType<ApiError>
+    export type PostApiAccountFederationFollowingMutationVariables = {data: PostApiAccountFederationFollowingBody}
+
+    export const usePostApiAccountFederationFollowing = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAccountFederationFollowing>>, TError,PostApiAccountFederationFollowingMutationVariables, TContext>, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiAccountFederationFollowing>>,
+        TError,
+        PostApiAccountFederationFollowingMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiAccountFederationFollowingMutationOptions(options), queryClient);
+    }
+
+export const getGetApiAccountFederationUrl = () => {
+
+
+
+
+  return `/api/account/federation`
+}
+
+export const getApiAccountFederation = async ( options?: Parameters<typeof werkliFetch>[1]): Promise<GetApiAccountFederation200> => {
+
+  return werkliFetch<GetApiAccountFederation200>(getGetApiAccountFederationUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiAccountFederationQueryKey = () => {
+    return [
+    'api','account','federation'
+    ] as const;
+    }
+
+
+export const getGetApiAccountFederationQueryOptions = <TData = Awaited<ReturnType<typeof getApiAccountFederation>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountFederation>>, TError, TData>>, request?: SecondParameter<typeof werkliFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiAccountFederationQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiAccountFederation>>> = ({ signal }) => getApiAccountFederation({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiAccountFederation>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiAccountFederationQueryResult = NonNullable<Awaited<ReturnType<typeof getApiAccountFederation>>>
+export type GetApiAccountFederationQueryError = ErrorType<ApiError>
+
+
+export function useGetApiAccountFederation<TData = Awaited<ReturnType<typeof getApiAccountFederation>>, TError = ErrorType<ApiError>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountFederation>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAccountFederation>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAccountFederation>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAccountFederation<TData = Awaited<ReturnType<typeof getApiAccountFederation>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountFederation>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAccountFederation>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAccountFederation>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAccountFederation<TData = Awaited<ReturnType<typeof getApiAccountFederation>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountFederation>>, TError, TData>>, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAccountFederation<TData = Awaited<ReturnType<typeof getApiAccountFederation>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountFederation>>, TError, TData>>, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiAccountFederationQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPutApiAccountFederationUrl = () => {
+
+
+
+
+  return `/api/account/federation`
+}
+
+export const putApiAccountFederation = async (putApiAccountFederationBody: PutApiAccountFederationBody, options?: Parameters<typeof werkliFetch>[1]): Promise<PutApiAccountFederation200> => {
+
+  return werkliFetch<PutApiAccountFederation200>(getPutApiAccountFederationUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(putApiAccountFederationBody)
+  }
+);}
+
+
+
+
+
+export const getPutApiAccountFederationMutationKey = () => ['putApiAccountFederation'] as const;
+
+export const getPutApiAccountFederationMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiAccountFederation>>, TError,PutApiAccountFederationMutationVariables, TContext>, request?: SecondParameter<typeof werkliFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof putApiAccountFederation>>, TError,PutApiAccountFederationMutationVariables, TContext> => {
+
+const mutationKey = getPutApiAccountFederationMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putApiAccountFederation>>, PutApiAccountFederationMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  putApiAccountFederation(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PutApiAccountFederationMutationResult = NonNullable<Awaited<ReturnType<typeof putApiAccountFederation>>>
+    export type PutApiAccountFederationMutationBody = PutApiAccountFederationBody
+    export type PutApiAccountFederationMutationError = ErrorType<ApiError>
+    export type PutApiAccountFederationMutationVariables = {data: PutApiAccountFederationBody}
+
+    export const usePutApiAccountFederation = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiAccountFederation>>, TError,PutApiAccountFederationMutationVariables, TContext>, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof putApiAccountFederation>>,
+        TError,
+        PutApiAccountFederationMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPutApiAccountFederationMutationOptions(options), queryClient);
+    }
+
 export const getGetApiWorkspacesWorkspaceIdFederationUrl = (workspaceId: string,) => {
 
 
@@ -21888,6 +22445,992 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getPutApiWorkspacesWorkspaceIdFederationMutationOptions(options), queryClient);
+    }
+
+export const getGetApiWorkspacesWorkspaceIdFederationStoriesPostsRemovalsUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/federation/stories/posts/removals`
+}
+
+export const getApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals = async (workspaceId: string, options?: Parameters<typeof werkliFetch>[1]): Promise<GetApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals200Item[]> => {
+
+  return werkliFetch<GetApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals200Item[]>(getGetApiWorkspacesWorkspaceIdFederationStoriesPostsRemovalsUrl(workspaceId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiWorkspacesWorkspaceIdFederationStoriesPostsRemovalsQueryKey = (workspaceId: string,) => {
+    return [
+    'api','workspaces',workspaceId,'federation','stories','posts','removals'
+    ] as const;
+    }
+
+
+export const getGetApiWorkspacesWorkspaceIdFederationStoriesPostsRemovalsQueryOptions = <TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals>>, TError = ErrorType<ApiError>>(workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals>>, TError, TData>>, request?: SecondParameter<typeof werkliFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiWorkspacesWorkspaceIdFederationStoriesPostsRemovalsQueryKey(workspaceId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals>>> = ({ signal }) => getApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals(workspaceId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: workspaceId !== null && workspaceId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiWorkspacesWorkspaceIdFederationStoriesPostsRemovalsQueryResult = NonNullable<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals>>>
+export type GetApiWorkspacesWorkspaceIdFederationStoriesPostsRemovalsQueryError = ErrorType<ApiError>
+
+
+export function useGetApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals>>, TError, TData>>, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals>>, TError, TData>>, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiWorkspacesWorkspaceIdFederationStoriesPostsRemovalsQueryOptions(workspaceId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdFederationStoriesPostsRemovalsUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/federation/stories/posts/removals`
+}
+
+export const postApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals = async (workspaceId: string,
+    postApiWorkspacesWorkspaceIdFederationStoriesPostsRemovalsBody: PostApiWorkspacesWorkspaceIdFederationStoriesPostsRemovalsBody, options?: Parameters<typeof werkliFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals200Item[]> => {
+
+  return werkliFetch<PostApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals200Item[]>(getPostApiWorkspacesWorkspaceIdFederationStoriesPostsRemovalsUrl(workspaceId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiWorkspacesWorkspaceIdFederationStoriesPostsRemovalsBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdFederationStoriesPostsRemovalsMutationKey = () => ['postApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals'] as const;
+
+export const getPostApiWorkspacesWorkspaceIdFederationStoriesPostsRemovalsMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals>>, TError,PostApiWorkspacesWorkspaceIdFederationStoriesPostsRemovalsMutationVariables, TContext>, request?: SecondParameter<typeof werkliFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals>>, TError,PostApiWorkspacesWorkspaceIdFederationStoriesPostsRemovalsMutationVariables, TContext> => {
+
+const mutationKey = getPostApiWorkspacesWorkspaceIdFederationStoriesPostsRemovalsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals>>, PostApiWorkspacesWorkspaceIdFederationStoriesPostsRemovalsMutationVariables> = (props) => {
+          const {workspaceId,data} = props ?? {};
+
+          return  postApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals(workspaceId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiWorkspacesWorkspaceIdFederationStoriesPostsRemovalsMutationResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals>>>
+    export type PostApiWorkspacesWorkspaceIdFederationStoriesPostsRemovalsMutationBody = PostApiWorkspacesWorkspaceIdFederationStoriesPostsRemovalsBody
+    export type PostApiWorkspacesWorkspaceIdFederationStoriesPostsRemovalsMutationError = ErrorType<ApiError>
+    export type PostApiWorkspacesWorkspaceIdFederationStoriesPostsRemovalsMutationVariables = {workspaceId: string;data: PostApiWorkspacesWorkspaceIdFederationStoriesPostsRemovalsBody}
+
+    export const usePostApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals>>, TError,PostApiWorkspacesWorkspaceIdFederationStoriesPostsRemovalsMutationVariables, TContext>, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals>>,
+        TError,
+        PostApiWorkspacesWorkspaceIdFederationStoriesPostsRemovalsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiWorkspacesWorkspaceIdFederationStoriesPostsRemovalsMutationOptions(options), queryClient);
+    }
+
+export const getGetApiWorkspacesWorkspaceIdFederationStoriesStoryIdUrl = (workspaceId: string,
+    storyId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/federation/stories/${storyId}`
+}
+
+export const getApiWorkspacesWorkspaceIdFederationStoriesStoryId = async (workspaceId: string,
+    storyId: string, options?: Parameters<typeof werkliFetch>[1]): Promise<GetApiWorkspacesWorkspaceIdFederationStoriesStoryId200> => {
+
+  return werkliFetch<GetApiWorkspacesWorkspaceIdFederationStoriesStoryId200>(getGetApiWorkspacesWorkspaceIdFederationStoriesStoryIdUrl(workspaceId,storyId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiWorkspacesWorkspaceIdFederationStoriesStoryIdQueryKey = (workspaceId: string,
+    storyId: string,) => {
+    return [
+    'api','workspaces',workspaceId,'federation','stories',storyId
+    ] as const;
+    }
+
+
+export const getGetApiWorkspacesWorkspaceIdFederationStoriesStoryIdQueryOptions = <TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesStoryId>>, TError = ErrorType<ApiError>>(workspaceId: string,
+    storyId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesStoryId>>, TError, TData>>, request?: SecondParameter<typeof werkliFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiWorkspacesWorkspaceIdFederationStoriesStoryIdQueryKey(workspaceId,storyId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesStoryId>>> = ({ signal }) => getApiWorkspacesWorkspaceIdFederationStoriesStoryId(workspaceId,storyId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: workspaceId !== null && workspaceId !== undefined && storyId !== null && storyId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesStoryId>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiWorkspacesWorkspaceIdFederationStoriesStoryIdQueryResult = NonNullable<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesStoryId>>>
+export type GetApiWorkspacesWorkspaceIdFederationStoriesStoryIdQueryError = ErrorType<ApiError>
+
+
+export function useGetApiWorkspacesWorkspaceIdFederationStoriesStoryId<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesStoryId>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    storyId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesStoryId>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesStoryId>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesStoryId>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdFederationStoriesStoryId<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesStoryId>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    storyId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesStoryId>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesStoryId>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesStoryId>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdFederationStoriesStoryId<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesStoryId>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    storyId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesStoryId>>, TError, TData>>, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdFederationStoriesStoryId<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesStoryId>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    storyId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationStoriesStoryId>>, TError, TData>>, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiWorkspacesWorkspaceIdFederationStoriesStoryIdQueryOptions(workspaceId,storyId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdFederationStoriesStoryIdUrl = (workspaceId: string,
+    storyId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/federation/stories/${storyId}`
+}
+
+export const postApiWorkspacesWorkspaceIdFederationStoriesStoryId = async (workspaceId: string,
+    storyId: string,
+    postApiWorkspacesWorkspaceIdFederationStoriesStoryIdBody: PostApiWorkspacesWorkspaceIdFederationStoriesStoryIdBody, options?: Parameters<typeof werkliFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdFederationStoriesStoryId200> => {
+
+  return werkliFetch<PostApiWorkspacesWorkspaceIdFederationStoriesStoryId200>(getPostApiWorkspacesWorkspaceIdFederationStoriesStoryIdUrl(workspaceId,storyId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiWorkspacesWorkspaceIdFederationStoriesStoryIdBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdFederationStoriesStoryIdMutationKey = () => ['postApiWorkspacesWorkspaceIdFederationStoriesStoryId'] as const;
+
+export const getPostApiWorkspacesWorkspaceIdFederationStoriesStoryIdMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdFederationStoriesStoryId>>, TError,PostApiWorkspacesWorkspaceIdFederationStoriesStoryIdMutationVariables, TContext>, request?: SecondParameter<typeof werkliFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdFederationStoriesStoryId>>, TError,PostApiWorkspacesWorkspaceIdFederationStoriesStoryIdMutationVariables, TContext> => {
+
+const mutationKey = getPostApiWorkspacesWorkspaceIdFederationStoriesStoryIdMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdFederationStoriesStoryId>>, PostApiWorkspacesWorkspaceIdFederationStoriesStoryIdMutationVariables> = (props) => {
+          const {workspaceId,storyId,data} = props ?? {};
+
+          return  postApiWorkspacesWorkspaceIdFederationStoriesStoryId(workspaceId,storyId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiWorkspacesWorkspaceIdFederationStoriesStoryIdMutationResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdFederationStoriesStoryId>>>
+    export type PostApiWorkspacesWorkspaceIdFederationStoriesStoryIdMutationBody = PostApiWorkspacesWorkspaceIdFederationStoriesStoryIdBody
+    export type PostApiWorkspacesWorkspaceIdFederationStoriesStoryIdMutationError = ErrorType<ApiError>
+    export type PostApiWorkspacesWorkspaceIdFederationStoriesStoryIdMutationVariables = {workspaceId: string;storyId: string;data: PostApiWorkspacesWorkspaceIdFederationStoriesStoryIdBody}
+
+    export const usePostApiWorkspacesWorkspaceIdFederationStoriesStoryId = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdFederationStoriesStoryId>>, TError,PostApiWorkspacesWorkspaceIdFederationStoriesStoryIdMutationVariables, TContext>, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdFederationStoriesStoryId>>,
+        TError,
+        PostApiWorkspacesWorkspaceIdFederationStoriesStoryIdMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiWorkspacesWorkspaceIdFederationStoriesStoryIdMutationOptions(options), queryClient);
+    }
+
+export const getGetApiWorkspacesWorkspaceIdFederationBlocksUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/federation/blocks`
+}
+
+export const getApiWorkspacesWorkspaceIdFederationBlocks = async (workspaceId: string, options?: Parameters<typeof werkliFetch>[1]): Promise<GetApiWorkspacesWorkspaceIdFederationBlocks200> => {
+
+  return werkliFetch<GetApiWorkspacesWorkspaceIdFederationBlocks200>(getGetApiWorkspacesWorkspaceIdFederationBlocksUrl(workspaceId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiWorkspacesWorkspaceIdFederationBlocksQueryKey = (workspaceId: string,) => {
+    return [
+    'api','workspaces',workspaceId,'federation','blocks'
+    ] as const;
+    }
+
+
+export const getGetApiWorkspacesWorkspaceIdFederationBlocksQueryOptions = <TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationBlocks>>, TError = ErrorType<ApiError>>(workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationBlocks>>, TError, TData>>, request?: SecondParameter<typeof werkliFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiWorkspacesWorkspaceIdFederationBlocksQueryKey(workspaceId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationBlocks>>> = ({ signal }) => getApiWorkspacesWorkspaceIdFederationBlocks(workspaceId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: workspaceId !== null && workspaceId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationBlocks>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiWorkspacesWorkspaceIdFederationBlocksQueryResult = NonNullable<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationBlocks>>>
+export type GetApiWorkspacesWorkspaceIdFederationBlocksQueryError = ErrorType<ApiError>
+
+
+export function useGetApiWorkspacesWorkspaceIdFederationBlocks<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationBlocks>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationBlocks>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationBlocks>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationBlocks>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdFederationBlocks<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationBlocks>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationBlocks>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationBlocks>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationBlocks>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdFederationBlocks<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationBlocks>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationBlocks>>, TError, TData>>, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdFederationBlocks<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationBlocks>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationBlocks>>, TError, TData>>, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiWorkspacesWorkspaceIdFederationBlocksQueryOptions(workspaceId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPutApiWorkspacesWorkspaceIdFederationBlocksUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/federation/blocks`
+}
+
+export const putApiWorkspacesWorkspaceIdFederationBlocks = async (workspaceId: string,
+    putApiWorkspacesWorkspaceIdFederationBlocksBody: PutApiWorkspacesWorkspaceIdFederationBlocksBody, options?: Parameters<typeof werkliFetch>[1]): Promise<PutApiWorkspacesWorkspaceIdFederationBlocks200> => {
+
+  return werkliFetch<PutApiWorkspacesWorkspaceIdFederationBlocks200>(getPutApiWorkspacesWorkspaceIdFederationBlocksUrl(workspaceId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(putApiWorkspacesWorkspaceIdFederationBlocksBody)
+  }
+);}
+
+
+
+
+
+export const getPutApiWorkspacesWorkspaceIdFederationBlocksMutationKey = () => ['putApiWorkspacesWorkspaceIdFederationBlocks'] as const;
+
+export const getPutApiWorkspacesWorkspaceIdFederationBlocksMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdFederationBlocks>>, TError,PutApiWorkspacesWorkspaceIdFederationBlocksMutationVariables, TContext>, request?: SecondParameter<typeof werkliFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdFederationBlocks>>, TError,PutApiWorkspacesWorkspaceIdFederationBlocksMutationVariables, TContext> => {
+
+const mutationKey = getPutApiWorkspacesWorkspaceIdFederationBlocksMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdFederationBlocks>>, PutApiWorkspacesWorkspaceIdFederationBlocksMutationVariables> = (props) => {
+          const {workspaceId,data} = props ?? {};
+
+          return  putApiWorkspacesWorkspaceIdFederationBlocks(workspaceId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PutApiWorkspacesWorkspaceIdFederationBlocksMutationResult = NonNullable<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdFederationBlocks>>>
+    export type PutApiWorkspacesWorkspaceIdFederationBlocksMutationBody = PutApiWorkspacesWorkspaceIdFederationBlocksBody
+    export type PutApiWorkspacesWorkspaceIdFederationBlocksMutationError = ErrorType<ApiError>
+    export type PutApiWorkspacesWorkspaceIdFederationBlocksMutationVariables = {workspaceId: string;data: PutApiWorkspacesWorkspaceIdFederationBlocksBody}
+
+    export const usePutApiWorkspacesWorkspaceIdFederationBlocks = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdFederationBlocks>>, TError,PutApiWorkspacesWorkspaceIdFederationBlocksMutationVariables, TContext>, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdFederationBlocks>>,
+        TError,
+        PutApiWorkspacesWorkspaceIdFederationBlocksMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPutApiWorkspacesWorkspaceIdFederationBlocksMutationOptions(options), queryClient);
+    }
+
+export const getGetApiWorkspacesWorkspaceIdFederationPauseUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/federation/pause`
+}
+
+export const getApiWorkspacesWorkspaceIdFederationPause = async (workspaceId: string, options?: Parameters<typeof werkliFetch>[1]): Promise<GetApiWorkspacesWorkspaceIdFederationPause200> => {
+
+  return werkliFetch<GetApiWorkspacesWorkspaceIdFederationPause200>(getGetApiWorkspacesWorkspaceIdFederationPauseUrl(workspaceId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiWorkspacesWorkspaceIdFederationPauseQueryKey = (workspaceId: string,) => {
+    return [
+    'api','workspaces',workspaceId,'federation','pause'
+    ] as const;
+    }
+
+
+export const getGetApiWorkspacesWorkspaceIdFederationPauseQueryOptions = <TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationPause>>, TError = ErrorType<ApiError>>(workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationPause>>, TError, TData>>, request?: SecondParameter<typeof werkliFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiWorkspacesWorkspaceIdFederationPauseQueryKey(workspaceId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationPause>>> = ({ signal }) => getApiWorkspacesWorkspaceIdFederationPause(workspaceId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: workspaceId !== null && workspaceId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationPause>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiWorkspacesWorkspaceIdFederationPauseQueryResult = NonNullable<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationPause>>>
+export type GetApiWorkspacesWorkspaceIdFederationPauseQueryError = ErrorType<ApiError>
+
+
+export function useGetApiWorkspacesWorkspaceIdFederationPause<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationPause>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationPause>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationPause>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationPause>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdFederationPause<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationPause>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationPause>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationPause>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationPause>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdFederationPause<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationPause>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationPause>>, TError, TData>>, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdFederationPause<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationPause>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdFederationPause>>, TError, TData>>, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiWorkspacesWorkspaceIdFederationPauseQueryOptions(workspaceId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPutApiWorkspacesWorkspaceIdFederationPauseUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/federation/pause`
+}
+
+export const putApiWorkspacesWorkspaceIdFederationPause = async (workspaceId: string,
+    putApiWorkspacesWorkspaceIdFederationPauseBody: PutApiWorkspacesWorkspaceIdFederationPauseBody, options?: Parameters<typeof werkliFetch>[1]): Promise<PutApiWorkspacesWorkspaceIdFederationPause200> => {
+
+  return werkliFetch<PutApiWorkspacesWorkspaceIdFederationPause200>(getPutApiWorkspacesWorkspaceIdFederationPauseUrl(workspaceId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(putApiWorkspacesWorkspaceIdFederationPauseBody)
+  }
+);}
+
+
+
+
+
+export const getPutApiWorkspacesWorkspaceIdFederationPauseMutationKey = () => ['putApiWorkspacesWorkspaceIdFederationPause'] as const;
+
+export const getPutApiWorkspacesWorkspaceIdFederationPauseMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdFederationPause>>, TError,PutApiWorkspacesWorkspaceIdFederationPauseMutationVariables, TContext>, request?: SecondParameter<typeof werkliFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdFederationPause>>, TError,PutApiWorkspacesWorkspaceIdFederationPauseMutationVariables, TContext> => {
+
+const mutationKey = getPutApiWorkspacesWorkspaceIdFederationPauseMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdFederationPause>>, PutApiWorkspacesWorkspaceIdFederationPauseMutationVariables> = (props) => {
+          const {workspaceId,data} = props ?? {};
+
+          return  putApiWorkspacesWorkspaceIdFederationPause(workspaceId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PutApiWorkspacesWorkspaceIdFederationPauseMutationResult = NonNullable<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdFederationPause>>>
+    export type PutApiWorkspacesWorkspaceIdFederationPauseMutationBody = PutApiWorkspacesWorkspaceIdFederationPauseBody
+    export type PutApiWorkspacesWorkspaceIdFederationPauseMutationError = ErrorType<ApiError>
+    export type PutApiWorkspacesWorkspaceIdFederationPauseMutationVariables = {workspaceId: string;data: PutApiWorkspacesWorkspaceIdFederationPauseBody}
+
+    export const usePutApiWorkspacesWorkspaceIdFederationPause = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdFederationPause>>, TError,PutApiWorkspacesWorkspaceIdFederationPauseMutationVariables, TContext>, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdFederationPause>>,
+        TError,
+        PutApiWorkspacesWorkspaceIdFederationPauseMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPutApiWorkspacesWorkspaceIdFederationPauseMutationOptions(options), queryClient);
+    }
+
+export const getGetApiAdminFederationBlocksUrl = () => {
+
+
+
+
+  return `/api/admin/federation/blocks`
+}
+
+export const getApiAdminFederationBlocks = async ( options?: Parameters<typeof werkliFetch>[1]): Promise<GetApiAdminFederationBlocks200> => {
+
+  return werkliFetch<GetApiAdminFederationBlocks200>(getGetApiAdminFederationBlocksUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiAdminFederationBlocksQueryKey = () => {
+    return [
+    'api','admin','federation','blocks'
+    ] as const;
+    }
+
+
+export const getGetApiAdminFederationBlocksQueryOptions = <TData = Awaited<ReturnType<typeof getApiAdminFederationBlocks>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminFederationBlocks>>, TError, TData>>, request?: SecondParameter<typeof werkliFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiAdminFederationBlocksQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiAdminFederationBlocks>>> = ({ signal }) => getApiAdminFederationBlocks({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiAdminFederationBlocks>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiAdminFederationBlocksQueryResult = NonNullable<Awaited<ReturnType<typeof getApiAdminFederationBlocks>>>
+export type GetApiAdminFederationBlocksQueryError = ErrorType<ApiError>
+
+
+export function useGetApiAdminFederationBlocks<TData = Awaited<ReturnType<typeof getApiAdminFederationBlocks>>, TError = ErrorType<ApiError>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminFederationBlocks>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAdminFederationBlocks>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAdminFederationBlocks>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAdminFederationBlocks<TData = Awaited<ReturnType<typeof getApiAdminFederationBlocks>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminFederationBlocks>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAdminFederationBlocks>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAdminFederationBlocks>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAdminFederationBlocks<TData = Awaited<ReturnType<typeof getApiAdminFederationBlocks>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminFederationBlocks>>, TError, TData>>, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAdminFederationBlocks<TData = Awaited<ReturnType<typeof getApiAdminFederationBlocks>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminFederationBlocks>>, TError, TData>>, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiAdminFederationBlocksQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPutApiAdminFederationBlocksUrl = () => {
+
+
+
+
+  return `/api/admin/federation/blocks`
+}
+
+export const putApiAdminFederationBlocks = async (putApiAdminFederationBlocksBody: PutApiAdminFederationBlocksBody, options?: Parameters<typeof werkliFetch>[1]): Promise<PutApiAdminFederationBlocks200> => {
+
+  return werkliFetch<PutApiAdminFederationBlocks200>(getPutApiAdminFederationBlocksUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(putApiAdminFederationBlocksBody)
+  }
+);}
+
+
+
+
+
+export const getPutApiAdminFederationBlocksMutationKey = () => ['putApiAdminFederationBlocks'] as const;
+
+export const getPutApiAdminFederationBlocksMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiAdminFederationBlocks>>, TError,PutApiAdminFederationBlocksMutationVariables, TContext>, request?: SecondParameter<typeof werkliFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof putApiAdminFederationBlocks>>, TError,PutApiAdminFederationBlocksMutationVariables, TContext> => {
+
+const mutationKey = getPutApiAdminFederationBlocksMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putApiAdminFederationBlocks>>, PutApiAdminFederationBlocksMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  putApiAdminFederationBlocks(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PutApiAdminFederationBlocksMutationResult = NonNullable<Awaited<ReturnType<typeof putApiAdminFederationBlocks>>>
+    export type PutApiAdminFederationBlocksMutationBody = PutApiAdminFederationBlocksBody
+    export type PutApiAdminFederationBlocksMutationError = ErrorType<ApiError>
+    export type PutApiAdminFederationBlocksMutationVariables = {data: PutApiAdminFederationBlocksBody}
+
+    export const usePutApiAdminFederationBlocks = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiAdminFederationBlocks>>, TError,PutApiAdminFederationBlocksMutationVariables, TContext>, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof putApiAdminFederationBlocks>>,
+        TError,
+        PutApiAdminFederationBlocksMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPutApiAdminFederationBlocksMutationOptions(options), queryClient);
+    }
+
+export const getGetApiAdminFederationPauseUrl = () => {
+
+
+
+
+  return `/api/admin/federation/pause`
+}
+
+export const getApiAdminFederationPause = async ( options?: Parameters<typeof werkliFetch>[1]): Promise<GetApiAdminFederationPause200> => {
+
+  return werkliFetch<GetApiAdminFederationPause200>(getGetApiAdminFederationPauseUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiAdminFederationPauseQueryKey = () => {
+    return [
+    'api','admin','federation','pause'
+    ] as const;
+    }
+
+
+export const getGetApiAdminFederationPauseQueryOptions = <TData = Awaited<ReturnType<typeof getApiAdminFederationPause>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminFederationPause>>, TError, TData>>, request?: SecondParameter<typeof werkliFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiAdminFederationPauseQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiAdminFederationPause>>> = ({ signal }) => getApiAdminFederationPause({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiAdminFederationPause>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiAdminFederationPauseQueryResult = NonNullable<Awaited<ReturnType<typeof getApiAdminFederationPause>>>
+export type GetApiAdminFederationPauseQueryError = ErrorType<ApiError>
+
+
+export function useGetApiAdminFederationPause<TData = Awaited<ReturnType<typeof getApiAdminFederationPause>>, TError = ErrorType<ApiError>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminFederationPause>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAdminFederationPause>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAdminFederationPause>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAdminFederationPause<TData = Awaited<ReturnType<typeof getApiAdminFederationPause>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminFederationPause>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAdminFederationPause>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAdminFederationPause>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAdminFederationPause<TData = Awaited<ReturnType<typeof getApiAdminFederationPause>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminFederationPause>>, TError, TData>>, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAdminFederationPause<TData = Awaited<ReturnType<typeof getApiAdminFederationPause>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminFederationPause>>, TError, TData>>, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiAdminFederationPauseQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPutApiAdminFederationPauseUrl = () => {
+
+
+
+
+  return `/api/admin/federation/pause`
+}
+
+export const putApiAdminFederationPause = async (putApiAdminFederationPauseBody: PutApiAdminFederationPauseBody, options?: Parameters<typeof werkliFetch>[1]): Promise<PutApiAdminFederationPause200> => {
+
+  return werkliFetch<PutApiAdminFederationPause200>(getPutApiAdminFederationPauseUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(putApiAdminFederationPauseBody)
+  }
+);}
+
+
+
+
+
+export const getPutApiAdminFederationPauseMutationKey = () => ['putApiAdminFederationPause'] as const;
+
+export const getPutApiAdminFederationPauseMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiAdminFederationPause>>, TError,PutApiAdminFederationPauseMutationVariables, TContext>, request?: SecondParameter<typeof werkliFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof putApiAdminFederationPause>>, TError,PutApiAdminFederationPauseMutationVariables, TContext> => {
+
+const mutationKey = getPutApiAdminFederationPauseMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putApiAdminFederationPause>>, PutApiAdminFederationPauseMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  putApiAdminFederationPause(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PutApiAdminFederationPauseMutationResult = NonNullable<Awaited<ReturnType<typeof putApiAdminFederationPause>>>
+    export type PutApiAdminFederationPauseMutationBody = PutApiAdminFederationPauseBody
+    export type PutApiAdminFederationPauseMutationError = ErrorType<ApiError>
+    export type PutApiAdminFederationPauseMutationVariables = {data: PutApiAdminFederationPauseBody}
+
+    export const usePutApiAdminFederationPause = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiAdminFederationPause>>, TError,PutApiAdminFederationPauseMutationVariables, TContext>, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof putApiAdminFederationPause>>,
+        TError,
+        PutApiAdminFederationPauseMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPutApiAdminFederationPauseMutationOptions(options), queryClient);
     }
 
 export const getGetApiWorkspacesWorkspaceIdSuggestionsUrl = (workspaceId: string,) => {

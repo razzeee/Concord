@@ -17,6 +17,7 @@ import {
 import { containsSecret } from "./publication-preview.js";
 import { reviewedSuggestionDraft } from "./suggestion-publication.js";
 import { visibleComments } from "./discussions.js";
+import { availableComment } from "@werkli/auth/federation";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   idSchema,
@@ -27,6 +28,7 @@ import {
 import {
   type createDatabase,
   abuseReports,
+  storyComments as comments,
   documentSuggestions as suggestions,
   contextDrafts,
   suggestionPolicies,
@@ -247,9 +249,8 @@ export function registerPublicStories(
   app.post("/api/reports", async (request, reply) => {
     const user = await requireUser(request, reply);
     if (!user) return;
-    const { revision, target, reason, contributor } = submitReportSchema.parse(
-      request.body,
-    );
+    const { revision, target, reason, contributor, commentId } =
+      submitReportSchema.parse(request.body);
     const reported = await db.transaction(async (tx) => {
       const match = eq(revisions.id, revision);
       if (!(await lockPublicationWorkspace(tx, match))) return false;
@@ -262,6 +263,23 @@ export function registerPublicStories(
         .where(and(match, publicStoryVisible()));
       if (!row) return false;
       let targetId = target === "workspace" ? row.workspaceId : revision;
+      if (target === "reply") {
+        if (!commentId) return false;
+        const [comment] = await tx
+          .select({ id: comments.id })
+          .from(comments)
+          .where(
+            and(
+              eq(comments.id, commentId),
+              eq(comments.revision, revision),
+              isNull(comments.authorId),
+              eq(comments.status, "approved"),
+              availableComment(),
+            ),
+          );
+        if (!comment) return false;
+        targetId = comment.id;
+      }
       if (target === "account") {
         const id = row.document.contributorIds[contributor ?? -1];
         if (!id) return false;

@@ -8,6 +8,8 @@ import {
 } from "@werkli/contracts";
 import * as werkli from "@/api/generated/werkli";
 import { SuggestionReviews } from "./suggestion-reviews";
+import { FederationBlocks } from "./federation-blocks";
+import { FederationPause, useFederationPause } from "./federation-pause";
 import { useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -674,8 +676,22 @@ export function WorkspaceSettingsPage({
               key={`preview-${workspaceId}`}
               workspaceId={workspaceId}
             />
-            <FederationSection key={workspaceId} workspaceId={workspaceId} />
+            <FederationSection
+              key={workspaceId}
+              workspaceId={workspaceId}
+              canPause={!!session.data && !session.data.impersonation}
+            />
+            {session.data && !session.data.impersonation && (
+              <SettingsSection
+                title="Fediverse blocks"
+                description="Block a remote actor or an exact domain in this workspace. Only an installation administrator can remove an installation block."
+              >
+                <FederationBlocks key={workspaceId} workspaceId={workspaceId} />
+              </SettingsSection>
+            )}
           </>
+        ) : canSetup ? (
+          <StoryRemovals workspaceId={workspaceId} />
         ) : null}
 
         {!isArchived && workspace?.actions.includes("product.use") ? (
@@ -912,7 +928,14 @@ function SuggestionPolicyField({ workspaceId }: { workspaceId: string }) {
   );
 }
 
-function FederationSection({ workspaceId }: { workspaceId: string }) {
+function FederationSection({
+  workspaceId,
+  canPause,
+}: {
+  workspaceId: string;
+  canPause: boolean;
+}) {
+  const pause = useFederationPause(workspaceId, canPause);
   const identity = werkli.useGetApiWorkspacesWorkspaceIdFederation(
     workspaceId,
     {
@@ -928,6 +951,16 @@ function FederationSection({ workspaceId }: { workspaceId: string }) {
     status.originReady &&
     status.proxyReady &&
     status.publicWorkspace;
+  const stories = werkli.useGetApiWorkspacesWorkspaceIdPublicStories(
+    workspaceId,
+    {
+      query: {
+        enabled: Boolean(ready && status?.handle),
+        gcTime: 0,
+        refetchInterval: 10000,
+      },
+    },
+  );
   return (
     <SettingsSection
       title="Fediverse discovery"
@@ -985,9 +1018,37 @@ function FederationSection({ workspaceId }: { workspaceId: string }) {
             <p>Publish a story or project progress to enable discovery.</p>
           ) : null}
           {status.handle ? (
-            <strong>
-              @{status.handle}@{status.domain}
-            </strong>
+            <>
+              <strong>
+                @{status.handle}@{status.domain}
+              </strong>
+              <div className="flex w-full flex-col gap-1">
+                <p className="font-medium">
+                  Followers: {status.followers.length}
+                </p>
+                {status.followers.length > 0 && (
+                  <ul className="max-h-48 overflow-auto text-xs">
+                    {status.followers.map(({ actor, acceptance }) => (
+                      <li
+                        key={actor}
+                        className="flex flex-wrap justify-between gap-x-3 py-1"
+                      >
+                        <span dir="ltr">{actor}</span>
+                        <span className="text-muted-foreground">
+                          {acceptance === "sent"
+                            ? "Acceptance sent"
+                            : acceptance === "cancelled"
+                              ? "Acceptance cancelled"
+                              : acceptance === "retrying"
+                                ? "Retrying acceptance"
+                                : "Acceptance pending"}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </>
           ) : ready ? (
             <Field>
               <FieldLabel htmlFor="workspace-handle">
@@ -1025,7 +1086,309 @@ function FederationSection({ workspaceId }: { workspaceId: string }) {
           ) : null}
         </form>
       ) : null}
+      {canPause && status?.handle && (
+        <FederationPause workspaceId={workspaceId} query={pause} />
+      )}
+      {ready &&
+      status.handle &&
+      !identity.isError &&
+      (stories.isError || stories.data?.length) ? (
+        <div className="mt-4 flex min-w-0 flex-col items-start gap-3 border-t pt-4 text-sm wrap-anywhere">
+          {stories.isError ? (
+            <RequestErrorAlert error={stories.error} />
+          ) : (
+            stories.data?.map((story) => (
+              <StoryPost
+                key={`${story.revision}-${status.version}`}
+                workspaceId={workspaceId}
+                storyId={story.id}
+                discovery={status.enabled}
+                paused={pause.isError || pause.data?.paused !== false}
+                pauseVersion={pause.data?.version}
+                title={story.title}
+              />
+            ))
+          )}
+        </div>
+      ) : null}
+      {status?.handle &&
+      status.operatorEnabled &&
+      status.originReady &&
+      status.proxyReady &&
+      !identity.isError ? (
+        <StoryRemovals workspaceId={workspaceId} />
+      ) : null}
     </SettingsSection>
+  );
+}
+
+function StoryRemovals({ workspaceId }: { workspaceId: string }) {
+  const history =
+    werkli.useGetApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals(
+      workspaceId,
+      {
+        query: { gcTime: 0, refetchInterval: 10000, retry: false },
+      },
+    );
+  const retry =
+    werkli.usePostApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals({
+      mutation: { gcTime: 0, onSettled: () => history.refetch() },
+    });
+  if (history.error?.code === "federation_disabled") return null;
+  if (history.isError) return <RequestErrorAlert error={history.error} />;
+  if (!history.data?.length) return null;
+  return (
+    <section
+      aria-label="Post removals"
+      className="mt-4 flex min-w-0 flex-col gap-3 border-t pt-4 text-sm wrap-anywhere motion-safe:animate-in motion-safe:fade-in"
+    >
+      <strong>Post removals</strong>
+      <p className="text-muted-foreground">
+        Other servers can keep copies even after they accept a removal request.
+      </p>
+      {history.data.map(({ postId, title, retiredAt, recipients }) => (
+        <div key={postId} className="flex flex-col gap-2">
+          <strong>{title}</strong>
+          <p>
+            <span>Removed locally</span> ·{" "}
+            <time dateTime={retiredAt}>
+              {new Date(retiredAt).toLocaleString()}
+            </time>
+          </p>
+          {!recipients.length ? <p>No known recipients.</p> : null}
+          {recipients.map(({ followId, actor, status }) => (
+            <div
+              key={followId}
+              className="flex flex-wrap items-center justify-between gap-2"
+            >
+              <span dir="ltr">{actor}</span>
+              <span role="status">
+                {status === "accepted"
+                  ? "Request accepted"
+                  : status === "failed"
+                    ? "Request failed"
+                    : "Request pending"}
+              </span>
+              {status === "failed" ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={retry.isPending}
+                  onClick={() =>
+                    retry.mutate({
+                      workspaceId,
+                      data: { action: "retry", postId, followId },
+                    })
+                  }
+                >
+                  Retry request
+                </Button>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      ))}
+      {retry.isError ? <RequestErrorAlert error={retry.error} /> : null}
+    </section>
+  );
+}
+
+function StoryPost({
+  workspaceId,
+  discovery,
+  paused,
+  pauseVersion,
+  storyId,
+  title,
+}: {
+  workspaceId: string;
+  discovery: boolean;
+  paused: boolean;
+  pauseVersion: string | undefined;
+  storyId: string;
+  title: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const client = useQueryClient();
+  const preview = werkli.useGetApiWorkspacesWorkspaceIdFederationStoriesStoryId(
+    workspaceId,
+    storyId,
+    {
+      query: {
+        queryKey: [
+          ...werkli.getGetApiWorkspacesWorkspaceIdFederationStoriesStoryIdQueryKey(
+            workspaceId,
+            storyId,
+          ),
+          pauseVersion,
+        ],
+        enabled: open,
+        gcTime: 0,
+        refetchInterval: 10000,
+        retry: false,
+      },
+    },
+  );
+  const share = werkli.usePostApiWorkspacesWorkspaceIdFederationStoriesStoryId({
+    mutation: { gcTime: 0, onSettled: () => preview.refetch() },
+  });
+  const remove =
+    werkli.usePostApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals({
+      mutation: {
+        gcTime: 0,
+        onSettled: async () => {
+          setConfirmId(null);
+          await Promise.all([
+            preview.refetch(),
+            client.invalidateQueries({
+              queryKey:
+                werkli.getGetApiWorkspacesWorkspaceIdFederationStoriesPostsRemovalsQueryKey(
+                  workspaceId,
+                ),
+            }),
+          ]);
+        },
+      },
+    });
+  const post = preview.data;
+  const confirming = !!confirmId && confirmId === post?.postId;
+  const approval = post?.update?.approval ?? post?.approval;
+  if (!open)
+    return (
+      <Button
+        variant="outline"
+        className="h-auto min-h-9 max-w-full whitespace-normal"
+        onClick={() => setOpen(true)}
+      >
+        {discovery ? "Preview post" : "Check post"} for {title}
+      </Button>
+    );
+  return (
+    <section
+      aria-label={`Fediverse post for ${title}`}
+      className="flex w-full flex-col items-start gap-2 rounded-lg border p-3 motion-safe:animate-in motion-safe:fade-in"
+    >
+      {preview.isError ? (
+        <RequestErrorAlert error={preview.error} />
+      ) : post && !discovery && !post.postId ? (
+        <p>This story has no active post.</p>
+      ) : post ? (
+        <>
+          <p className="text-muted-foreground">
+            {post.handle} ({post.audience})
+          </p>
+          {post.update ? (
+            <p className="text-muted-foreground">Current post</p>
+          ) : null}
+          <strong>{post.title}</strong>
+          <p>{post.summary}</p>
+          <a className="underline underline-offset-4" href={post.permalink}>
+            {post.permalink}
+          </a>
+          {post.delivery ? (
+            <div role="status" className="flex flex-wrap gap-x-4">
+              <span>Pending: {post.delivery.pending}</span>
+              <span>Retrying: {post.delivery.retrying}</span>
+              <span>Sent: {post.delivery.sent}</span>
+              <span>Cancelled: {post.delivery.cancelled}</span>
+            </div>
+          ) : (
+            <p>
+              Current followers will receive this public post. Other servers can
+              keep copies even after you withdraw the story.
+            </p>
+          )}
+          {post.update ? (
+            <div className="flex w-full flex-col gap-2 border-t pt-3 motion-safe:animate-in motion-safe:fade-in">
+              <p className="text-muted-foreground">Update preview</p>
+              <strong>{post.update.title}</strong>
+              <p>{post.update.summary}</p>
+              <a
+                className="underline underline-offset-4"
+                href={post.update.permalink}
+              >
+                {post.update.permalink}
+              </a>
+              <p>
+                This will replace the public post and keep its discussion. Other
+                servers can keep copies of both versions.
+              </p>
+            </div>
+          ) : null}
+        </>
+      ) : (
+        <p role="status">Loading post…</p>
+      )}
+      {share.isError ? <RequestErrorAlert error={share.error} /> : null}
+      {remove.isError ? <RequestErrorAlert error={remove.error} /> : null}
+      {confirming ? (
+        <p>
+          This ends the conversation and asks other servers to remove the post.
+          The story stays public here. Sharing it again starts a new
+          conversation.
+        </p>
+      ) : null}
+      <div className="flex flex-wrap gap-2">
+        {post?.postId && !preview.isError ? (
+          <Button
+            variant={confirming ? "destructive" : "outline"}
+            disabled={share.isPending || remove.isPending || preview.isFetching}
+            onClick={() => {
+              if (confirming)
+                remove.mutate({
+                  workspaceId,
+                  data: { action: "remove", postId: confirmId },
+                });
+              else setConfirmId(post.postId);
+            }}
+          >
+            {remove.isPending
+              ? "Removing…"
+              : confirming
+                ? "Confirm removal"
+                : "Remove post"}
+          </Button>
+        ) : null}
+        {discovery && approval && !confirming && !preview.isError ? (
+          <Button
+            disabled={
+              paused ||
+              share.isPending ||
+              remove.isPending ||
+              preview.isFetching
+            }
+            onClick={() => {
+              share.mutate({
+                workspaceId,
+                storyId,
+                data: { approval },
+              });
+            }}
+          >
+            {post?.update
+              ? share.isPending
+                ? "Updating…"
+                : "Update publicly"
+              : share.isPending
+                ? "Sharing…"
+                : "Share publicly"}
+          </Button>
+        ) : null}
+        <Button
+          variant="outline"
+          disabled={share.isPending || remove.isPending}
+          onClick={() => {
+            share.reset();
+            remove.reset();
+            setConfirmId(null);
+            if (!confirming) setOpen(false);
+          }}
+        >
+          {post?.delivery && !confirming ? "Close" : "Cancel"}
+        </Button>
+      </div>
+    </section>
   );
 }
 

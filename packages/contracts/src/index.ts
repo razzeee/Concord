@@ -1532,7 +1532,174 @@ export const publicProjectSchema = z.object({
   revision: idSchema,
   url: z.string(),
 });
+export const workspaceLookupSchema = z.strictObject({
+  address: z.string().trim().min(1).max(2048),
+});
+export const remoteWorkspaceSchema = z.strictObject({
+  actor: z.string().max(2048),
+  inbox: z.string().max(2048),
+  handle: z.string().max(300),
+  name: z.string().min(1).max(200),
+});
+
+export const changeFollowingSchema = z.strictObject({
+  action: z.enum(["follow", "unfollow", "retry"]),
+  previous: idSchema.nullable(),
+  workspace: remoteWorkspaceSchema,
+});
+const remoteStorySchema = z.object({
+  objectUri: z.string(),
+  title: z.string(),
+  summary: z.string(),
+  permalink: z.string(),
+});
+export type RemoteStory = z.infer<typeof remoteStorySchema>;
+export const withdrawReplySchema = z.strictObject({
+  id: idSchema,
+  source: z.enum(["local", "home"]),
+  retry: z.literal(true).optional(),
+});
+const withdrawals = z
+  .array(
+    z.object({
+      id: idSchema,
+      status: z.enum(["local", "pending", "failed", "sent"]),
+    }),
+  )
+  .optional();
+export const sendRemoteReplySchema = z.strictObject({
+  id: idSchema,
+  followId: idSchema,
+  parent: z.string().url().max(2048),
+  identity: z.string().max(300),
+  audience: z.literal("public"),
+  text: z
+    .string()
+    .trim()
+    .min(1)
+    .max(4000)
+    .refine((text) => !text.includes("\0")),
+  retry: z.boolean().optional(),
+});
+export const remoteReplySchema = z.object({
+  id: idSchema,
+  objectUri: z.string(),
+  parent: z.string().nullable(),
+  author: z.string(),
+  text: z.string(),
+  mentioned: z.boolean(),
+  delivery: z.enum(["queued", "sent", "failed"]).nullable(),
+});
+export const followingSchema = z.array(
+  z.object({
+    id: idSchema,
+    workspace: remoteWorkspaceSchema,
+    stories: z.array(
+      remoteStorySchema.extend({
+        replies: z.array(remoteReplySchema),
+        withdrawals,
+      }),
+    ),
+    status: z.enum(["pending", "accepted", "rejected", "unfollowed"]),
+    delivery: z.enum(["queued", "sent", "failed"]),
+  }),
+);
+const federationBlock = z.object({
+  kind: z.enum(["actor", "domain"]),
+  target: z.string().trim().min(1).max(2048),
+});
+export const federationPauseSchema = z.object({
+  paused: z.boolean(),
+  installationPaused: z.boolean(),
+  version: z.string(),
+  changedBy: z.string().nullable(),
+});
+export const changeFederationPauseSchema = z.strictObject({
+  paused: z.boolean(),
+  previous: z.string().max(73),
+});
+
+export const changeFederationBlockSchema = z.strictObject({
+  ...federationBlock.shape,
+  blocked: z.boolean(),
+  previous: z.number().int().nonnegative(),
+  reason: z.string().trim().min(1).max(500),
+});
+export const federationBlocksSchema = z.object({
+  version: z.number().int().nonnegative(),
+  active: z.array(
+    federationBlock.extend({
+      scope: z.enum(["workspace", "installation"]),
+    }),
+  ),
+  history: z.array(
+    federationBlock.extend({
+      actorId: idSchema.nullable(),
+      name: z.string().nullable(),
+      reason: z.string(),
+      blocked: z.boolean(),
+      at: z.string(),
+    }),
+  ),
+});
+
+export const approveStoryShareSchema = z.strictObject({
+  approval: z.string().length(64),
+});
+export const storyShareSchema = z.object({
+  postId: idSchema.nullable(),
+  actor: z.string(),
+  handle: z.string(),
+  title: z.string(),
+  summary: z.string(),
+  permalink: z.string(),
+  audience: z.literal("Public"),
+  approval: z.string().nullable(),
+  update: approveStoryShareSchema
+    .extend({
+      title: z.string(),
+      summary: z.string(),
+      permalink: z.string(),
+    })
+    .optional(),
+  delivery: z
+    .object({
+      pending: z.number(),
+      retrying: z.number(),
+      sent: z.number(),
+      cancelled: z.number(),
+    })
+    .nullable(),
+});
+export const changeStoryRemovalSchema = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("remove"), postId: idSchema }),
+  z.strictObject({
+    action: z.literal("retry"),
+    postId: idSchema,
+    followId: idSchema,
+  }),
+]);
+export const storyRemovalsSchema = z.array(
+  z.object({
+    postId: idSchema,
+    title: z.string(),
+    retiredAt: z.string(),
+    recipients: z.array(
+      z.object({
+        followId: idSchema,
+        actor: z.string(),
+        status: z.enum(["pending", "failed", "accepted"]),
+      }),
+    ),
+  }),
+);
 export const federationStatusSchema = z.object({
+  followers: z.array(
+    z.object({
+      actor: z.string(),
+      acceptance: z.enum(["pending", "sent", "retrying", "cancelled"]),
+    }),
+  ),
   operatorEnabled: z.boolean(),
   originReady: z.boolean(),
   proxyReady: z.boolean(),
@@ -1546,6 +1713,21 @@ export const changeFederationSchema = z.strictObject({
   handle: z.string().regex(/^[a-z0-9_]{1,30}$/),
   enabled: z.boolean(),
   previous: idSchema.nullable(),
+});
+export const personalIdentitySchema = federationStatusSchema
+  .omit({ publicWorkspace: true, followers: true })
+  .extend({
+    workspaces: z.array(
+      z.object({
+        id: idSchema,
+        name: z.string(),
+        allowed: z.boolean(),
+        available: z.boolean(),
+      }),
+    ),
+  });
+export const changePersonalIdentitySchema = changeFederationSchema.extend({
+  workspaceId: idSchema.optional(),
 });
 
 export const suggestionPolicySchema = z.object({
@@ -1620,13 +1802,19 @@ export const commentPolicySchema = z.enum([
   "review-all",
   "immediate",
 ]);
+const publicAnswerSchema = z.strictObject({
+  identity: z.string(),
+  audience: z.literal("Public"),
+  post: z.string().url(),
+});
 export const postCommentSchema = z.strictObject({
+  publish: publicAnswerSchema.extend({ id: idSchema }).optional(),
   replyTo: idSchema.optional(),
   text: z.string().trim().min(1).max(4000),
 });
 export const commentDecisionSchema = z.union([
   z.strictObject({
-    action: z.literal("policy"),
+    action: z.enum(["policy", "remote-policy"]),
     policy: commentPolicySchema,
   }),
   z.strictObject({ action: z.enum(["approve", "hide"]), commentId: idSchema }),
@@ -1641,6 +1829,7 @@ export const moderateDiscussionSchema = z.strictObject({
 export type CommentDecision = z.infer<typeof commentDecisionSchema>;
 export const storyCommentSchema = z.object({
   id: idSchema,
+  remoteRevision: idSchema.optional(),
   replyTo: idSchema.optional(),
   author: sharedDisplayNameSchema,
   text: z.string(),
@@ -1649,6 +1838,26 @@ export const storyCommentSchema = z.object({
 export const commentStatusSchema = z.enum(["pending", "approved", "hidden"]);
 export type CommentStatus = z.infer<typeof commentStatusSchema>;
 export const discussionSchema = z.object({
+  withdrawals,
+  publicSend: publicAnswerSchema
+    .extend({ parents: idSchema.array() })
+    .optional(),
+  outgoing: z
+    .array(
+      z.object({
+        id: idSchema,
+        text: z.string(),
+        status: z.enum([
+          "review",
+          "pending",
+          "retrying",
+          "sent",
+          "published",
+          "cancelled",
+        ]),
+      }),
+    )
+    .optional(),
   title: z.string(),
   policy: commentPolicySchema,
   locked: z.boolean(),
@@ -1657,10 +1866,11 @@ export const discussionSchema = z.object({
   moderation: z
     .object({
       version: idSchema.nullable(),
+      remotePolicy: commentPolicySchema.optional(),
       blockedAuthors: z.array(z.object({ id: idSchema, name: z.string() })),
       queue: z.array(
         storyCommentSchema.extend({
-          authorId: idSchema,
+          authorId: idSchema.nullable(),
           status: commentStatusSchema,
         }),
       ),

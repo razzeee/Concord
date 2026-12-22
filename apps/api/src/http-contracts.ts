@@ -338,6 +338,33 @@ export const publicContracts: Record<string, HttpContract> = {
   "GET /api/agentsview/access": read(object({ workspaceId: c.idSchema })),
   "POST /api/session/impersonation/stop": response(200, c.sessionSchema),
   "GET /api/account/theme": read(c.accountThemeSchema),
+  "GET /api/account/federation": read(c.personalIdentitySchema),
+  "POST /api/account/federation/following": response(
+    200,
+    c.remoteWorkspaceSchema,
+    c.workspaceLookupSchema,
+  ),
+  "GET /api/account/federation/following": read(c.followingSchema),
+  "POST /api/account/federation/withdraw": response(
+    204,
+    z.null(),
+    c.withdrawReplySchema,
+  ),
+  "POST /api/account/federation/replies": response(
+    200,
+    object({ id: c.idSchema }),
+    c.sendRemoteReplySchema,
+  ),
+  "PUT /api/account/federation/following": response(
+    200,
+    c.followingSchema,
+    c.changeFollowingSchema,
+  ),
+  "PUT /api/account/federation": response(
+    200,
+    c.personalIdentitySchema,
+    c.changePersonalIdentitySchema,
+  ),
   "GET /api/account/diff-preferences": read(c.diffPreferencesSchema),
   "PATCH /api/account/diff-preferences": response(
     200,
@@ -493,6 +520,18 @@ export const publicContracts: Record<string, HttpContract> = {
     c.moderateDiscussionSchema,
   ),
   "POST /api/reports": response(204, z.null(), c.submitReportSchema),
+  "GET /api/admin/federation/pause": read(c.federationPauseSchema),
+  "PUT /api/admin/federation/pause": response(
+    200,
+    c.federationPauseSchema,
+    c.changeFederationPauseSchema,
+  ),
+  "GET /api/admin/federation/blocks": read(c.federationBlocksSchema),
+  "PUT /api/admin/federation/blocks": response(
+    200,
+    c.federationBlocksSchema,
+    c.changeFederationBlockSchema,
+  ),
   "GET /api/admin/reports": read(z.array(c.abuseReportSchema)),
   "GET /api/admin/suspensions": read(z.array(c.moderationScopeSchema)),
   "POST /api/admin/suspensions": response(
@@ -768,7 +807,31 @@ export const workspaceContracts: Record<string, HttpContract> = {
   ),
   "DELETE /public-project/:revision": noContent,
   "GET /public-stories": read(z.array(c.publicStorySchema)),
+  "GET /federation/pause": read(c.federationPauseSchema),
+  "PUT /federation/pause": response(
+    200,
+    c.federationPauseSchema,
+    c.changeFederationPauseSchema,
+  ),
+  "GET /federation/blocks": read(c.federationBlocksSchema),
+  "PUT /federation/blocks": response(
+    200,
+    c.federationBlocksSchema,
+    c.changeFederationBlockSchema,
+  ),
   "GET /federation": read(c.federationStatusSchema),
+  "GET /federation/stories/posts/removals": read(c.storyRemovalsSchema),
+  "POST /federation/stories/posts/removals": response(
+    200,
+    c.storyRemovalsSchema,
+    c.changeStoryRemovalSchema,
+  ),
+  "GET /federation/stories/:storyId": read(c.storyShareSchema),
+  "POST /federation/stories/:storyId": response(
+    200,
+    c.storyShareSchema,
+    c.approveStoryShareSchema,
+  ),
   "PUT /federation": response(
     200,
     c.federationStatusSchema,

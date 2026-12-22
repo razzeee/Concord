@@ -37,12 +37,13 @@ and upgrades default to off. Before enabling discovery on a self-hosted site:
    docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(docker compose ps -q web)"
    ```
 
-3. Keep `WERKLI_FEDERATION=off` and recreate the API to apply the origin and
-   proxy settings. A restart keeps the old environment. Reload Nginx so it
-   resolves the new API address.
+3. Keep `WERKLI_FEDERATION=off`. Recreate the API and worker together so both
+   use the same `WEB_ORIGIN` and `WERKLI_FEDERATION`. The API also reads the
+   trusted proxy address. A restart keeps the old environment. Reload Nginx
+   so it resolves the new API address.
 
    ```sh
-   docker compose up -d --wait --no-deps --force-recreate api
+   docker compose up -d --wait --no-deps --force-recreate api worker
    docker compose exec -T web nginx -s reload
    ```
 
@@ -50,7 +51,7 @@ and upgrades default to off. Before enabling discovery on a self-hosted site:
    administrator. Check the HTTPS origin and trusted proxy under Fediverse
    discovery. A failed check blocks activation. Only after both checks pass,
    set `WERKLI_FEDERATION=self-hosted` and repeat both commands in step 3
-   with discovery enabled.
+   to recreate the API and worker and reload Nginx.
 5. Have a maintainer choose a permanent handle in a Public workspace and
    enable discovery. From outside the proxy, request
    `/.well-known/webfinger?resource=acct:roads@example.org` with the actual
@@ -228,8 +229,10 @@ docker compose up -d --wait runner api web
 ```
 
 If the site uses discovery, keep ingress blocked and repeat steps 2 through 4
-of [Workspace discovery](#workspace-discovery) after `web` starts. An upgrade
-or rollback can change its IP address. Verify an existing handle as in step 5
+of [Workspace discovery](#workspace-discovery) after `web` starts. Omit
+`worker` from both runs of the Compose command until reconciliation and
+readiness checks are complete. An upgrade or rollback can change the IP
+address of `web`. Verify an existing handle as in step 5
 through the isolated proxy.
 
 ```sh

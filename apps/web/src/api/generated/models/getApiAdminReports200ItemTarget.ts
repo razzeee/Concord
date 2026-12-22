@@ -12,4 +12,5 @@ export const GetApiAdminReports200ItemTarget = {
   account: 'account',
   workspace: 'workspace',
   contribution: 'contribution',
+  reply: 'reply',
 } as const;

@@ -8,11 +8,11 @@
 
 **Classification:** local-acceptance
 
-**Status:** ready-for-agent
+**Status:** completed
 
 Follow the [local acceptance requirements](../spec.md#local-acceptance). Test observable behavior through the API and worker with disposable PostgreSQL and a controlled peer. Cover changed views in Playwright on desktop and narrow screens.
 
-- [ ] Interrupt the worker before and after peer receipt during an update and a nested reply. Restart and verify stable activity IDs, one visible result and actionable status for any failed delivery.
-- [ ] Pause or transfer a workspace, revoke consent and block a sender while work is pending. Recheck authority before retry. Verify no former grant, skipped send or blocked reply becomes active after resume.
-- [ ] Withdraw during a pause and outage. Verify removal requests still run after recovery, stale updates and late replies stay rejected and approved resharing opens a clean conversation.
-- [ ] Exercise the combined journey in independent browser sessions and check existing local discussion, follows and anonymous revision access for regressions.
+- [x] Interrupt the worker before and after peer receipt during an update and a nested reply. Restart and verify stable activity IDs, one visible result and actionable status for any failed delivery.
+- [x] Pause or transfer a workspace, revoke consent and block a sender while work is pending. Recheck authority before retry. Verify no former grant, skipped send or blocked reply becomes active after resume.
+- [x] Withdraw during a pause and outage. Verify removal requests still run after recovery, stale updates and late replies stay rejected and approved resharing opens a clean conversation.
+- [x] Exercise the combined journey in independent browser sessions and check existing local discussion, follows and anonymous revision access for regressions.

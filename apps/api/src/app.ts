@@ -1,4 +1,5 @@
 import { registerAccountPreferenceRoutes } from "./account-preferences.js";
+import { approveStoryPost } from "./approve-story-post.js";
 import { registerDiscussions } from "./discussions.js";
 import { verifyPublishedGaps } from "./gap-verification.js";
 import { deliveryGapAccess } from "./delivery-gap-access.js";
@@ -14,10 +15,40 @@ import {
   federationSettings,
   registerDiscovery,
   reserveSigningKey,
-  workspaceIsPublic,
 } from "./federation.js";
-import { changeFederationSchema } from "@werkli/contracts";
-import { federationHandles } from "@werkli/database";
+import { visibleProject, workspaceIsPublic } from "@werkli/auth/federation";
+import {
+  changeFederationSchema,
+  approveStoryShareSchema,
+  changeStoryRemovalSchema,
+  changeFederationBlockSchema,
+  changeFederationPauseSchema,
+  changePersonalIdentitySchema,
+  workspaceLookupSchema,
+  changeFollowingSchema,
+  sendRemoteReplySchema,
+  withdrawReplySchema,
+} from "@werkli/contracts";
+import {
+  blockStatus,
+  blockTarget,
+  changeBlock,
+  peerBlocked,
+} from "./federation-blocks.js";
+import { changePause, pauseStatus } from "./federation-pause.js";
+import {
+  federationHandles,
+  federatedStories,
+  storyDeliveries,
+  federationConsents,
+  remoteWorkspaceFollows as follows,
+  remoteStories,
+  remoteReplies,
+  workspaceFollows,
+} from "@werkli/database";
+import { resolveWorkspace } from "./remote-workspaces.js";
+import { queueReply, thread as homeThread } from "./home-replies.js";
+import { withdrawReply } from "./withdraw-reply.js";
 import { visibleWorkspaceAnalysisSessions } from "./analysis-session-visibility.js";
 import { generateModelText } from "@werkli/agents/pi-durable";
 import { contracts, discoverCatalog } from "./remote-catalog.js";
@@ -31,11 +62,8 @@ import {
   reviewedSuggestionDraft,
   suggestionRetryRequestId,
 } from "./suggestion-publication.js";
-import {
-  projectSummary,
-  registerPublicProjects,
-  visibleProject,
-} from "./public-projects.js";
+import { projectSummary, registerPublicProjects } from "./public-projects.js";
+import { publicStoryRevisionPath } from "./public-pages.js";
 import {
   registerPublicStories,
   summary as publicStorySummary,
@@ -441,7 +469,7 @@ export type AppOptions = {
   commandArtifacts?: CommandArtifactStore | undefined;
   browserRunnerReady?: () => Promise<boolean>;
   webOrigin: string;
-  federation?: { enabled: boolean; trustedProxy: string | undefined };
+  federation?: Parameters<typeof federationSettings>[1];
   publicApiUrl?: string;
   provisioningEnabled?: boolean;
   allowDeterministicFallback?: boolean;
@@ -789,10 +817,14 @@ export async function createApp(options: AppOptions) {
       const isRead = method === "GET" || method === "HEAD";
       return (
         routeUrl === "/api/reports" ||
+        routeUrl.startsWith("/api/account/federation") ||
         routeUrl.startsWith("/api/account/suggestions/") ||
         routeUrl.startsWith("/api/discussions/") ||
         (!isRead && routeUrl.startsWith("/api/account/")) ||
         routeUrl.endsWith("/git-forge/personal") ||
+        routeUrl.endsWith("/federation/blocks") ||
+        routeUrl.endsWith("/federation/pause") ||
+        routeUrl.includes("/federation/stories/") ||
         (!isRead && routeUrl.endsWith("/federation")) ||
         routeUrl.endsWith("/schedules/:scheduleId/webhook") ||
         (!isRead &&
@@ -846,9 +878,13 @@ export async function createApp(options: AppOptions) {
 
     app.setErrorHandler((error, request, reply) => {
       const privateParticipation =
+        request.routeOptions.url?.endsWith("/federation/blocks") ||
+        request.routeOptions.url?.endsWith("/federation/pause") ||
+        request.routeOptions.url?.includes("/federation/stories/") ||
+        request.routeOptions.url?.startsWith("/api/account/federation") ||
         request.routeOptions.url ===
           "/api/workspaces/:workspaceId/federation" ||
-        request.routeOptions.url === "/api/federation/actors/:identifier" ||
+        request.routeOptions.url?.startsWith("/api/federation/actors/") ||
         request.routeOptions.url === "/.well-known/webfinger" ||
         request.routeOptions.url === "/api/reports" ||
         request.routeOptions.url?.startsWith("/api/discussions/") ||
@@ -3759,6 +3795,18 @@ export async function createApp(options: AppOptions) {
             "Open Settings in each personal workspace and select Delete workspace under Workspace lifecycle. Include archived workspaces.",
           );
         await revokeUserSessions(tx, user.id);
+        await tx
+          .delete(federationConsents)
+          .where(eq(federationConsents.userId, user.id));
+        await tx
+          .update(federationHandles)
+          .set({
+            enabled: false,
+            userId: null,
+            signingKeyEncrypted: "",
+            version: randomUUID(),
+          })
+          .where(eq(federationHandles.userId, user.id));
         await revokeWorkspaceAccess(tx, null, user.id, user.id);
         await tx.execute(
           sql`delete from workspace_invitations where invited_by=${user.id} or user_id=${user.id}`,
@@ -4254,6 +4302,12 @@ export async function createApp(options: AppOptions) {
                   eq(organizationMemberships.userId, target.id),
                 ),
               );
+            await tx.execute(sql`
+              delete from federation_consents c using workspace_owners o
+              where c.workspace_id=o.workspace_id and o.organization_id=${organizationId}
+                and c.user_id=${target.id} and not exists (
+                  select from workspace_memberships m where m.workspace_id=c.workspace_id and m.user_id=c.user_id
+                )`);
           }
           await recordAudit(tx, {
             workspaceId: null,
@@ -6093,6 +6147,14 @@ export async function createApp(options: AppOptions) {
               ),
             );
           await revokeWorkspaceAccess(tx, workspaceId, memberId, user.id);
+          await tx
+            .delete(federationConsents)
+            .where(
+              and(
+                eq(federationConsents.workspaceId, workspaceId),
+                eq(federationConsents.userId, memberId),
+              ),
+            );
           await recordAudit(tx, {
             workspaceId,
             actorId: user.id,
@@ -7415,9 +7477,847 @@ export async function createApp(options: AppOptions) {
     const federationPath = "/api/workspaces/:workspaceId/federation";
     const settings = federationSettings(options.webOrigin, options.federation);
     if (settings.operatorEnabled && settings.originReady)
-      registerDiscovery(app, db, settings, options.repositoryEncryptionKey);
+      await registerDiscovery(
+        app,
+        db,
+        settings,
+        options.repositoryEncryptionKey,
+      );
+    const followingPath = "/api/account/federation/following";
+    app.post("/api/account/federation/withdraw", async (request, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const input = withdrawReplySchema.parse(request.body);
+      const status = await db.transaction(async (tx) => {
+        await lockAccount(tx, request, user.id);
+        return withdrawReply(tx, user.id, input);
+      });
+      return reply.code(status).send();
+    });
+    app.post(
+      "/api/account/federation/replies",
+      { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } },
+      async (request, reply) => {
+        reply.header("Cache-Control", "private, no-store");
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const input = sendRemoteReplySchema.parse(request.body);
+        const status =
+          settings.operatorEnabled &&
+          settings.originReady &&
+          settings.trusted(request)
+            ? await db.transaction(async (tx) => {
+                await lockAccount(tx, request, user.id);
+                if ((await pauseStatus(tx, null)).paused)
+                  throw new HttpError(
+                    403,
+                    "federation_paused",
+                    "Federation is paused.",
+                  );
+                return queueReply(tx, user.id, settings.origin, input);
+              })
+            : 403;
+        if (status !== 200)
+          throw new HttpError(
+            status,
+            "reply_unavailable",
+            "Check your personal identity and refresh the discussion.",
+          );
+        return { id: input.id };
+      },
+    );
+    app.get(followingPath, following);
+    app.put(
+      followingPath,
+      { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } },
+      following,
+    );
+    app.post(
+      followingPath,
+      { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } },
+      following,
+    );
+    async function following(request: FastifyRequest, reply: FastifyReply) {
+      reply.header("Cache-Control", "private, no-store");
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const mine = and(eq(follows.userId, user.id), eq(follows.current, true));
+      const list = (source: SqlExecutor) =>
+        source
+          .select({
+            id: follows.id,
+            workspace: {
+              actor: follows.actor,
+              inbox: follows.inbox,
+              name: follows.name,
+              handle: follows.handle,
+            },
+            status: follows.status,
+            delivery: follows.delivery,
+            stories: sql`coalesce((select jsonb_agg(${remoteStories.story} || ${homeThread} order by ${remoteStories.version} desc, ${remoteStories.objectUri})
+              from ${remoteStories}
+              where ${remoteStories.followId} = ${follows.id}
+                and ${remoteStories.userId} = ${user.id}
+                and ${remoteStories.story} is not null), '[]'::jsonb)`,
+          })
+          .from(follows)
+          .where(mine)
+          .orderBy(follows.handle);
+      if (request.method === "GET" || request.method === "HEAD")
+        return list(db);
+      const owner = eq(federationHandles.userId, user.id);
+      const [identity] = await db
+        .select({
+          enabled: federationHandles.enabled,
+          origin: federationHandles.origin,
+        })
+        .from(federationHandles)
+        .where(owner);
+      if (
+        !identity?.enabled ||
+        identity.origin !== settings.origin ||
+        !settings.operatorEnabled ||
+        !settings.originReady ||
+        !settings.trusted(request)
+      )
+        throw new HttpError(
+          403,
+          "identity_disabled",
+          "Enable your personal identity to follow workspaces.",
+        );
+      const paused = new HttpError(
+        403,
+        "federation_paused",
+        "Federation is paused.",
+      );
+      const lookup = async (address: string) => {
+        if (
+          await db.transaction(
+            async (tx) => (await pauseStatus(tx, null)).paused,
+          )
+        )
+          throw paused;
+        return resolveWorkspace(db, settings, address).catch(() => {
+          throw new HttpError(
+            400,
+            "invalid_workspace",
+            "Could not verify this workspace. Check the handle or actor URL.",
+          );
+        });
+      };
+      if (request.method === "POST")
+        return lookup(workspaceLookupSchema.parse(request.body).address);
+      const { workspace, previous, action } = changeFollowingSchema.parse(
+        request.body,
+      );
+      const stale = new HttpError(
+        409,
+        "following_changed",
+        "Check the workspace and your current follow status.",
+      );
+      if (action === "follow") {
+        const verified = await lookup(workspace.actor);
+        if (
+          verified.handle !== workspace.handle ||
+          verified.name !== workspace.name ||
+          verified.inbox !== workspace.inbox
+        )
+          throw stale;
+      }
+      return db.transaction(async (tx) => {
+        await lockAccount(tx, request, user.id);
+        const [active] = await tx
+          .select({ enabled: federationHandles.enabled })
+          .from(federationHandles)
+          .where(and(owner, eq(federationHandles.origin, settings.origin)))
+          .for("update");
+        if (!active?.enabled) throw stale;
+        const stopped = (await pauseStatus(tx, null)).paused;
+        await tx.execute(
+          sql`select pg_advisory_xact_lock_shared(hashtext('federation_blocks'))`,
+        );
+        const [row] = await tx
+          .select()
+          .from(follows)
+          .where(and(mine, eq(follows.actor, workspace.actor)))
+          .for("update");
+        if ((row?.id ?? null) !== previous) throw stale;
+        if (
+          stopped &&
+          (action === "follow" ||
+            (action === "retry" && row?.status !== "unfollowed"))
+        )
+          throw paused;
+        let targetId = row?.id;
+        if (
+          action !== "unfollow" &&
+          (await peerBlocked(tx, null, workspace.actor))
+        )
+          throw stale;
+        if (action === "follow") {
+          if (row) {
+            if (
+              row.status !== "rejected" &&
+              (row.status !== "unfollowed" || row.delivery !== "sent")
+            )
+              throw stale;
+            await tx
+              .update(follows)
+              .set({ current: false })
+              .where(eq(follows.id, row.id));
+          }
+          const [created] = await tx
+            .insert(follows)
+            .values({ ...workspace, userId: user.id })
+            .returning({ id: follows.id });
+          targetId = created!.id;
+        } else {
+          if (
+            !row ||
+            (action === "retry"
+              ? row.delivery !== "failed"
+              : row.status === "unfollowed" || row.status === "rejected")
+          )
+            throw stale;
+          const unsent =
+            action === "unfollow" &&
+            row.status === "pending" &&
+            row.attempt === null;
+          await tx
+            .update(follows)
+            .set({
+              status: action === "unfollow" ? "unfollowed" : row.status,
+              delivery: unsent ? "sent" : "queued",
+              availableAt: new Date(),
+              changedAt: new Date(),
+              attempt: row.attempt ? randomUUID() : null,
+            })
+            .where(eq(follows.id, row.id));
+        }
+        await recordAudit(tx, {
+          workspaceId: null,
+          actorId: user.id,
+          action: `remote_workspace.${action}`,
+          targetType: "remote_workspace_follow",
+          targetId: targetId!,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: { actor: workspace.actor },
+        });
+        return list(tx);
+      });
+    }
+    app.get("/api/account/federation", personalIdentity);
+    app.put("/api/account/federation", personalIdentity);
+    async function personalIdentity(
+      request: FastifyRequest,
+      reply: FastifyReply,
+    ) {
+      reply.header("Cache-Control", "private, no-store");
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const change =
+        request.method === "PUT"
+          ? changePersonalIdentitySchema.parse(request.body)
+          : null;
+      return db.transaction(async (tx) => {
+        await lockAccount(tx, request, user.id);
+        const fields = {
+          handle: federationHandles.handle,
+          enabled: federationHandles.enabled,
+          version: federationHandles.version,
+          origin: federationHandles.origin,
+          actor: federationHandles.personalActorId,
+        };
+        const owner = eq(federationHandles.userId, user.id);
+        let [identity] = await tx
+          .select(fields)
+          .from(federationHandles)
+          .where(owner)
+          .for(change ? "update" : "share");
+        const originReady =
+          settings.originReady &&
+          (!identity || identity.origin === settings.origin);
+        const proxyReady = settings.trusted(request);
+        if (change) {
+          if (
+            change.enabled &&
+            (!settings.operatorEnabled || !originReady || !proxyReady)
+          )
+            throw new HttpError(
+              403,
+              "federation_disabled",
+              "Federation is unavailable.",
+            );
+          if (
+            change.previous !== (identity?.version ?? null) ||
+            (identity && identity.handle !== change.handle) ||
+            (change.workspaceId
+              ? !identity?.enabled
+              : change.enabled === (identity?.enabled ?? false))
+          )
+            throw new HttpError(
+              409,
+              "identity_changed",
+              "Check your current personal identity.",
+            );
+          const actor = identity?.actor ?? randomUUID();
+          const workspaceId = change.workspaceId?.toLowerCase();
+          if (workspaceId) {
+            if (change.enabled) {
+              const access = await authorizeWorkspace(
+                tx,
+                user.id,
+                workspaceId,
+                "workspace.view",
+                { indexedRead: true, forShare: true },
+              );
+              const [workspace] = await tx
+                .select({ enabled: federationHandles.enabled })
+                .from(federationHandles)
+                .where(
+                  and(
+                    eq(federationHandles.workspaceId, workspaceId),
+                    eq(federationHandles.origin, settings.origin),
+                  ),
+                )
+                .for("share");
+              if (
+                !access.capabilities.includes("product") ||
+                access.archived ||
+                !workspace?.enabled ||
+                !(await workspaceIsPublic(tx, workspaceId))
+              )
+                throw new HttpError(
+                  403,
+                  "federation_disabled",
+                  "Federation is unavailable in this workspace.",
+                );
+            }
+            const [grant] = change.enabled
+              ? await tx
+                  .insert(federationConsents)
+                  .values({ userId: user.id, workspaceId })
+                  .onConflictDoNothing()
+                  .returning()
+              : await tx
+                  .delete(federationConsents)
+                  .where(
+                    and(
+                      eq(federationConsents.userId, user.id),
+                      eq(federationConsents.workspaceId, workspaceId),
+                    ),
+                  )
+                  .returning();
+            if (!grant)
+              throw new HttpError(
+                409,
+                "consent_changed",
+                "Check your current workspace choices.",
+              );
+          } else if (!change.enabled) {
+            await tx
+              .update(remoteReplies)
+              .set({ delivery: "failed" })
+              .where(
+                and(
+                  eq(remoteReplies.delivery, "queued"),
+                  inArray(
+                    remoteReplies.followId,
+                    tx
+                      .select({ id: follows.id })
+                      .from(follows)
+                      .where(eq(follows.userId, user.id)),
+                  ),
+                ),
+              );
+            await tx
+              .update(follows)
+              .set({ delivery: "failed" })
+              .where(
+                and(
+                  eq(follows.userId, user.id),
+                  eq(follows.delivery, "queued"),
+                ),
+              );
+            await tx
+              .delete(federationConsents)
+              .where(eq(federationConsents.userId, user.id));
+          }
+          [identity] = identity
+            ? await tx
+                .update(federationHandles)
+                .set({
+                  enabled: workspaceId ? true : change.enabled,
+                  version: randomUUID(),
+                })
+                .where(owner)
+                .returning(fields)
+            : await tx
+                .insert(federationHandles)
+                .values({
+                  userId: user.id,
+                  personalActorId: actor,
+                  handle: change.handle,
+                  origin: settings.origin,
+                  enabled: true,
+                  signingKeyEncrypted: await reserveSigningKey(
+                    options.repositoryEncryptionKey,
+                    `person-${actor}`,
+                  ),
+                })
+                .onConflictDoNothing()
+                .returning(fields);
+          if (!identity)
+            throw new HttpError(
+              409,
+              "reserved_handle",
+              "That handle is reserved.",
+            );
+          await recordAudit(tx, {
+            workspaceId: null,
+            actorId: user.id,
+            action: workspaceId
+              ? change.enabled
+                ? "personal_identity.allowed"
+                : "personal_identity.revoked"
+              : change.enabled
+                ? "personal_identity.enabled"
+                : "personal_identity.disabled",
+            metadata: workspaceId ? { workspaceId } : {},
+            targetType: "personal_identity",
+            targetId: actor,
+            requestId: request.id,
+            outcome: "succeeded",
+          });
+        }
+        const choices = identity?.enabled
+          ? await tx.execute<{
+              id: string;
+              name: string;
+              allowed: boolean;
+              available: boolean;
+            }>(sql`
+          select w.id, w.name, c.grant_id is not null as allowed,
+            (h.enabled and h.origin=${settings.origin} and w.archived_at is null and 'product'=any(w.capabilities)) as available
+          from workspaces w join federation_handles h on h.workspace_id=w.id
+          left join federation_consents c on c.workspace_id=w.id and c.user_id=${user.id}
+          where (h.enabled or c.grant_id is not null) and ${workspaceAvailable(sql`w.id`)}
+          and (exists (select from workspace_memberships m where m.workspace_id=w.id and m.user_id=${user.id})
+            or exists (select from workspace_owners o join organization_memberships m using (organization_id)
+              where o.workspace_id=w.id and m.user_id=${user.id}))
+          order by w.name,w.id`)
+          : null;
+        return {
+          workspaces: choices?.rows ?? [],
+          enabled: identity?.enabled ?? false,
+          handle: identity?.handle ?? null,
+          version: identity?.version ?? null,
+          operatorEnabled: settings.operatorEnabled,
+          originReady,
+          proxyReady,
+          domain: identity ? new URL(identity.origin).host : settings.domain,
+        };
+      });
+    }
     app.get(federationPath, federationStatus);
+    const removalsPath = `${federationPath}/stories/posts/removals`;
+    app.get(removalsPath, storyRemovals);
+    app.post(removalsPath, storyRemovals);
+    async function storyRemovals(request: FastifyRequest, reply: FastifyReply) {
+      reply.header("Cache-Control", "private, no-store");
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const workspaceId = idSchema.parse(
+        (request.params as { workspaceId: string }).workspaceId,
+      );
+      const change =
+        request.method === "POST"
+          ? changeStoryRemovalSchema.parse(request.body)
+          : null;
+      return db.transaction(async (tx) => {
+        if (change)
+          await tx
+            .select({ id: workspaces.id })
+            .from(workspaces)
+            .where(eq(workspaces.id, workspaceId))
+            .for("update");
+        const access = await authorizeWorkspace(
+          tx,
+          user.id,
+          workspaceId,
+          "workspace.setup",
+          { indexedRead: true, forShare: !!change, allowArchived: true },
+        );
+        if (
+          (change?.action === "remove" &&
+            !access.capabilities.includes("product")) ||
+          !settings.operatorEnabled ||
+          !settings.originReady ||
+          !settings.trusted(request)
+        )
+          throw new HttpError(
+            403,
+            "federation_disabled",
+            "Federation is unavailable.",
+          );
+        const scope = and(
+          eq(publications.workspaceId, workspaceId),
+          eq(
+            federatedStories.actor,
+            `${settings.origin}/api/federation/actors/${workspaceId}`,
+          ),
+        );
+        if (change) {
+          const [post] = await tx
+            .select({
+              id: federatedStories.id,
+              retiredAt: federatedStories.retiredAt,
+            })
+            .from(federatedStories)
+            .innerJoin(
+              publications,
+              eq(publications.id, federatedStories.revision),
+            )
+            .where(and(scope, eq(federatedStories.id, change.postId)))
+            .for("update");
+          const conflict = new HttpError(
+            409,
+            "story_changed",
+            "Check the latest sharing status.",
+          );
+          if (!post) throw conflict;
+          if (change.action === "remove") {
+            if (post.retiredAt) throw conflict;
+            await retirePosts(tx, eq(federatedStories.id, post.id));
+          } else {
+            const [retry] = await tx
+              .update(storyDeliveries)
+              .set({ removal: "pending" })
+              .where(
+                and(
+                  eq(storyDeliveries.postId, post.id),
+                  eq(storyDeliveries.followId, change.followId),
+                  eq(storyDeliveries.removal, "failed"),
+                ),
+              )
+              .returning({ id: storyDeliveries.followId });
+            if (!retry) throw conflict;
+          }
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            requestId: request.id,
+            action:
+              change.action === "remove"
+                ? "federation.story_removed"
+                : "federation.removal_retried",
+            targetType: "federated_story",
+            targetId: post.id,
+            outcome: "succeeded",
+            metadata:
+              change.action === "retry" ? { followId: change.followId } : {},
+          });
+        }
+        return tx
+          .select({
+            postId: federatedStories.id,
+            title: federatedStories.title,
+            retiredAt: sql`to_json(${federatedStories.retiredAt})`,
+            recipients: sql`coalesce(json_agg(json_build_object(
+            'followId', ${workspaceFollows.id}, 'actor', ${workspaceFollows.actor}, 'status', ${storyDeliveries.removal}
+          ) order by ${workspaceFollows.actor}) filter (where ${storyDeliveries.removal} is not null), '[]'::json)`,
+          })
+          .from(federatedStories)
+          .innerJoin(
+            publications,
+            eq(publications.id, federatedStories.revision),
+          )
+          .leftJoin(
+            storyDeliveries,
+            eq(storyDeliveries.postId, federatedStories.id),
+          )
+          .leftJoin(
+            workspaceFollows,
+            eq(workspaceFollows.id, storyDeliveries.followId),
+          )
+          .where(and(scope, isNotNull(federatedStories.retiredAt)))
+          .groupBy(federatedStories.id)
+          .orderBy(desc(federatedStories.retiredAt));
+      });
+    }
+    const sharePath = `${federationPath}/stories/:storyId`;
+    app.get(sharePath, storyShare);
+    app.post(sharePath, storyShare);
+    async function storyShare(request: FastifyRequest, reply: FastifyReply) {
+      reply.header("Cache-Control", "private, no-store");
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const params = request.params as { workspaceId: string; storyId: string };
+      const workspaceId = idSchema.parse(params.workspaceId).toLowerCase();
+      const storyId = idSchema.parse(params.storyId).toLowerCase();
+      const change =
+        request.method === "POST"
+          ? approveStoryShareSchema.parse(request.body)
+          : null;
+      return db.transaction(async (tx) => {
+        if (change)
+          await tx
+            .select({ id: workspaces.id })
+            .from(workspaces)
+            .where(eq(workspaces.id, workspaceId))
+            .for("update");
+        await authorizeWorkspace(tx, user.id, workspaceId, "workspace.setup", {
+          indexedRead: true,
+          forShare: !!change,
+        });
+        if (
+          !settings.operatorEnabled ||
+          !settings.originReady ||
+          !settings.trusted(request)
+        )
+          throw new HttpError(
+            403,
+            "federation_disabled",
+            "Federation is unavailable.",
+          );
+        const pause = await pauseStatus(tx, workspaceId);
+        if (change && pause.paused)
+          throw new HttpError(
+            403,
+            "federation_paused",
+            "Federation is paused.",
+          );
+        const [row] = await tx
+          .select({
+            revision: publications.id,
+            document: publications.document,
+            handle: federationHandles.handle,
+            enabled: federationHandles.enabled,
+            version: federationHandles.version,
+          })
+          .from(publications)
+          .innerJoin(
+            federationHandles,
+            eq(federationHandles.workspaceId, publications.workspaceId),
+          )
+          .where(
+            and(
+              eq(publications.workspaceId, workspaceId),
+              eq(publications.storyId, storyId),
+              publicStoryVisible(),
+              change ? eq(federationHandles.enabled, true) : undefined,
+              eq(federationHandles.origin, settings.origin),
+            ),
+          )
+          .orderBy(desc(publications.sequence))
+          .limit(1)
+          .for("share");
+        if (!row)
+          throw new HttpError(
+            404,
+            "not_found",
+            "This public story is unavailable.",
+          );
+        const fields = {
+          actor: `${settings.origin}/api/federation/actors/${workspaceId}`,
+          handle: `@${row.handle}@${settings.domain}`,
+          title: row.document.title,
+          summary: Array.from(row.document.text.trim().split(/\r?\n/)[0] ?? "")
+            .slice(0, 280)
+            .join(""),
+          permalink:
+            settings.origin + publicStoryRevisionPath(storyId, row.revision),
+          audience: "Public" as const,
+        };
+        const [history] = await tx
+          .select({ count: sql<number>`count(*)::int` })
+          .from(federatedStories)
+          .where(eq(federatedStories.storyId, storyId));
+        const [existing] = await tx
+          .select()
+          .from(federatedStories)
+          .where(
+            and(
+              eq(federatedStories.storyId, storyId),
+              isNull(federatedStories.retiredAt),
+            ),
+          );
+        const approval = createHash("sha256")
+          .update(
+            JSON.stringify([
+              user.id,
+              row.version,
+              fields,
+              existing?.id,
+              existing?.revision,
+              history?.count,
+              pause.version,
+            ]),
+          )
+          .digest("hex");
+        if (
+          change &&
+          (existing?.revision === row.revision || change.approval !== approval)
+        )
+          throw new HttpError(
+            409,
+            "story_changed",
+            "Check the latest story and sharing status.",
+          );
+        const post = change
+          ? await approveStoryPost(tx, workspaceId, request.id, existing, {
+              storyId,
+              actor: fields.actor,
+              revision: row.revision,
+              approvedBy: user.id,
+              identityVersion: row.version,
+              title: fields.title,
+              summary: fields.summary,
+              permalink: fields.permalink,
+            })
+          : existing;
+        if (!post)
+          return {
+            ...fields,
+            approval: row.enabled ? approval : null,
+            delivery: null,
+            postId: null,
+          };
+        const delivery = { pending: 0, retrying: 0, sent: 0, cancelled: 0 };
+        const counts = await tx
+          .select({
+            status: storyDeliveries.status,
+            total: sql<number>`count(*)::int`,
+          })
+          .from(storyDeliveries)
+          .where(eq(storyDeliveries.postId, post.id))
+          .groupBy(storyDeliveries.status);
+        for (const count of counts)
+          delivery[count.status === "skipped" ? "cancelled" : count.status] +=
+            count.total;
+        return {
+          ...fields,
+          title: post.title,
+          postId: post.id,
+          summary: post.summary,
+          permalink: post.permalink,
+          update:
+            !row.enabled || post.revision === row.revision
+              ? undefined
+              : {
+                  title: fields.title,
+                  summary: fields.summary,
+                  permalink: fields.permalink,
+                  approval,
+                },
+          approval: null,
+          delivery,
+        };
+      });
+    }
     app.put(federationPath, federationStatus);
+    for (const workspace of [true, false]) {
+      const path = workspace ? federationPath : "/api/admin/federation";
+      app.get(`${path}/blocks`, moderate);
+      app.put(`${path}/blocks`, moderate);
+      app.get(`${path}/pause`, moderate);
+      app.put(`${path}/pause`, moderate);
+      async function moderate(request: FastifyRequest, reply: FastifyReply) {
+        reply.header("Cache-Control", "private, no-store");
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const workspaceId = workspace
+          ? idSchema
+              .parse((request.params as { workspaceId: string }).workspaceId)
+              .toLowerCase()
+          : null;
+        const changing = request.method === "PUT";
+        return db.transaction(async (tx) => {
+          if (workspaceId) {
+            const access = await authorizeWorkspace(
+              tx,
+              user.id,
+              workspaceId,
+              "workspace.setup",
+              { indexedRead: true, forShare: changing },
+            );
+            if (!access.capabilities.includes("product"))
+              throw new HttpError(
+                403,
+                "federation_disabled",
+                "Federation is unavailable.",
+              );
+          } else {
+            const [current] = await tx
+              .select({ admin: users.isAdministrator })
+              .from(users)
+              .where(
+                and(
+                  eq(users.id, user.id),
+                  eq(users.suspended, false),
+                  isNull(users.deactivatedAt),
+                ),
+              )
+              .for("share");
+            if (
+              !current ||
+              decideSystemAction(current.admin, "system.operate").outcome !==
+                "allow"
+            )
+              throw new HttpError(
+                403,
+                "administrator_required",
+                "Administrator access is required.",
+              );
+          }
+          if (request.routeOptions.url?.endsWith("/pause")) {
+            if (
+              changing &&
+              !(await changePause(
+                tx,
+                workspaceId,
+                changeFederationPauseSchema.parse(request.body),
+                user.id,
+                request.id,
+              ))
+            )
+              throw new HttpError(
+                409,
+                "pause_changed",
+                "Check the current federation settings before trying again.",
+              );
+            return pauseStatus(tx, workspaceId);
+          }
+          if (changing) {
+            const change = changeFederationBlockSchema.parse(request.body);
+            const target = blockTarget(change.kind, change.target);
+            if (!target)
+              throw new HttpError(
+                400,
+                "invalid_target",
+                "Enter an HTTPS actor URL or a domain.",
+              );
+            if (
+              !(await changeBlock(
+                tx,
+                workspaceId,
+                { ...change, target },
+                user.id,
+                request.id,
+              ))
+            )
+              throw new HttpError(
+                409,
+                "blocks_changed",
+                "Check the current blocks before trying again.",
+              );
+          }
+          return blockStatus(tx, workspaceId);
+        });
+      }
+    }
     async function federationStatus(
       request: FastifyRequest,
       reply: FastifyReply,
@@ -7544,6 +8444,19 @@ export async function createApp(options: AppOptions) {
           proxyReady,
           domain: identity ? new URL(identity.origin).host : settings.domain,
           publicWorkspace,
+          followers: await tx
+            .select({
+              actor: workspaceFollows.actor,
+              acceptance: sql<string>`case when ${workspaceFollows.accepted} then 'sent' when ${workspaceFollows.acceptanceCancelled} then 'cancelled' when ${workspaceFollows.attempts} > 0 then 'retrying' else 'pending' end`,
+            })
+            .from(workspaceFollows)
+            .where(
+              and(
+                eq(workspaceFollows.workspaceId, workspaceId),
+                eq(workspaceFollows.active, true),
+              ),
+            )
+            .orderBy(workspaceFollows.actor),
         };
       });
     }
@@ -7937,7 +8850,7 @@ export async function createApp(options: AppOptions) {
         });
       },
     );
-    registerDiscussions(app, db, requireUser);
+    registerDiscussions(app, db, requireUser, settings);
     registerPublicProjects(app, db);
     const activeProject = (workspaceId: string) =>
       and(eq(projects.workspaceId, workspaceId), isNull(projects.withdrawnAt));
@@ -8034,6 +8947,13 @@ export async function createApp(options: AppOptions) {
         )
         .returning({ id: publications.id, storyId: publications.storyId });
       if (!rows.length) return;
+      await retirePosts(
+        tx,
+        inArray(
+          federatedStories.revision,
+          rows.map((row) => row.id),
+        ),
+      );
       await tx
         .delete(jobOutbox)
         .where(
@@ -8054,6 +8974,26 @@ export async function createApp(options: AppOptions) {
           outcome: "succeeded",
           metadata: { revision: row.id },
         });
+    }
+    async function retirePosts(tx: Transaction, filter: ReturnType<typeof eq>) {
+      const retired = await tx
+        .update(federatedStories)
+        .set({ retiredAt: new Date() })
+        .where(and(filter, isNull(federatedStories.retiredAt)))
+        .returning({ id: federatedStories.id });
+      if (retired.length)
+        await tx
+          .update(storyDeliveries)
+          .set({
+            status: sql`case when ${storyDeliveries.status} in ('pending','retrying') then 'cancelled' else ${storyDeliveries.status} end`,
+            removal: "pending",
+          })
+          .where(
+            inArray(
+              storyDeliveries.postId,
+              retired.map((post) => post.id),
+            ),
+          );
     }
     app.delete(
       "/api/workspaces/:workspaceId/public-stories/:storyId/:revision",

@@ -16,6 +16,13 @@ import { dirname, join } from "node:path";
 import { PgBoss } from "pg-boss";
 import { withRepositoryVerification } from "@werkli/auth";
 import {
+  createHash,
+  createHmac,
+  generateKeyPairSync,
+  verify,
+} from "node:crypto";
+import { federationHandles, remoteWorkspaceFollows } from "@werkli/database";
+import {
   analysisSessionAttempts,
   analysisSessionEvents,
   analysisSessionFindings,
@@ -579,6 +586,134 @@ integration("workspace worker durability", () => {
       .where(eq(jobOutbox.queue, "command-execute"));
     return { ...fixture, commandJob: commandJobSchema.parse(outbox!.payload) };
   }
+
+  test("a remote workspace receives the same signed Follow after a lost response and a signed Undo", async () => {
+    const secret = Buffer.alloc(32, 7);
+    const origin = "https://social.example.test";
+    const actor = "https://peer.example/groups/roads";
+    const inbox = `${actor}/inbox`;
+    const personalActorId = crypto.randomUUID();
+    const identifier = `person-${personalActorId}`;
+    const person = `${origin}/api/federation/actors/${identifier}`;
+    const { privateKey, publicKey } = generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+      privateKeyEncoding: {
+        type: "pkcs8",
+        format: "pem",
+        cipher: "aes-256-cbc",
+        passphrase: createHmac("sha256", secret)
+          .update(`federation:${identifier}`)
+          .digest(),
+      },
+      publicKeyEncoding: { type: "spki", format: "pem" },
+    });
+    const { db } = database;
+    await db.insert(federationHandles).values({
+      userId,
+      origin,
+      handle: "ada",
+      enabled: true,
+      personalActorId,
+      signingKeyEncrypted: privateKey,
+    });
+    const [row] = await db
+      .insert(remoteWorkspaceFollows)
+      .values({
+        userId,
+        actor,
+        inbox,
+        handle: "@roads@peer.example",
+        name: "Roads",
+      })
+      .returning();
+    const blockLockAvailable: unknown[] = [];
+    const fetchPeer = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValueOnce(new Error("lost response"))
+      .mockImplementation(async () => {
+        const { rows } = await db.execute(
+          sql`select pg_try_advisory_xact_lock(hashtext('federation_blocks')) as acquired`,
+        );
+        blockLockAvailable.push(rows[0]?.acquired);
+        return new Response(null, { status: 202 });
+      });
+    onTestFinished(() => {
+      fetchPeer.mockRestore();
+    });
+    const start = () =>
+      startWorker(databaseUrl!, 0, {
+        resolver: vi.fn(),
+        encryptionKey: secret.toString("base64"),
+        federationOrigin: origin,
+        federationLookup: async () => [{ address: "93.184.216.34", family: 4 }],
+      });
+    const delivery = async () =>
+      (await db.select().from(remoteWorkspaceFollows))[0]!.delivery;
+    const stop = await start();
+    try {
+      await expect.poll(delivery, { timeout: 5000 }).toBe("failed");
+    } finally {
+      await stop();
+    }
+    await db
+      .update(remoteWorkspaceFollows)
+      .set({ delivery: "queued", availableAt: new Date() });
+    const restart = await start();
+    try {
+      await expect.poll(delivery, { timeout: 5000 }).toBe("sent");
+      await db.update(remoteWorkspaceFollows).set({
+        delivery: "queued",
+        status: "unfollowed",
+        availableAt: new Date(),
+      });
+      await expect.poll(delivery, { timeout: 5000 }).toBe("sent");
+    } finally {
+      await restart();
+    }
+    expect(blockLockAvailable).toEqual([false, false]);
+    const activities = fetchPeer.mock.calls.map(([url, init]) => {
+      expect(url).toBe(inbox);
+      expect(init).toMatchObject({ redirect: "error", method: "POST" });
+      const headers = new Headers(init!.headers);
+      const signature = headers.get("signature")!;
+      expect(signature).toContain(`keyId="${person}#main-key"`);
+      expect(headers.get("digest")).toBe(
+        `SHA-256=${createHash("sha256").update(String(init!.body)).digest("base64")}`,
+      );
+      const signed = /headers="([^"]+)"/.exec(signature)![1]!.split(" ");
+      expect(signed).toEqual(
+        expect.arrayContaining(["(request-target)", "digest", "date", "host"]),
+      );
+      const message = signed
+        .map(
+          (name) =>
+            `${name}: ${name === "(request-target)" ? "post /groups/roads/inbox" : headers.get(name)}`,
+        )
+        .join("\n");
+      expect(
+        verify(
+          "sha256",
+          Buffer.from(message),
+          publicKey,
+          Buffer.from(/signature="([^"]+)"/.exec(signature)![1]!, "base64"),
+        ),
+      ).toBe(true);
+      return JSON.parse(String(init!.body));
+    });
+    expect(activities).toHaveLength(3);
+    expect(activities[0]).toMatchObject({
+      id: `${person}/follows/${row!.id}`,
+      type: "Follow",
+      actor: person,
+      object: actor,
+    });
+    expect(activities[1]).toEqual(activities[0]);
+    expect(activities[2]).toMatchObject({
+      type: "Undo",
+      object: activities[0],
+      actor: person,
+    });
+  }, 20000);
 
   test("analysis completes from exact pinned evidence with ordered provenance", async () => {
     const contextRevision = "a".repeat(40);

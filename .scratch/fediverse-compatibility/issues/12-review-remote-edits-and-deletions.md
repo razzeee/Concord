@@ -8,10 +8,10 @@
 
 **Classification:** local-acceptance
 
-**Status:** ready-for-agent
+**Status:** completed
 
 Follow the [local acceptance requirements](../spec.md#local-acceptance). Test observable behavior through the API and worker with disposable PostgreSQL and a controlled peer. Cover changed views in Playwright on desktop and narrow screens.
 
-- [ ] Verify author and object ownership. In both review modes hide an edited reply until renewed approval even for trusted authors. Reapply safety, lock and block checks in immediate mode.
-- [ ] Honor a verified author deletion even with posting disabled. Retain independently visible children without parent links or quoted previews on public and signed-in views.
-- [ ] Reject forged changes and ensure late edits, duplicate deletes and stale moderation decisions cannot restore removed text after restart.
+- [x] Verify author and object ownership. In both review modes hide an edited reply until renewed approval even for trusted authors. Reapply safety, lock and block checks in immediate mode.
+- [x] Honor a verified author deletion even with posting disabled. Retain independently visible children without parent links or quoted previews on public and signed-in views.
+- [x] Reject forged changes and ensure late edits, duplicate deletes and stale moderation decisions cannot restore removed text after restart.

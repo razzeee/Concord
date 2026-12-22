@@ -8,10 +8,10 @@
 
 **Classification:** local-acceptance
 
-**Status:** ready-for-agent
+**Status:** completed
 
 Follow the [local acceptance requirements](../spec.md#local-acceptance). Test observable behavior through the API and worker with disposable PostgreSQL and a controlled peer. Cover changed views in Playwright on desktop and narrow screens.
 
-- [ ] Open a followed Story and send an explicitly public reply from the selected Personal identity without a second account. Verify the originating workspace receives the correct parent and author.
-- [ ] Receive a signed answer under the original reply. Show nested replies and in-thread mentions to the addressed participant without a second root, a global broadcast or standalone posts.
-- [ ] Check consent, remote rejection, pending delivery, retry and duplicate receipt. Exclude restricted messages, sanitize displayed content and reject spoofed parents and authors.
+- [x] Open a followed Story and send an explicitly public reply from the selected Personal identity without a second account. Verify the originating workspace receives the correct parent and author.
+- [x] Receive a signed answer under the original reply. Show nested replies and in-thread mentions to the addressed participant without a second root, a global broadcast or standalone posts.
+- [x] Check consent, remote rejection, pending delivery, retry and duplicate receipt. Exclude restricted messages, sanitize displayed content and reject spoofed parents and authors.

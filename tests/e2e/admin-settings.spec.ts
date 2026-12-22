@@ -20,6 +20,15 @@ async function mockSession(page: Page, isAdministrator: boolean) {
           return route.fulfill({ json: { themePreference: "system" } });
         case "/api/workspaces":
           return route.fulfill({ json: [] });
+        case "/api/admin/federation/pause":
+          return route.fulfill({
+            json: {
+              paused: false,
+              installationPaused: false,
+              version: ":",
+              changedBy: null,
+            },
+          });
         default:
           return route.fulfill({ status: 404, json: {} });
       }
@@ -93,6 +102,104 @@ test("private abuse reports require reasons from both participants", async ({
   await page.getByRole("button", { name: "All (1)" }).click();
   await expect(page.getByText("Confirmed spam")).toBeVisible();
   await expect(uphold).toHaveCount(0);
+});
+
+test("operators block and restore a domain from Reports", async ({ page }) => {
+  const user = await mockSession(page, true);
+  let paused = false;
+  const saving = Promise.withResolvers<void>();
+  let stale = true;
+  await page.route("**/api/admin/federation/pause", async (route) => {
+    if (route.request().method() === "PUT") {
+      expect(route.request().postDataJSON()).toEqual({
+        paused: !paused,
+        previous: String(paused),
+      });
+      await saving.promise;
+      if (stale) {
+        stale = false;
+        return route.fulfill({
+          status: 409,
+          json: {
+            error: {
+              message:
+                "Check the current federation settings before trying again.",
+            },
+          },
+        });
+      }
+      paused = !paused;
+    }
+    return route.fulfill({
+      json: {
+        paused,
+        installationPaused: paused,
+        version: String(paused),
+        changedBy: user.name,
+      },
+    });
+  });
+  await page.route("**/api/admin/reports", (route) =>
+    route.fulfill({ json: [] }),
+  );
+  let version = 0;
+  const target = "peer.example";
+  await page.route("**/api/admin/federation/blocks", (route) => {
+    if (route.request().method() === "PUT") {
+      expect(route.request().postDataJSON()).toEqual({
+        kind: "domain",
+        target,
+        previous: version,
+        blocked: version === 0,
+        reason: version ? "Reviewed" : "Spam",
+      });
+      version++;
+    }
+    return route.fulfill({
+      json: {
+        version,
+        active:
+          version === 1
+            ? [{ scope: "installation", kind: "domain", target }]
+            : [],
+        history: version
+          ? [
+              {
+                kind: "domain",
+                target,
+                actorId: user.id,
+                name: user.name,
+                blocked: version === 1,
+                reason: version === 1 ? "Spam" : "Reviewed",
+                at: new Date().toISOString(),
+              },
+            ]
+          : [],
+      },
+    });
+  });
+  await page.goto("/admin/reports");
+  const pauseButton = page.getByRole("button", { name: "Pause federation" });
+  await pauseButton.press("Enter");
+  await expect(page.getByRole("button", { name: "Saving…" })).toBeDisabled();
+  saving.resolve();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await pauseButton.click();
+  const resumeButton = page.getByRole("button", { name: "Resume federation" });
+  await expect(resumeButton).toBeEnabled();
+  await resumeButton.click();
+  await expect(pauseButton).toBeEnabled();
+  await page.getByText("Installation blocks", { exact: true }).click();
+  await page.getByLabel("Domain", { exact: true }).check();
+  await page.getByLabel("Domain name").fill(target);
+  await page.getByLabel("Reason").fill("Spam");
+  await page.getByRole("button", { name: "Block domain" }).click();
+  await page.getByText("Recent changes").click();
+  await expect(page.getByText(/Ada blocked peer.example/)).toBeVisible();
+  await page.getByRole("button", { name: "Unblock" }).click();
+  await page.getByLabel("Reason").fill("Reviewed");
+  await page.getByRole("button", { name: "Confirm unblock" }).click();
+  await expect(page.getByText(/Ada unblocked peer.example/)).toBeVisible();
 });
 
 test("administrators suspend and restore a workspace from Reports", async ({

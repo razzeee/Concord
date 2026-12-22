@@ -12,4 +12,5 @@ export const PostApiReportsBodyTarget = {
   account: 'account',
   workspace: 'workspace',
   contribution: 'contribution',
+  reply: 'reply',
 } as const;

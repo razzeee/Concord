@@ -8,10 +8,10 @@
 
 **Classification:** local-acceptance
 
-**Status:** ready-for-agent
+**Status:** completed
 
 Follow the [local acceptance requirements](../spec.md#local-acceptance). Test observable behavior through the API and worker with disposable PostgreSQL and a controlled peer. Cover changed views in Playwright on desktop and narrow screens.
 
-- [ ] Publish a newer Public revision locally and confirm the old approved summary and link remain unchanged while public. Reject stale preview approval.
-- [ ] After explicit preview and approval, deliver a signed Update with the complete approved representation and unchanged object ID. Verify a single post and the same conversation at a controlled peer.
-- [ ] Exercise concurrent approvals, reordered updates and lost access before retry. Never restore an older summary or silently redirect to a newer revision.
+- [x] Publish a newer Public revision locally and confirm the old approved summary and link remain unchanged while public. Reject stale preview approval.
+- [x] After explicit preview and approval, deliver a signed Update with the complete approved representation and unchanged object ID. Verify a single post and the same conversation at a controlled peer.
+- [x] Exercise concurrent approvals, reordered updates and lost access before retry. Never restore an older summary or silently redirect to a newer revision.

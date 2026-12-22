@@ -18,6 +18,7 @@ import type {
   PublicationPreview,
   GapAssessment,
   ProjectProgress,
+  RemoteStory,
   OrganizationRole,
   RunnerSettings,
   RunnerJob,
@@ -478,9 +479,186 @@ export const workspaces = pgTable(
   ],
 );
 
+export const remoteWorkspaceFollows = pgTable(
+  "remote_workspace_follows",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    actor: text("actor").notNull(),
+    inbox: text("inbox").notNull(),
+    handle: text("handle").notNull(),
+    name: text("name").notNull(),
+    current: boolean("current").default(true).notNull(),
+    status: text("status")
+      .$type<"pending" | "accepted" | "rejected" | "unfollowed">()
+      .default("pending")
+      .notNull(),
+    delivery: text("delivery")
+      .$type<"queued" | "sent" | "failed">()
+      .default("queued")
+      .notNull(),
+    attempt: uuid("attempt"),
+    availableAt: timestamp("available_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    acknowledgement: text("acknowledgement"),
+    changedAt: timestamp("changed_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    uniqueIndex("current_remote_workspace_follow")
+      .on(t.userId, t.actor)
+      .where(sql`${t.current}`),
+    index("queued_remote_workspace_follows")
+      .on(t.availableAt)
+      .where(sql`${t.delivery} = 'queued'`),
+    uniqueIndex("remote_workspace_acknowledgement")
+      .on(t.actor, t.acknowledgement)
+      .where(sql`${t.acknowledgement} is not null`),
+  ],
+);
+
+export const remoteStories = pgTable(
+  "remote_stories",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    followId: uuid("follow_id")
+      .notNull()
+      .references(() => remoteWorkspaceFollows.id, { onDelete: "cascade" }),
+    objectUri: text("object_uri").notNull(),
+    version: timestamp("version", { withTimezone: true }).notNull(),
+    story: jsonb("story").$type<RemoteStory>(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.objectUri] }),
+    index("remote_stories_follow").on(t.followId, t.version),
+  ],
+);
+
+export const remoteReplies = pgTable(
+  "remote_story_replies",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    followId: uuid("follow_id")
+      .notNull()
+      .references(() => remoteWorkspaceFollows.id, { onDelete: "cascade" }),
+    storyUri: text("story_uri").notNull(),
+    objectUri: text("object_uri").notNull(),
+    activity: text("activity").notNull(),
+    parent: text("parent").notNull(),
+    author: text("author").notNull(),
+    content: text("content").notNull(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    mentioned: boolean("mentioned").default(false).notNull(),
+    delivery: text("delivery").$type<"queued" | "failed" | "sent">(),
+    attempt: uuid("attempt"),
+    availableAt: timestamp("available_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .default(sql`clock_timestamp()`)
+      .notNull(),
+  },
+  (t) => [
+    uniqueIndex("remote_reply_object").on(t.followId, t.objectUri),
+    uniqueIndex("remote_reply_activity").on(t.followId, t.activity),
+    index("remote_reply_thread").on(t.followId, t.storyUri, t.createdAt),
+    index("queued_remote_replies")
+      .on(t.availableAt)
+      .where(sql`${t.delivery} = 'queued'`),
+  ],
+);
+
+export const remoteStoryActivities = pgTable(
+  "remote_story_activities",
+  {
+    followId: uuid("follow_id")
+      .notNull()
+      .references(() => remoteWorkspaceFollows.id, { onDelete: "cascade" }),
+    activity: text("activity").notNull(),
+    objectUri: text("object_uri").notNull(),
+    kind: text("kind").notNull(),
+    receivedAt: timestamp("received_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.followId, t.activity] })],
+);
+
+export const workspaceFollows = pgTable(
+  "workspace_follows",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    actor: text("actor").notNull(),
+    activity: text("activity").notNull(),
+    inbox: text("inbox").notNull(),
+    active: boolean("active").notNull(),
+    accepted: boolean("accepted").notNull().default(false),
+    acceptanceCancelled: boolean("acceptance_cancelled")
+      .notNull()
+      .default(false),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttempt: timestamp("next_attempt", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    unique().on(t.workspaceId, t.actor, t.activity),
+    uniqueIndex("workspace_follows_active")
+      .on(t.workspaceId, t.actor)
+      .where(sql`${t.active}`),
+    index("workspace_follows_pending")
+      .on(t.nextAttempt)
+      .where(sql`${t.active} and not ${t.accepted}`),
+  ],
+);
+
+export const federationPauses = pgTable(
+  "federation_pauses",
+  {
+    workspaceId: uuid("workspace_id").references(() => workspaces.id, {
+      onDelete: "cascade",
+    }),
+    version: uuid("version").defaultRandom().primaryKey(),
+    paused: boolean("paused").notNull(),
+    changedBy: uuid("changed_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
+  },
+  (t) => [unique().on(t.workspaceId).nullsNotDistinct()],
+);
+
+export const federationBlocks = pgTable(
+  "federation_blocks",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    workspaceId: uuid("workspace_id").references(() => workspaces.id, {
+      onDelete: "cascade",
+    }),
+    kind: text("kind").$type<"actor" | "domain">().notNull(),
+    target: text("target").notNull(),
+  },
+  (t) => [unique().on(t.workspaceId, t.kind, t.target).nullsNotDistinct()],
+);
+
 export const federationHandles = pgTable("federation_handles", {
   handle: text("handle").primaryKey(),
   origin: text("origin").notNull(),
+  userId: uuid("user_id")
+    .unique()
+    .references(() => users.id, { onDelete: "set null" }),
+  personalActorId: uuid("personal_actor_id").unique(),
   workspaceId: uuid("workspace_id")
     .unique()
     .references(() => workspaces.id, { onDelete: "set null" }),
@@ -488,6 +666,20 @@ export const federationHandles = pgTable("federation_handles", {
   version: uuid("version").notNull().defaultRandom(),
   signingKeyEncrypted: text("signing_key_encrypted").notNull(),
 });
+
+export const federationConsents = pgTable(
+  "federation_consents",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    grantId: uuid("grant_id").notNull().unique().defaultRandom(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.workspaceId] })],
+);
 
 export const publicProjectRevisions = pgTable(
   "public_project_revisions",
@@ -552,6 +744,68 @@ export const publicStoryRevisions = pgTable(
   ],
 );
 
+export const federatedStories = pgTable(
+  "federated_stories",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    storyId: uuid("story_id").notNull(),
+    revision: uuid("revision")
+      .notNull()
+      .references(() => publicStoryRevisions.id, { onDelete: "cascade" }),
+    approvedBy: uuid("approved_by")
+      .notNull()
+      .references(() => users.id),
+    approvedAt: timestamp("approved_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }),
+    identityVersion: uuid("identity_version").notNull(),
+    objectUri: text("object_uri").notNull().unique(),
+    actor: text("actor").notNull(),
+    audience: text("audience").notNull(),
+    title: text("title").notNull(),
+    summary: text("summary").notNull(),
+    permalink: text("permalink").notNull(),
+    retiredAt: timestamp("retired_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("federated_stories_active")
+      .on(t.storyId)
+      .where(sql`${t.retiredAt} is null`),
+  ],
+);
+
+export const storyDeliveries = pgTable(
+  "story_deliveries",
+  {
+    postId: uuid("post_id")
+      .notNull()
+      .references(() => federatedStories.id, { onDelete: "cascade" }),
+    followId: uuid("follow_id")
+      .notNull()
+      .references(() => workspaceFollows.id, { onDelete: "cascade" }),
+    removal: text("removal").$type<"pending" | "failed" | "accepted">(),
+    isUpdate: boolean("is_update").notNull().default(false),
+    status: text("status")
+      .$type<"pending" | "retrying" | "sent" | "cancelled" | "skipped">()
+      .notNull()
+      .default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttempt: timestamp("next_attempt", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.postId, t.followId] }),
+    index("story_removals_pending")
+      .on(t.postId)
+      .where(sql`${t.removal} = 'pending'`),
+    index("story_deliveries_pending")
+      .on(t.nextAttempt)
+      .where(sql`${t.status} in ('pending','retrying')`),
+  ],
+);
+
 export const suggestionPolicies = pgTable("suggestion_policies", {
   workspaceId: uuid("workspace_id")
     .primaryKey()
@@ -591,6 +845,25 @@ export const documentSuggestions = pgTable(
   (t) => [primaryKey({ columns: [t.revision, t.contributorId, t.version] })],
 );
 
+export const replyTombstones = pgTable("reply_tombstones", {
+  identityHash: text("identity_hash").primaryKey(),
+});
+
+export const skippedStoryReplies = pgTable(
+  "skipped_story_replies",
+  {
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    activityUri: text("activity_uri").notNull(),
+    objectUri: text("object_uri").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.activityUri] }),
+    unique().on(t.workspaceId, t.objectUri),
+  ],
+);
+
 export const storyComments = pgTable(
   "story_comments",
   {
@@ -605,9 +878,18 @@ export const storyComments = pgTable(
     revision: uuid("revision")
       .notNull()
       .references(() => publicStoryRevisions.id, { onDelete: "cascade" }),
-    authorId: uuid("author_id")
-      .notNull()
-      .references(() => users.id),
+    authorId: uuid("author_id").references(() => users.id),
+    remoteActor: text("remote_actor"),
+    remoteInbox: text("remote_inbox"),
+    personalActor: text("personal_actor"),
+    grantId: uuid("grant_id"),
+    remoteUpdatedAt: timestamp("remote_updated_at", { withTimezone: true }),
+    remoteDeletedAt: timestamp("remote_deleted_at", { withTimezone: true }),
+    objectUri: text("object_uri").unique(),
+    activityUri: text("activity_uri").unique(),
+    postId: uuid("post_id").references(() => federatedStories.id, {
+      onDelete: "cascade",
+    }),
     text: text("text").notNull(),
     status: text("status").$type<CommentStatus>().notNull(),
     reviewed: boolean("reviewed").notNull().default(false),
@@ -617,6 +899,51 @@ export const storyComments = pgTable(
   },
   (t) => [index("story_comments_thread").on(t.storyId, t.createdAt)],
 );
+export const replyRemovals = pgTable(
+  "reply_removals",
+  {
+    objectUri: text("object_uri").notNull(),
+    recipient: text("recipient").notNull(),
+    inbox: text("inbox").notNull(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    workspaceId: uuid("workspace_id").references(() => workspaces.id, {
+      onDelete: "cascade",
+    }),
+    status: text("status")
+      .$type<"pending" | "failed" | "sent">()
+      .notNull()
+      .default("pending"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.objectUri, t.recipient] }),
+    index("pending_reply_removals")
+      .on(t.userId)
+      .where(sql`${t.status} = 'pending'`),
+  ],
+);
+
+export const storyReplyDeliveries = pgTable(
+  "story_reply_deliveries",
+  {
+    commentId: uuid("comment_id")
+      .notNull()
+      .references(() => storyComments.id, { onDelete: "cascade" }),
+    actor: text("actor").notNull(),
+    inbox: text("inbox"),
+    status: text("status")
+      .$type<"pending" | "retrying" | "sent" | "cancelled">()
+      .notNull()
+      .default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttempt: timestamp("next_attempt", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.commentId, t.actor] })],
+);
+
 export const commentDecisions = pgTable(
   "comment_decisions",
   {
@@ -638,6 +965,24 @@ export const commentDecisions = pgTable(
       .notNull(),
   },
   (t) => [index("comment_decisions_workspace").on(t.workspaceId, t.sequence)],
+);
+
+export const replyChanges = pgTable(
+  "reply_changes",
+  {
+    commentId: uuid("comment_id")
+      .notNull()
+      .references(() => storyComments.id, { onDelete: "cascade" }),
+    sequence: bigint("sequence", { mode: "number" })
+      .primaryKey()
+      .generatedAlwaysAsIdentity(),
+    activityUri: text("activity_uri").notNull().unique(),
+    decisionId: uuid("decision_id").references(() => commentDecisions.id, {
+      onDelete: "cascade",
+    }),
+    version: uuid("version").defaultRandom().notNull(),
+  },
+  (t) => [index("reply_changes_decision").on(t.decisionId, t.sequence)],
 );
 
 export const abuseReports = pgTable("abuse_reports", {
@@ -917,6 +1262,11 @@ export const auditEvents = pgTable(
   },
   (table) => [
     index("audit_workspace_created_idx").on(table.workspaceId, table.createdAt),
+    index("audit_federation_blocks_idx")
+      .on(table.targetType, table.workspaceId, table.id)
+      .where(
+        sql`${table.targetType} in ('workspace_federation_block', 'installation_federation_block')`,
+      ),
   ],
 );
 
