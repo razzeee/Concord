@@ -217,6 +217,29 @@ async function allowedImportKinds(
   return allowedKinds;
 }
 
+async function enqueueImport(
+  tx: Parameters<Parameters<Database["transaction"]>[0]>[0],
+  values: typeof workspaceImports.$inferInsert,
+) {
+  const [run] = await tx
+    .insert(workspaceImports)
+    .values({
+      ...values,
+      status: "queued",
+      stage: "queued",
+      progress: {},
+      warnings: [],
+    })
+    .returning();
+  if (!run) throw new Error("Workspace import was not created");
+  await tx.insert(jobOutbox).values({
+    id: run.id,
+    queue: "workspace-import",
+    payload: { workspaceId: run.workspaceId, importId: run.id },
+  });
+  return run;
+}
+
 function serializeImportRow(
   row: typeof workspaceImports.$inferSelect,
   indexInfo?: {
@@ -873,30 +896,15 @@ export function registerWorkspaceImportRoutes(
               .insert(repositoryAccessSources)
               .values(source)
               .onConflictDoNothing();
-          const [inserted] = await tx
-            .insert(workspaceImports)
-            .values({
-              workspaceId,
-              kind: "code",
-              provider: "git",
-              status: "queued",
-              stage: "queued",
-              sourceConfig,
-              progress: {},
-              warnings: [],
-              createdByUserId: user.id,
-              credentialEncrypted,
-              credentialExpiresAt,
-            })
-            .returning();
-
-          await tx.insert(jobOutbox).values({
-            id: inserted!.id,
-            queue: "workspace-import",
-            payload: { workspaceId, importId: inserted!.id },
+          return enqueueImport(tx, {
+            workspaceId,
+            kind: "code",
+            provider: "git",
+            sourceConfig,
+            createdByUserId: user.id,
+            credentialEncrypted,
+            credentialExpiresAt,
           });
-
-          return inserted!;
         });
 
         return reply.code(202).send(serializeImportRow(created));
@@ -994,31 +1002,15 @@ export function registerWorkspaceImportRoutes(
             },
             options.encryptionKey,
           );
-          const credentialExpiresAt = new Date(Date.now() + CREDENTIAL_TTL_MS);
-          const [inserted] = await tx
-            .insert(workspaceImports)
-            .values({
-              workspaceId,
-              kind: "stories",
-              provider: input.provider,
-              status: "queued",
-              stage: "queued",
-              sourceConfig,
-              progress: {},
-              warnings: [],
-              createdByUserId: user.id,
-              credentialEncrypted,
-              credentialExpiresAt,
-            })
-            .returning();
-
-          await tx.insert(jobOutbox).values({
-            id: inserted!.id,
-            queue: "workspace-import",
-            payload: { workspaceId, importId: inserted!.id },
+          return enqueueImport(tx, {
+            workspaceId,
+            kind: "stories",
+            provider: input.provider,
+            sourceConfig,
+            createdByUserId: user.id,
+            credentialEncrypted,
+            credentialExpiresAt: new Date(Date.now() + CREDENTIAL_TTL_MS),
           });
-
-          return inserted!;
         });
 
         return reply.code(202).send(serializeImportRow(created));
