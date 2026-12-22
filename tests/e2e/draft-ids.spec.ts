@@ -2712,6 +2712,67 @@ test("keeps story filters when opening an updated review", async ({ page }) => {
   await expectStoryFilters(page, "receipt");
 });
 
+for (const area of ["product", "artifacts"]) {
+  test(`separates active ${area} reviews from submission history`, async ({
+    page,
+  }) => {
+    const story = area === "product";
+    const source = story ? await mockReceiptStory(page) : savedDocument;
+    const drafts = ["published", "open", "approved", "stale", "closed"].map(
+      (state, index) => ({
+        ...source,
+        number: index + 1,
+        id: `draft-${index}`,
+        artifact: {
+          ...source.artifact,
+          title: [
+            "Order history",
+            "Email receipts",
+            "Refund limit",
+            "Card payments",
+            "Invoice export",
+          ][index],
+        },
+        status: state === "published" ? state : "reviewing",
+        review:
+          state === "published"
+            ? null
+            : {
+                ...review,
+                state,
+                pullRequest: {
+                  number: 16 + index,
+                  url: `https://git.example.test/context/pulls/${16 + index}`,
+                },
+              },
+      }),
+    );
+    await page.route(`**${base}${story ? "/stories" : ""}/drafts*`, (route) =>
+      route.fulfill({ json: { drafts } }),
+    );
+    await page.goto(`/product-workspace/${area}?tab=reviews`);
+    await expect(
+      page.getByRole("link", { name: "Email receipts" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "Pull request #17" }),
+    ).toHaveAttribute("href", review.pullRequest.url);
+    await expect(page.getByText("Approved, waiting for merge")).toBeVisible();
+    await expect(
+      page
+        .getByRole("region", { name: "Needs attention" })
+        .getByText("Card payments"),
+    ).toBeVisible();
+    const history = page.getByText("Submission history");
+    await expect(page.getByText("Order history")).toBeHidden();
+    await history.click();
+    await expect(page.getByText("Order history")).toBeVisible();
+    await expect(page.getByText("Invoice export")).toBeVisible();
+    await history.click();
+    await expect(page.getByText("Invoice export")).toBeHidden();
+  });
+}
+
 test("returns to the filtered review list after editing a story review", async ({
   page,
 }) => {
