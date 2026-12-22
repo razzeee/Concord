@@ -46,10 +46,10 @@ A person who interacts with a **Public workspace** through an account on another
 The public identity people follow across instances to receive Stories that a workspace shares. It stays with the workspace through a **Workspace transfer**.
 
 **Personal identity**:
-The single optional public identity a person can use across instances from a given Werkli installation. The person chooses which workspaces to use it in.
+The identity a person has on a Werkli installation. Each person has a **Handle** and chooses whether to use that identity for federation in each workspace.
 
 **Handle**:
-The public address of a **Workspace identity** or **Personal identity**, such as `@roads@example.org`. A retired handle stays reserved for its original identity.
+The unique address of a **Workspace identity** or **Personal identity**, such as `@roads@example.org`. A **Handle** does not imply that federation is enabled. A retired handle stays reserved for its original identity.
 
 **Federated Story**:
 A **Story** a maintainer has chosen to share with other instances under the **Workspace identity**. Its post contains the approved title, summary and link to the approved **Public revision**.

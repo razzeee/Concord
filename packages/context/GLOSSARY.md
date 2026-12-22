@@ -24,7 +24,7 @@ _Avoid_: Estimates, implementation steps
 An attempt to verify one of a **Story**’s **acceptance criteria** in a browser against a specific application revision. Its result records what was observed or why the check was blocked; a pass does not mean a reviewer accepted the outcome.
 
 **Story owner**:
-A person accountable for the story's product intent. Ownership does not itself grant workspace permissions.
+A person accountable for the **Story**'s product intent, identified by their personal [**Handle**](../../docs/workspace-access/GLOSSARY.md#language). Ownership does not itself grant workspace permissions.
 _Avoid_: Product owner or workspace admin as a synonym
 
 **Part-of relationship**:

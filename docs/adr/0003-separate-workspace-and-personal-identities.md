@@ -1,6 +1,6 @@
 # Keep workspace posts and personal replies distinct
 
-People follow a [Workspace identity](../workspace-access/GLOSSARY.md#language) for Stories, while each author speaks through an optional Personal identity. A workspace keeps its identity through transfers. Each person chooses where to use their one identity per installation because replies under the same handle can link their activity across projects.
+People follow a [Workspace identity](../workspace-access/GLOSSARY.md#language) for Stories, while each author speaks through a Personal identity. A workspace keeps its identity through transfers. Each person chooses where to federate replies because replies under the same handle can link their activity across projects. [Personal handles](0006-personal-handles.md) also identify people in Git.
 
 People and workspaces share a pool of handles on each domain. Retired handles stay reserved because other servers can retain old mentions and attribute them to a new holder.
 
