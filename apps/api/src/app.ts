@@ -310,6 +310,7 @@ import {
   type CodeSearchFilters,
   type DraftArtifactInput,
   type IndexedContextArtifact,
+  type TestGitForgeConnection,
   type WorkspaceAction,
   type WorkspaceRole,
 } from "@werkli/contracts";
@@ -1184,6 +1185,38 @@ export async function createApp(options: AppOptions) {
         code,
         error: new HttpError(status, code, message),
       };
+    }
+
+    async function testGitForgeConnection(
+      userId: string,
+      workspaceId: string,
+      requestId: string,
+      input: TestGitForgeConnection,
+    ) {
+      try {
+        return gitForgeAccountSchema.parse(
+          await gitForgeProviderFactory(
+            input.provider,
+            input.baseUrl,
+            input.token,
+          ).testConnection(),
+        );
+      } catch (error) {
+        const failure = providerHttpError(error);
+        await db.transaction((tx) =>
+          recordAudit(tx, {
+            workspaceId,
+            actorId: userId,
+            action: "git_forge.provider_failed",
+            targetType: "git_forge_connection",
+            targetId: workspaceId,
+            requestId,
+            outcome: "failed",
+            metadata: { provider: input.provider, errorCode: failure.code },
+          }),
+        );
+        throw failure.error;
+      }
     }
 
     async function recordGitForgeFailure(
@@ -6336,30 +6369,7 @@ export async function createApp(options: AppOptions) {
           "repositories.manage",
         );
         const input = testGitForgeConnectionSchema.parse(request.body);
-        try {
-          return gitForgeAccountSchema.parse(
-            await gitForgeProviderFactory(
-              input.provider,
-              input.baseUrl,
-              input.token,
-            ).testConnection(),
-          );
-        } catch (error) {
-          const failure = providerHttpError(error);
-          await db.transaction((tx) =>
-            recordAudit(tx, {
-              workspaceId,
-              actorId: user.id,
-              action: "git_forge.provider_failed",
-              targetType: "git_forge_connection",
-              targetId: workspaceId,
-              requestId: request.id,
-              outcome: "failed",
-              metadata: { provider: input.provider, errorCode: failure.code },
-            }),
-          );
-          throw failure.error;
-        }
+        return testGitForgeConnection(user.id, workspaceId, request.id, input);
       },
     );
 
@@ -6476,31 +6486,12 @@ export async function createApp(options: AppOptions) {
           { configureHost: true },
         );
         const input = saveGitForgeConnectionSchema.parse(request.body);
-        let account;
-        try {
-          account = gitForgeAccountSchema.parse(
-            await gitForgeProviderFactory(
-              input.provider,
-              input.baseUrl,
-              input.token,
-            ).testConnection(),
-          );
-        } catch (error) {
-          const failure = providerHttpError(error);
-          await db.transaction((tx) =>
-            recordAudit(tx, {
-              workspaceId,
-              actorId: user.id,
-              action: "git_forge.provider_failed",
-              targetType: "git_forge_connection",
-              targetId: workspaceId,
-              requestId: request.id,
-              outcome: "failed",
-              metadata: { provider: input.provider, errorCode: failure.code },
-            }),
-          );
-          throw failure.error;
-        }
+        const account = await testGitForgeConnection(
+          user.id,
+          workspaceId,
+          request.id,
+          input,
+        );
         const connection = await db.transaction(async (tx) => {
           await tx.execute(
             sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:git-forge`}))`,
