@@ -7552,12 +7552,14 @@ export async function startWorker(
               db,
               origin,
               repositoryOptions.encryptionKey,
+              repositoryOptions.federationLookup,
             )
               .then(() =>
                 deliverStoryRemoval(
                   db,
                   origin,
                   repositoryOptions.encryptionKey,
+                  repositoryOptions.federationLookup,
                 ),
               )
               .then(() =>
@@ -7566,6 +7568,7 @@ export async function startWorker(
                   origin,
                   repositoryOptions.encryptionKey,
                   decideWorkspaceAction,
+                  repositoryOptions.federationLookup,
                 ),
               )
               .then(() =>

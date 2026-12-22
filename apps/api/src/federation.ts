@@ -140,9 +140,21 @@ export async function registerDiscovery(
                 workspaceAvailable(workspaces.id),
               ),
             );
-      if (!row || (!personal && !(await workspaceIsPublic(db, uuid))))
-        return null;
+      if (!row) return null;
       const id = ctx.getActorUri(identifier);
+      const visible = personal
+        ? row.enabled
+        : await workspaceIsPublic(db, uuid);
+      if (!personal && !visible) {
+        if (ctx.url.href !== id.href) return null;
+        const pending = await db.execute(sql`
+          select 1 from story_deliveries d
+          join workspace_follows f on f.id = d.follow_id
+          where f.workspace_id = ${uuid} and d.removal = 'pending'
+          limit 1
+        `);
+        if (!pending.rowCount) return null;
+      }
       try {
         const key = createPrivateKey({
           key: row.encrypted,
@@ -155,9 +167,7 @@ export async function registerDiscovery(
         const Actor = personal ? Person : Group;
         return new Actor({
           id,
-          ...(row.enabled
-            ? { name: row.name, preferredUsername: row.handle }
-            : {}),
+          ...(visible ? { name: row.name, preferredUsername: row.handle } : {}),
           inbox: new URL(`${id}/inbox`),
           publicKey: new CryptographicKey({
             id: new URL("#main-key", id),

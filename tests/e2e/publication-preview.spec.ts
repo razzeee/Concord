@@ -2,7 +2,9 @@ import { expect, test } from "@playwright/test";
 
 test("an admin previews, publishes and withdraws a Story", async ({
   page,
+  browser,
 }, info) => {
+  test.setTimeout(60000);
   const id = "10000000-0000-4000-8000-000000000042";
   const base = `/api/workspaces/${id}`;
   const source = { connectionId: id, generation: 1 };
@@ -33,6 +35,7 @@ test("an admin previews, publishes and withdraws a Story", async ({
   } | null = null;
   let blocked = false;
   let paused = false;
+  let answerStatus = "retrying";
   let installationPaused = false;
   let blockVersion = 0;
   let identity: {
@@ -88,6 +91,7 @@ test("an admin previews, publishes and withdraws a Story", async ({
           previous: String(paused),
         });
         paused = !paused;
+        if (paused && delivery) answerStatus = "cancelled";
       }
       return route.fulfill({
         json: {
@@ -593,6 +597,90 @@ test("an admin previews, publishes and withdraws a Story", async ({
   delivery = { pending: 0, retrying: 0, sent: 1, cancelled: 0 };
   await page.clock.fastForward(11000);
   await expect(post.getByText("Sent: 1")).toBeVisible();
+  const moderator = await browser.newPage();
+  const participant = await browser.newPage();
+  const local = {
+    id: crypto.randomUUID(),
+    author: "Lee",
+    text: "Will vouchers still work?",
+    createdAt: "2026-10-12T09:00:00Z",
+  };
+  const remote = {
+    ...local,
+    id: crypto.randomUUID(),
+    author: "https://reader.example/users/ada",
+    text: "Can I split the payment?",
+  };
+  const answer = {
+    ...local,
+    id: crypto.randomUUID(),
+    author: "@sam@social.example.test",
+    replyTo: remote.id,
+    text: "Yes, in two installments.",
+  };
+  for (const tab of [moderator, participant]) {
+    const name = tab === moderator ? "Jo" : "Sam";
+    const user = {
+      id: crypto.randomUUID(),
+      name,
+      email: `${name}@example.test`,
+      themePreference: "system",
+    };
+    await tab.emulateMedia({
+      colorScheme: info.project.name === "narrow" ? "dark" : "light",
+      reducedMotion: "reduce",
+    });
+    await tab.route(
+      (url) => url.pathname.startsWith("/api/"),
+      (route) => {
+        const path = new URL(route.request().url()).pathname;
+        if (path === "/api/session")
+          return route.fulfill({ json: { user, impersonation: null } });
+        if (path === `/api/discussions/${id}`)
+          return route.fulfill({
+            json: {
+              title: "Checkout",
+              locked: false,
+              blocked: false,
+              policy: "immediate",
+              comments: removal ? [local] : [local, remote, answer],
+              moderation:
+                tab === moderator
+                  ? {
+                      version: null,
+                      remotePolicy: "first-post",
+                      blockedAuthors: [],
+                      history: [],
+                      queue: (removal ? [local] : [local, remote, answer]).map(
+                        (comment) => ({
+                          ...comment,
+                          authorId: null,
+                          status: "approved",
+                        }),
+                      ),
+                    }
+                  : null,
+              outgoing:
+                tab === participant && !removal
+                  ? [{ id: answer.id, text: answer.text, status: answerStatus }]
+                  : [],
+            },
+          });
+        return route.fulfill({ json: [] });
+      },
+    );
+    await tab.goto(`/discussion/${id}`);
+    await expect(tab.getByText(answer.text, { exact: true })).toHaveCount(1);
+  }
+  await expect(
+    moderator.getByRole("heading", { name: "Moderation" }),
+  ).toBeVisible();
+  await expect(
+    participant.getByRole("heading", { name: "Moderation" }),
+  ).toHaveCount(0);
+  await expect(
+    participant.getByText("Delivery failed. Retrying automatically."),
+  ).toBeVisible();
   installationPaused = true;
   await page.clock.fastForward(11000);
   await expect(
@@ -620,6 +708,7 @@ test("an admin previews, publishes and withdraws a Story", async ({
   await pauseButton.press("Enter");
   await expect(update).toBeDisabled();
   await resumeButton.click();
+  await expect(participant.getByText("Public delivery stopped")).toBeVisible();
   await expect(update).toBeEnabled();
   await update.press("Enter");
   await expect(post.getByRole("button", { name: "Updating…" })).toBeDisabled();
@@ -636,6 +725,7 @@ test("an admin previews, publishes and withdraws a Story", async ({
   await expect(update).toHaveCount(0);
   await pauseButton.press("Enter");
   await expect(resumeButton).toBeEnabled();
+  await expect(participant.getByText("Public delivery stopped")).toBeVisible();
   const remove = post.getByRole("button", { name: "Remove post" });
   await remove.press("Enter");
   await expect(post.getByText("Confirm removal")).toBeVisible();
@@ -648,6 +738,10 @@ test("an admin previews, publishes and withdraws a Story", async ({
   removal = "failed";
   await page.clock.fastForward(11000);
   await expect(page.getByText("Request failed")).toBeVisible();
+  for (const tab of [moderator, participant]) {
+    await expect(tab.getByText(remote.text)).toHaveCount(0);
+    await expect(tab.getByText(local.text)).toBeVisible();
+  }
   await page.getByRole("button", { name: "Retry request" }).press("Enter");
   await expect(page.getByText("Request pending")).toBeVisible();
   removal = "accepted";
@@ -661,6 +755,15 @@ test("an admin previews, publishes and withdraws a Story", async ({
   await resumeButton.click();
   await reshare.click();
   await expect(post.getByText("Pending: 1")).toBeVisible();
+  for (const tab of [moderator, participant]) {
+    await tab.reload();
+    await expect(tab.getByText(local.text)).toBeVisible();
+    await expect(tab.getByText(remote.text)).toHaveCount(0);
+    await expect(
+      tab.getByText("Delivery failed. Retrying automatically."),
+    ).toHaveCount(0);
+    await tab.close();
+  }
   await page.getByRole("button", { name: "Disable discovery" }).click();
   await expect(
     page.getByRole("button", { name: "Enable discovery" }),
