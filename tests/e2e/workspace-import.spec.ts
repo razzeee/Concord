@@ -29,6 +29,45 @@ function createWorkspacePayload(role: "admin" | "product_owner" | "viewer") {
 }
 
 test.describe("Workspace Import", () => {
+  test("retries a failed history load before showing an empty history", async ({
+    page,
+  }) => {
+    let unavailable = true;
+    await page.route(
+      (url) => url.pathname.startsWith("/api/"),
+      (route) => {
+        const path = new URL(route.request().url()).pathname;
+        if (path === `${BASE}/imports` && unavailable) {
+          return route.fulfill({ status: 503, json: { error: "Unavailable" } });
+        }
+        if (path === `${BASE}/events`)
+          return route.fulfill({ contentType: "text/event-stream", body: "" });
+        const responses: Record<string, unknown> = {
+          "/api/session": {
+            user: {
+              id: WORKSPACE_ID,
+              name: "Author",
+              email: "author@example.com",
+            },
+          },
+          "/api/workspaces": [createWorkspacePayload("product_owner")],
+          [`${BASE}/imports`]: { imports: [] },
+        };
+        return route.fulfill({ json: responses[path] ?? [] });
+      },
+    );
+
+    await page.goto("/acme-product/repositories/import");
+    const empty = page.getByText(/No imports/);
+    await expect(
+      page.getByText("Could not load recent imports."),
+    ).toBeVisible();
+    await expect(empty).toHaveCount(0);
+    unavailable = false;
+    await page.getByRole("button", { name: "Retry loading imports" }).click();
+    await expect(empty).toBeVisible();
+  });
+
   for (const colorScheme of ["light", "dark"] as const) {
     test(`authors open editors directly and import from empty Stories in ${colorScheme}`, async ({
       page,
@@ -264,12 +303,20 @@ test.describe("Workspace Import", () => {
       reviewReceipt.getByRole("button", { name: "Cancel" }),
     ).toHaveCount(0);
     await expect(directReceipt).toContainText("waiting for context indexing");
+    const history = page.getByRole("region", { name: "Recent imports" });
+    await expect(history.getByRole("heading", { level: 3 })).toHaveText([
+      /In progress\s*2/,
+    ]);
     Object.assign(direct, {
       contextIndexStatus: "unavailable",
       missingContextIds: ["story-receipt"],
     });
     await page.reload();
     await expect(directReceipt).toContainText("story-receipt");
+    await expect(history.getByRole("heading", { level: 3 })).toHaveText([
+      /In progress\s*1/,
+      /Needs attention\s*1/,
+    ]);
     Object.assign(direct, { missingContextIds: null });
     await page.reload();
     await expect(
@@ -1182,6 +1229,10 @@ test.describe("Workspace Import", () => {
     await expect(
       page.getByText(/Parent feature #10 was not found/i),
     ).toBeVisible();
+    await page.getByRole("button", { name: /1 warning/i }).click();
+    await expect(
+      page.getByText(/Parent feature #10 was not found/i),
+    ).toHaveCount(0);
 
     pollCount = 0;
     await page.locator("#story-repo").fill("acme/cancel-me");
@@ -1196,9 +1247,7 @@ test.describe("Workspace Import", () => {
     const cancelBtn = page.getByRole("button", { name: "Cancel" }).first();
     await expect(cancelBtn).toBeVisible();
     await cancelBtn.click();
-    await expect(
-      page.getByText("cancelled", { exact: true }).first(),
-    ).toBeVisible();
+    await expect(receipt.getByText("Cancelled", { exact: true })).toBeVisible();
     await expect(page.locator("#story-repo")).toHaveValue("acme/cancel-me");
     await expect(page.locator("#story-token")).toHaveValue("");
   });

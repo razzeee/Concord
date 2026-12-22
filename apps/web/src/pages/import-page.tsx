@@ -12,6 +12,8 @@ import { Link } from "@tanstack/react-router";
 import {
   AlertTriangleIcon,
   CheckCircle2Icon,
+  ClockIcon,
+  LoaderCircleIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   ExternalLinkIcon,
@@ -24,11 +26,11 @@ import {
 } from "lucide-react";
 import type {
   Workspace,
+  WorkspaceImportListResponse,
   WorkspaceImportRun,
   WorkspaceImportStage,
 } from "@werkli/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -69,13 +71,43 @@ const STAGE_LABELS: Record<WorkspaceImportStage, string> = {
   cancelled: "Cancelled",
 };
 
-function statusVariant(
-  status: WorkspaceImportRun["status"],
-): "default" | "secondary" | "destructive" | "outline" {
-  if (status === "succeeded") return "default";
-  if (status === "failed") return "destructive";
-  if (status === "cancelled") return "outline";
-  return "secondary";
+type ImportReceipt = WorkspaceImportListResponse["imports"][number];
+
+const PROVIDER_LABELS = {
+  git: "Code",
+  github: "GitHub stories",
+  gitlab: "GitLab stories",
+  jira: "Jira stories",
+};
+
+function inProgress(run: ImportReceipt) {
+  return (
+    run.status === "queued" ||
+    run.status === "running" ||
+    run.applicationIndexStatus === "pending" ||
+    run.applicationIndexStatus === "running" ||
+    run.contextIndexStatus === "pending"
+  );
+}
+
+function indexNeedsAttention(run: ImportReceipt, canCode: boolean) {
+  return (
+    run.contextIndexStatus === "failed" ||
+    run.contextIndexStatus === "unavailable" ||
+    (canCode && Boolean(run.currentIndexErrorCode)) ||
+    (run.applicationIndexStatus === "failed" && !run.browsableRevision)
+  );
+}
+
+function importGroup(run: ImportReceipt, canCode: boolean) {
+  if (inProgress(run)) return "In progress";
+  if (
+    run.status === "failed" ||
+    run.canRecoverReview ||
+    indexNeedsAttention(run, canCode)
+  )
+    return "Needs attention";
+  return run.status === "cancelled" ? "Cancelled" : "Completed";
 }
 
 function indexStatusLabel(
@@ -189,15 +221,7 @@ export function ImportPageView({
         enabled: canCode || canStories,
         refetchInterval: (query) => {
           const runs = query.state.data?.imports ?? [];
-          const hasActive = runs.some(
-            (r) =>
-              r.status === "queued" ||
-              r.status === "running" ||
-              r.applicationIndexStatus === "pending" ||
-              r.applicationIndexStatus === "running" ||
-              r.contextIndexStatus === "pending",
-          );
-          return hasActive ? 2_000 : 10_000;
+          return runs.some(inProgress) ? 2_000 : 10_000;
         },
       },
     },
@@ -416,6 +440,17 @@ export function ImportPageView({
       });
     }
   }
+
+  const importGroups: Record<
+    ReturnType<typeof importGroup>,
+    ImportReceipt[]
+  > = {
+    "In progress": [],
+    "Needs attention": [],
+    Cancelled: [],
+    Completed: [],
+  };
+  for (const run of imports) importGroups[importGroup(run, canCode)].push(run);
 
   const content =
     !canCode && !canStories ? (
@@ -833,378 +868,455 @@ export function ImportPageView({
           )}
         </div>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>Recent imports</CardTitle>
-            <CardDescription>
-              Live progress, decoupled indexing status, warnings, and recovery
-              actions for recent Code and Story imports.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-3">
-            {importsQuery.isLoading ? (
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Spinner className="size-4" /> Loading import history…
-              </div>
-            ) : imports.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                No imports have been run in this workspace yet.
+        <section
+          aria-labelledby="recent-imports"
+          className="flex min-w-0 flex-col gap-4 text-sm"
+        >
+          <h2
+            id="recent-imports"
+            className="font-heading text-lg font-semibold tracking-tight"
+          >
+            Recent imports
+          </h2>
+          {importsQuery.isPending && (
+            <p
+              role="status"
+              className="flex items-center gap-2 text-muted-foreground"
+            >
+              <Spinner aria-hidden className="motion-reduce:animate-none" />{" "}
+              Loading import history…
+            </p>
+          )}
+          {importsQuery.isError && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-destructive/5 p-4">
+              <p
+                role="alert"
+                className="flex items-start gap-2 text-destructive"
+              >
+                <AlertTriangleIcon className="mt-0.5 size-4 shrink-0" />
+                {imports.length
+                  ? "Could not refresh recent imports. Showing the last known results."
+                  : "Could not load recent imports."}
               </p>
-            ) : (
-              imports.map((run) => {
-                const isActive =
-                  run.status === "queued" || run.status === "running";
-                const canRetry =
-                  run.status === "cancelled" ||
-                  (run.status === "failed" &&
-                    !run.canRecoverReview &&
-                    !(
-                      run.kind === "stories" &&
-                      run.errorCode === "publication_result_uncertain"
-                    ));
-                const idxLabel =
-                  run.kind === "code" && run.status === "succeeded"
-                    ? indexStatusLabel(
-                        run.applicationIndexStatus,
-                        run.applicationIndexErrorCode,
-                      )
-                    : null;
-                const warningsOpen = Boolean(expandedWarnings[run.id]);
-
-                return (
-                  <div
-                    key={run.id}
-                    className="rounded-lg border p-4 flex flex-col gap-2"
-                    id={`import-run-${run.id}`}
-                    tabIndex={-1}
-                    data-testid={`import-run-${run.id}`}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Badge variant="outline" className="uppercase">
-                          {run.kind}
-                        </Badge>
-                        <Badge variant={statusVariant(run.status)}>
-                          {run.status}
-                        </Badge>
-                        <span className="text-sm font-medium">
-                          {run.kind === "code"
-                            ? run.sourceConfig.sourceUrl
-                            : `${run.provider}: ${run.sourceConfig.repository ?? run.sourceConfig.projectKey ?? run.sourceConfig.project ?? ""}`}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {run.canCancel && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={
-                              cancelImport.isPending &&
-                              cancelImport.variables?.importId === run.id
-                            }
-                            onClick={() => handleCancel(run.id)}
-                          >
-                            <XCircleIcon data-icon="inline-start" />
-                            Cancel
-                          </Button>
-                        )}
-                        {isActive && run.cancelRequestedAt && (
-                          <span className="text-xs text-muted-foreground">
-                            Cancelling…
-                          </span>
-                        )}
-                        {run.canRecoverReview && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={
-                              recoverReview.isPending &&
-                              recoverReview.variables?.importId === run.id
-                            }
-                            onClick={() =>
-                              recoverReview.mutate({
-                                workspaceId: workspace.id,
-                                importId: run.id,
-                              })
-                            }
-                          >
-                            <RefreshCwIcon data-icon="inline-start" />
-                            Check for pull request
-                          </Button>
-                        )}
-                        {canRetry && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => handleRetry(run)}
-                          >
-                            <RefreshCwIcon data-icon="inline-start" />
-                            Retry
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-                      <span>
-                        Stage:{" "}
-                        {run.stage === "publishing" && run.summary?.reviewBranch
-                          ? "Checking the pull request"
-                          : STAGE_LABELS[run.stage]}
-                      </span>
-                      {run.progress.fetchedCount !== undefined && (
-                        <span>Fetched: {run.progress.fetchedCount}</span>
-                      )}
-                      {run.summary?.branchCount !== undefined && (
-                        <span>
-                          {run.summary.branchCount} branches,{" "}
-                          {run.summary.tagCount ?? 0} tags
-                        </span>
-                      )}
-                      {run.summary?.importedFeatureCount !== undefined && (
-                        <span>
-                          Imported {run.summary.importedFeatureCount} features,{" "}
-                          {run.summary.importedStoryCount ?? 0} stories
-                          {run.summary.skippedExistingCount
-                            ? ` (${run.summary.skippedExistingCount} skipped)`
-                            : ""}
-                        </span>
-                      )}
-                      {run.summary?.defaultBranch && (
-                        <span className="font-mono">
-                          default: {run.summary.defaultBranch}
-                        </span>
-                      )}
-                    </div>
-
-                    {run.status === "queued" && !run.cancelRequestedAt && (
-                      <p className="text-sm text-muted-foreground">
-                        Waiting for a worker. The import will start
-                        automatically. You can leave this page.
-                      </p>
-                    )}
-                    {(idxLabel ||
-                      (canCode &&
-                        (run.browsableRevision ||
-                          run.currentIndexErrorCode))) && (
-                      <div className="text-xs text-muted-foreground">
-                        <Badge
-                          variant={
-                            run.applicationIndexStatus === "failed"
-                              ? "destructive"
-                              : "secondary"
-                          }
-                          className="mr-2"
-                        >
-                          Initial index
-                        </Badge>
-                        {idxLabel ??
-                          "No indexing attempt recorded for this revision."}
-                        {run.summary?.revision && (
-                          <p className="mt-2">
-                            Imported revision:{" "}
-                            <code title={run.summary.revision}>
-                              {run.summary.revision.slice(0, 8)}
-                            </code>
-                          </p>
-                        )}
-                        {canCode && run.browsableRevision && (
-                          <p className="mt-2">
-                            Currently indexed:{" "}
-                            <code title={run.browsableRevision}>
-                              {run.browsableRevision.slice(0, 8)}
-                            </code>
-                            .{" "}
-                            <Link
-                              to="/$workspaceSlug/code"
-                              params={{ workspaceSlug: workspace.slug }}
-                              search={{ q: "" }}
-                              className="text-primary underline"
-                            >
-                              Browse Code
-                            </Link>
-                          </p>
-                        )}
-                        {canCode && run.currentIndexErrorCode && (
-                          <p className="mt-2">
-                            {run.currentIndexErrorCode === "snapshot_too_large"
-                              ? "Push a smaller revision to the managed branch before synchronizing. The limits are 10,000 tracked files and 32 MiB of indexable text. "
-                              : "The primary application still needs indexing. "}
-                            <Link
-                              to="/$workspaceSlug/repositories"
-                              params={{ workspaceSlug: workspace.slug }}
-                              hash="primary_application"
-                              className="text-primary underline"
-                            >
-                              Open primary application source
-                            </Link>{" "}
-                            to synchronize it without repeating the import.
-                          </p>
-                        )}
-                      </div>
-                    )}
-
-                    {run.summary?.pullRequestUrl && (
-                      <div className="text-xs">
-                        <a
-                          href={browserForgeUrl(run.summary.pullRequestUrl)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-primary underline"
-                        >
-                          Review Pull Request #{run.summary.pullRequestNumber}
-                          <ExternalLinkIcon className="size-3" />
-                        </a>
-                      </div>
-                    )}
-
-                    {run.contextIndexStatus && (
-                      <p className="text-xs text-muted-foreground">
-                        {run.contextIndexStatus === "completed" ? (
-                          <>
-                            Imported stories are available under{" "}
-                            <Link
-                              to="/$workspaceSlug/product"
-                              params={{ workspaceSlug: workspace.slug }}
-                              className="text-primary underline"
-                            >
-                              Published
-                            </Link>
-                            .
-                          </>
-                        ) : run.contextIndexStatus === "failed" ? (
-                          <>
-                            The import was published, but context indexing
-                            failed.{" "}
-                            {canCode ? (
-                              <>
-                                <Link
-                                  to="/$workspaceSlug/repositories"
-                                  params={{ workspaceSlug: workspace.slug }}
-                                  hash="context"
-                                  className="text-primary underline"
-                                >
-                                  Open the context source
-                                </Link>{" "}
-                                and select Synchronize to retry indexing.
-                              </>
-                            ) : (
-                              "Ask a workspace administrator to synchronize the context source."
-                            )}
-                          </>
-                        ) : run.contextIndexStatus === "unavailable" ? (
-                          run.missingContextIds?.length ? (
-                            <>
-                              The current index no longer matches these imported
-                              IDs:{" "}
-                              <code className="break-all">
-                                {run.missingContextIds.join(", ")}
-                              </code>
-                              . Check the import revision for later edits or
-                              deletions.
-                            </>
-                          ) : (
-                            <>
-                              Werkli could not verify this import.{" "}
-                              <Link
-                                to="/$workspaceSlug/repositories"
-                                params={{ workspaceSlug: workspace.slug }}
-                                hash="context"
-                                className="text-primary underline"
-                              >
-                                Check the context source
-                              </Link>
-                            </>
-                          )
-                        ) : (
-                          "The import was published and is waiting for context indexing."
-                        )}
-                      </p>
-                    )}
-
-                    {run.summary?.commitSha &&
-                      (run.summary.publicationMode === "direct" ||
-                        run.contextIndexStatus === "unavailable") && (
-                        <div className="text-xs text-muted-foreground">
-                          Atomic commit:{" "}
-                          {run.summary.commitUrl ? (
-                            <a
-                              href={browserForgeUrl(run.summary.commitUrl)}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="font-mono text-primary underline"
-                            >
-                              {run.summary.commitSha.slice(0, 8)}
-                            </a>
-                          ) : (
-                            <span className="font-mono">
-                              {run.summary.commitSha.slice(0, 8)}
-                            </span>
-                          )}
-                        </div>
-                      )}
-
-                    {run.status === "failed" && (
-                      <Alert variant="destructive">
-                        <AlertDescription className="text-xs">
-                          <span className="font-medium">
-                            {run.errorCode ?? "import_failed"}:
-                          </span>{" "}
-                          {run.errorMessage ?? "Import failed."}
-                          {run.kind === "code" && (
-                            <span className="block mt-1">
-                              {run.summary?.pushStarted
-                                ? "The push may have started. Check the managed repository and confirm replacement before retrying."
-                                : "Failure occurred before pushing. The managed repository was not modified."}
-                            </span>
-                          )}
-                        </AlertDescription>
-                      </Alert>
-                    )}
-
-                    {run.warnings.length > 0 && (
-                      <div className="pt-1">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() =>
-                            setExpandedWarnings((prev) => ({
-                              ...prev,
-                              [run.id]: !prev[run.id],
-                            }))
-                          }
-                        >
-                          {warningsOpen ? (
-                            <ChevronDownIcon data-icon="inline-start" />
-                          ) : (
-                            <ChevronRightIcon data-icon="inline-start" />
-                          )}
-                          {run.warnings.length} warning
-                          {run.warnings.length === 1 ? "" : "s"}
-                        </Button>
-                        {warningsOpen && (
-                          <ul className="mt-2 flex flex-col gap-1 rounded-md border bg-muted/40 p-2 text-xs">
-                            {run.warnings.map((w, i) => (
-                              <li key={`${w.externalId}-${i}`}>
-                                <span className="font-mono font-medium">
-                                  {w.externalId}
-                                </span>{" "}
-                                ({w.code}): {w.message}
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </CardContent>
-        </Card>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={importsQuery.isFetching}
+                onClick={() => void importsQuery.refetch()}
+              >
+                <RefreshCwIcon data-icon="inline-start" />
+                Retry loading imports
+              </Button>
+            </div>
+          )}
+          {importsQuery.isSuccess && !imports.length && (
+            <p className="text-muted-foreground">
+              No imports yet. Start an import above to track its progress here.
+            </p>
+          )}
+          {Object.entries(importGroups).map(([group, runs]) => {
+            if (!runs.length) return null;
+            return (
+              <div key={group} className="space-y-2">
+                <h3 className="flex items-baseline gap-2 font-semibold">
+                  {group}
+                  <span className="text-xs font-medium tabular-nums text-muted-foreground">
+                    {runs.length}
+                  </span>
+                </h3>
+                {runs.map(renderReceipt)}
+              </div>
+            );
+          })}
+        </section>
       </div>
     );
+
+  function renderReceipt(run: ImportReceipt) {
+    const isActive = run.status === "queued" || run.status === "running";
+    const canRetry =
+      run.status === "cancelled" ||
+      (run.status === "failed" &&
+        !run.canRecoverReview &&
+        !(
+          run.kind === "stories" &&
+          run.errorCode === "publication_result_uncertain"
+        ));
+    const idxLabel =
+      run.kind === "code" && run.status === "succeeded"
+        ? indexStatusLabel(
+            run.applicationIndexStatus,
+            run.applicationIndexErrorCode,
+          )
+        : null;
+    const warningsOpen = Boolean(expandedWarnings[run.id]);
+
+    return (
+      <article
+        key={run.id}
+        className="flex flex-col gap-2 rounded-md bg-card px-4 py-3 text-card-foreground [overflow-wrap:anywhere] focus:bg-accent focus:outline-none focus:[&_h4]:underline sm:flex-row sm:items-start sm:gap-4"
+        id={`import-run-${run.id}`}
+        aria-labelledby={`source-${run.id}`}
+        tabIndex={-1}
+        data-testid={`import-run-${run.id}`}
+      >
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h4
+              id={`source-${run.id}`}
+              className="w-full font-semibold sm:w-auto"
+            >
+              {run.kind === "code"
+                ? run.sourceConfig.sourceUrl
+                : (run.sourceConfig.repository ??
+                  run.sourceConfig.projectKey ??
+                  run.sourceConfig.project ??
+                  run.provider)}
+            </h4>
+            <span className="text-compact text-muted-foreground">
+              {PROVIDER_LABELS[run.provider]}
+            </span>
+            {run.status === "failed" ? (
+              <span className="inline-flex items-center gap-1 font-medium text-destructive">
+                <XCircleIcon className="size-4" />
+                Failed
+              </span>
+            ) : run.status === "cancelled" ? (
+              <span className="text-muted-foreground">Cancelled</span>
+            ) : isActive ? (
+              <span className="inline-flex items-center gap-1 font-medium text-primary">
+                {run.status === "queued" ? (
+                  <ClockIcon className="size-4" />
+                ) : (
+                  <LoaderCircleIcon className="size-4 motion-safe:animate-spin" />
+                )}
+                {run.cancelRequestedAt
+                  ? "Cancelling…"
+                  : run.status === "queued"
+                    ? "Queued"
+                    : "Running"}
+              </span>
+            ) : inProgress(run) ? (
+              <span className="inline-flex items-center gap-1 font-medium text-primary">
+                <LoaderCircleIcon className="size-4 motion-safe:animate-spin" />
+                Indexing
+              </span>
+            ) : indexNeedsAttention(run, canCode) ? (
+              <span className="inline-flex items-center gap-1 font-medium text-warning">
+                <AlertTriangleIcon className="size-4" />
+                {run.contextIndexStatus === "unavailable"
+                  ? "Index unavailable"
+                  : "Indexing failed"}
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 text-compact text-muted-foreground">
+                <CheckCircle2Icon className="size-4 text-success" />
+                Succeeded
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-compact text-muted-foreground empty:hidden">
+            {run.status === "running" && (
+              <span>
+                {run.stage === "publishing" && run.summary?.reviewBranch
+                  ? "Checking the pull request"
+                  : STAGE_LABELS[run.stage]}
+              </span>
+            )}
+            {run.progress.fetchedCount !== undefined && (
+              <span>Fetched: {run.progress.fetchedCount}</span>
+            )}
+            {run.summary?.branchCount !== undefined && (
+              <span>
+                {run.summary.branchCount} branches, {run.summary.tagCount ?? 0}{" "}
+                tags
+              </span>
+            )}
+            {run.summary?.importedFeatureCount !== undefined && (
+              <span>
+                Imported {run.summary.importedFeatureCount} features,{" "}
+                {run.summary.importedStoryCount ?? 0} stories
+                {run.summary.skippedExistingCount
+                  ? ` (${run.summary.skippedExistingCount} skipped)`
+                  : ""}
+              </span>
+            )}
+            {run.summary?.defaultBranch && (
+              <span className="font-mono">
+                default: {run.summary.defaultBranch}
+              </span>
+            )}
+          </div>
+
+          {run.status === "queued" && !run.cancelRequestedAt && (
+            <p className="text-sm text-muted-foreground">
+              Waiting for a worker. The import will start automatically. You can
+              leave this page.
+            </p>
+          )}
+          {(idxLabel ||
+            (canCode &&
+              (run.browsableRevision || run.currentIndexErrorCode))) && (
+            <div className="text-compact text-muted-foreground">
+              <span
+                className={
+                  run.applicationIndexStatus === "failed"
+                    ? "font-medium text-warning"
+                    : "font-medium"
+                }
+              >
+                Initial index:{" "}
+              </span>
+              {idxLabel ?? "No indexing attempt recorded for this revision."}
+              {run.summary?.revision && (
+                <p className="mt-2">
+                  Imported revision:{" "}
+                  <code title={run.summary.revision}>
+                    {run.summary.revision.slice(0, 8)}
+                  </code>
+                </p>
+              )}
+              {canCode && run.browsableRevision && (
+                <p className="mt-2">
+                  Currently indexed:{" "}
+                  <code title={run.browsableRevision}>
+                    {run.browsableRevision.slice(0, 8)}
+                  </code>
+                  .{" "}
+                  <Link
+                    to="/$workspaceSlug/code"
+                    params={{ workspaceSlug: workspace.slug }}
+                    search={{ q: "" }}
+                    className="text-primary underline"
+                  >
+                    Browse Code
+                  </Link>
+                </p>
+              )}
+              {canCode && run.currentIndexErrorCode && (
+                <p className="mt-2">
+                  {run.currentIndexErrorCode === "snapshot_too_large"
+                    ? "Push a smaller revision to the managed branch before synchronizing. The limits are 10,000 tracked files and 32 MiB of indexable text. "
+                    : "The primary application still needs indexing. "}
+                  <Link
+                    to="/$workspaceSlug/repositories"
+                    params={{ workspaceSlug: workspace.slug }}
+                    hash="primary_application"
+                    className="text-primary underline"
+                  >
+                    Open primary application source
+                  </Link>{" "}
+                  to synchronize it without repeating the import.
+                </p>
+              )}
+            </div>
+          )}
+
+          {run.summary?.pullRequestUrl && (
+            <div className="text-xs">
+              <a
+                href={browserForgeUrl(run.summary.pullRequestUrl)}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-primary underline"
+              >
+                Review Pull Request #{run.summary.pullRequestNumber}
+                <ExternalLinkIcon className="size-3" />
+              </a>
+            </div>
+          )}
+
+          {run.contextIndexStatus && (
+            <p className="text-xs text-muted-foreground">
+              {run.contextIndexStatus === "completed" ? (
+                <>
+                  Imported stories are available under{" "}
+                  <Link
+                    to="/$workspaceSlug/product"
+                    params={{ workspaceSlug: workspace.slug }}
+                    className="text-primary underline"
+                  >
+                    Published
+                  </Link>
+                  .
+                </>
+              ) : run.contextIndexStatus === "failed" ? (
+                <>
+                  The import was published, but context indexing failed.{" "}
+                  {canCode ? (
+                    <>
+                      <Link
+                        to="/$workspaceSlug/repositories"
+                        params={{
+                          workspaceSlug: workspace.slug,
+                        }}
+                        hash="context"
+                        className="text-primary underline"
+                      >
+                        Open the context source
+                      </Link>{" "}
+                      and select Synchronize to retry indexing.
+                    </>
+                  ) : (
+                    "Ask a workspace administrator to synchronize the context source."
+                  )}
+                </>
+              ) : run.contextIndexStatus === "unavailable" ? (
+                run.missingContextIds?.length ? (
+                  <>
+                    The current index no longer matches these imported IDs:{" "}
+                    <code className="break-all">
+                      {run.missingContextIds.join(", ")}
+                    </code>
+                    . Check the import revision for later edits or deletions.
+                  </>
+                ) : (
+                  <>
+                    Werkli could not verify this import.{" "}
+                    <Link
+                      to="/$workspaceSlug/repositories"
+                      params={{
+                        workspaceSlug: workspace.slug,
+                      }}
+                      hash="context"
+                      className="text-primary underline"
+                    >
+                      Check the context source
+                    </Link>
+                  </>
+                )
+              ) : (
+                "The import was published and is waiting for context indexing."
+              )}
+            </p>
+          )}
+
+          {run.summary?.commitSha &&
+            (run.summary.publicationMode === "direct" ||
+              run.contextIndexStatus === "unavailable") && (
+              <div className="text-xs text-muted-foreground">
+                Atomic commit:{" "}
+                {run.summary.commitUrl ? (
+                  <a
+                    href={browserForgeUrl(run.summary.commitUrl)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-mono text-primary underline"
+                  >
+                    {run.summary.commitSha.slice(0, 8)}
+                  </a>
+                ) : (
+                  <span className="font-mono">
+                    {run.summary.commitSha.slice(0, 8)}
+                  </span>
+                )}
+              </div>
+            )}
+
+          {run.status === "failed" && (
+            <div className="space-y-1 text-compact">
+              <p>
+                {run.errorMessage ?? "Import failed."}{" "}
+                <code className="text-xs text-muted-foreground">
+                  {run.errorCode ?? "import_failed"}
+                </code>
+              </p>
+              {run.kind === "code" && (
+                <p className="text-muted-foreground">
+                  {run.summary?.pushStarted
+                    ? "The push may have started. Check the managed repository and confirm replacement before retrying."
+                    : "Failure occurred before pushing. The managed repository was not modified."}
+                </p>
+              )}
+            </div>
+          )}
+
+          {run.warnings.length > 0 && (
+            <div className="pt-1">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-expanded={warningsOpen}
+                onClick={() =>
+                  setExpandedWarnings((prev) => ({
+                    ...prev,
+                    [run.id]: !prev[run.id],
+                  }))
+                }
+              >
+                {warningsOpen ? (
+                  <ChevronDownIcon data-icon="inline-start" />
+                ) : (
+                  <ChevronRightIcon data-icon="inline-start" />
+                )}
+                <AlertTriangleIcon className="text-warning" />
+                {run.warnings.length} warning
+                {run.warnings.length === 1 ? "" : "s"}
+              </Button>
+              {warningsOpen && (
+                <ul className="mt-2 flex flex-col gap-1 rounded-md bg-muted p-3 text-compact">
+                  {run.warnings.map((w, i) => (
+                    <li key={`${w.externalId}-${i}`}>
+                      <span className="font-mono font-medium">
+                        {w.externalId}
+                      </span>{" "}
+                      ({w.code}): {w.message}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-2 empty:hidden">
+          {run.canCancel && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={
+                cancelImport.isPending &&
+                cancelImport.variables?.importId === run.id
+              }
+              onClick={() => handleCancel(run.id)}
+            >
+              <XCircleIcon data-icon="inline-start" />
+              Cancel
+            </Button>
+          )}
+          {run.canRecoverReview && (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={
+                recoverReview.isPending &&
+                recoverReview.variables?.importId === run.id
+              }
+              onClick={() =>
+                recoverReview.mutate({
+                  workspaceId: workspace.id,
+                  importId: run.id,
+                })
+              }
+            >
+              <RefreshCwIcon data-icon="inline-start" />
+              Check for pull request
+            </Button>
+          )}
+          {canRetry && (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => handleRetry(run)}
+            >
+              <RefreshCwIcon data-icon="inline-start" />
+              Retry
+            </Button>
+          )}
+        </div>
+      </article>
+    );
+  }
 
   return (
     <WorkspaceShell
