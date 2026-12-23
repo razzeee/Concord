@@ -259,7 +259,9 @@ test("report an accepted status when the chosen neighbor moved", async ({
     version: crypto.randomUUID(),
     failedPlacement: state.placementVersion,
   });
-  await expect(page.getByText("Card position changed")).toBeVisible();
+  await expect(
+    page.getByText("Card position changed", { exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Undo", exact: true }),
   ).toHaveCount(0);
