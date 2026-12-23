@@ -7633,6 +7633,7 @@ export function registerPlatformExtensionRoutes(
     if (!ctx) return;
     if (
       workbenchActor(request) ||
+      !ctx.access.capabilities.includes("product") ||
       !ctx.access.capabilities.includes("delivery")
     )
       throw new ExtensionHttpError(
@@ -10103,7 +10104,7 @@ export function registerPlatformExtensionRoutes(
   const checksPath =
     "/api/workspaces/:workspaceId/stories/:storyArtifactId/browser-checks";
   type CheckTransaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
-  async function requireVisibleStory(
+  async function requireBrowserCheckStory(
     tx: CheckTransaction,
     workspaceId: string,
     storyId: string,
@@ -10116,6 +10117,15 @@ export function registerPlatformExtensionRoutes(
         decision.reason,
         "You cannot view browser checks in this workspace.",
       );
+    return requireVisibleStory(tx, workspaceId, storyId, access);
+  }
+
+  async function requireVisibleStory(
+    tx: CheckTransaction,
+    workspaceId: string,
+    storyId: string,
+    access: WorkspaceAccess,
+  ) {
     const [story] = await tx
       .select({
         connectionId: contextIndexRuns.connectionId,
@@ -10296,7 +10306,7 @@ export function registerPlatformExtensionRoutes(
     storyArtifactId: string,
   ) {
     return db.transaction(async (tx) => {
-      const story = await requireVisibleStory(
+      const story = await requireBrowserCheckStory(
         tx,
         ctx.workspaceId,
         storyArtifactId,
@@ -10428,7 +10438,7 @@ export function registerPlatformExtensionRoutes(
           permission.reason,
           "Your workspace role cannot run a browser check",
         );
-      const story = await requireVisibleStory(
+      const story = await requireBrowserCheckStory(
         tx,
         ctx.workspaceId,
         storyArtifactId,
@@ -10591,7 +10601,7 @@ export function registerPlatformExtensionRoutes(
     attemptId: string,
   ) {
     const row = await db.transaction(async (tx) => {
-      await requireVisibleStory(
+      await requireBrowserCheckStory(
         tx,
         ctx.workspaceId,
         storyArtifactId,

@@ -15444,6 +15444,13 @@ Merged in 2024. Tracker: completed.
       expect(writes()).toBe(2);
       await database.db
         .update(workspaces)
+        .set({ capabilities: ["core", "delivery"] })
+        .where(eq(workspaces.id, workspaceId));
+      const disabled = await app.inject({ headers: viewer, url });
+      expect(disabled.statusCode).toBe(403);
+      expect(disabled.json().error.message).toMatch(/implementation links/);
+      await database.db
+        .update(workspaces)
         .set({ capabilities: ["core", "product"] })
         .where(eq(workspaces.id, workspaceId));
       expect((await app.inject({ headers: viewer, url })).statusCode).toBe(403);
