@@ -3,7 +3,6 @@ import {
   reviewedChangeUntil,
 } from "./delivery-review.js";
 import { withReviewLease } from "./review-lease.js";
-import { indexedReviewRevision } from "./review-index.js";
 import { checkPriority, priorityRows } from "./story-priority.js";
 import { registerAccountPreferenceRoutes } from "./account-preferences.js";
 import { approveStoryPost } from "./approve-story-post.js";
@@ -362,6 +361,7 @@ import {
   contextChangeSubmissions,
   draftSourceMatches,
   contextIndexRuns,
+  indexedReviewRevision,
   contextReviews,
   createDatabase,
   diffFilesSeen,

@@ -6,11 +6,6 @@ import {
 } from "./delivery-review.js";
 import { withReviewLease } from "./review-lease.js";
 import { checkPriority, priorityRows } from "./story-priority.js";
-import {
-  indexedReviewRevision,
-  reviewMergedAt,
-  sameReviewedHandles,
-} from "./review-index.js";
 import { configuredWorktreeRoot } from "./worktree-root.js";
 import {
   endedAssignments,
@@ -352,6 +347,11 @@ import {
   workspaceScheduleRuns,
   workspaces,
   storyScopeProperties,
+  storyFingerprint,
+  indexedReviewRevision,
+  reviewMergedAt,
+  sameReviewedHandles,
+  acceptedStoryMerge,
   activeImplementationLink,
   activeStoryObservation,
   storyObservationKey,
@@ -7007,9 +7007,16 @@ export function registerPlatformExtensionRoutes(
     const receipts = new Map<string, MergeReceipt>();
     const pathsById = selection?.pathByStoryId;
     const partialMerges = new Set<string>();
+    const acceptedMerges = new Set<string>();
     const unverifiedReceipts = new Set<string>();
     if (!urls.length && !selection)
-      return { stories, receipts, unverifiedReceipts, partialMerges };
+      return {
+        stories,
+        receipts,
+        unverifiedReceipts,
+        partialMerges,
+        acceptedMerges,
+      };
     const url = sql<string>`${auditEvents.metadata}->>'pullRequestUrl'`;
     const eventGeneration = auditRepositoryGeneration(
       repositoryId,
@@ -7059,6 +7066,7 @@ export function registerPlatformExtensionRoutes(
     const rows = await reader
       .select({
         receiptId: auditEvents.id,
+        accepted: acceptedStoryMerge(),
         createdAt: auditEvents.createdAt,
         metadata: auditEvents.metadata,
         action: auditEvents.action,
@@ -7089,6 +7097,7 @@ export function registerPlatformExtensionRoutes(
       metadata,
       eventGeneration,
       receiptId,
+      accepted,
       createdAt,
     } of rows) {
       if (typeof metadata.pullRequestUrl !== "string") continue;
@@ -7098,6 +7107,8 @@ export function registerPlatformExtensionRoutes(
       }
       if (action === "pull_request.merged_in_tandem") {
         const receipt = mergeReceiptSchema.safeParse(metadata);
+        if (accepted) acceptedMerges.add(metadata.pullRequestUrl);
+        else acceptedMerges.delete(metadata.pullRequestUrl);
         if (metadata.partial) partialMerges.add(metadata.pullRequestUrl);
         else partialMerges.delete(metadata.pullRequestUrl);
         if (receipt.success)
@@ -7150,7 +7161,13 @@ export function registerPlatformExtensionRoutes(
         receipts.set(url, verified ?? { ...receipt, receiptId: id });
       }),
     );
-    return { stories, receipts, unverifiedReceipts, partialMerges };
+    return {
+      stories,
+      receipts,
+      unverifiedReceipts,
+      partialMerges,
+      acceptedMerges,
+    };
   }
 
   async function legacyImplementationBranches(
@@ -7369,6 +7386,7 @@ export function registerPlatformExtensionRoutes(
       const {
         stories: implementationStories,
         receipts,
+        acceptedMerges,
         unverifiedReceipts,
       } = await loadPullRequestStoriesAndReceipts(
         ctx.workspaceId,
@@ -7481,6 +7499,9 @@ export function registerPlatformExtensionRoutes(
                 ? { storyMatchesCurrent: currentStories.has(story.id) }
                 : {}),
               mergeReceipt: receipts.get(pr.url),
+              ...(verifyMerges && {
+                mergeAccepted: acceptedMerges.has(pr.url),
+              }),
               unverifiedMergeReceipt:
                 (!receipts.has(pr.url) && unverifiedReceipts.has(pr.url)) ||
                 undefined,
@@ -9780,7 +9801,7 @@ export function registerPlatformExtensionRoutes(
         }
         verifiedMerges.add(receipt);
         if (
-          receipt.storyOutcome === "requires_review" ||
+          (receipt.storyOutcome === "requires_review" && !pr.mergeAccepted) ||
           receipt.storyOutcome === "write_failed"
         )
           unpublished =
@@ -20209,13 +20230,6 @@ export function registerPlatformExtensionRoutes(
         })
         .map((thread) => thread.id),
     );
-  }
-
-  function storyFingerprint(
-    properties: Parameters<typeof sql.join>[0][number],
-    markdown: Parameters<typeof sql.join>[0][number],
-  ) {
-    return sql<string>`encode(sha256(convert_to(jsonb_build_array(${properties}, ${markdown})::text, 'UTF8')), 'hex')`;
   }
 
   async function latestContextRun(workspaceId: string) {

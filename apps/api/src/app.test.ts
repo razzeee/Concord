@@ -65,6 +65,7 @@ import {
 } from "@werkli/contracts";
 import {
   auditEvents,
+  sameReviewedHandles,
   backfillWorkspaceOwners,
   analysisSessionAttempts,
   analysisSessionEvents,
@@ -115,7 +116,6 @@ import {
 } from "@werkli/git";
 import { createApp } from "./app.js";
 import { sameHandles } from "./delivery-review.js";
-import { sameReviewedHandles } from "./review-index.js";
 import { updateStoryMarkdown } from "@werkli/context";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -16133,7 +16133,13 @@ Merged in 2024. Tracker: completed.
     expect(writes()).toBe(before + 1);
   }, 60000);
 
-  test.each(["original", "renamed", "legacy receipt"])(
+  test.each([
+    "original",
+    "renamed",
+    "legacy receipt",
+    "implicit",
+    "independent",
+  ])(
     "an external merge preserves unpublished Workbench files for the %s Story",
     async (mode) => {
       const {
@@ -16302,6 +16308,36 @@ Merged in 2024. Tracker: completed.
         )
         .toBeUndefined();
       expect.soft((await detail()).uncertain).toBeUndefined();
+      if (mode === "implicit" || mode === "independent") {
+        if (mode === "independent")
+          await database.db.insert(interactiveThreads).values({
+            workspaceId,
+            createdByUserId: adminId,
+            agentProfileId: profile!.id,
+            title: "Separate work",
+            branch: "other",
+            storyPath: path,
+            storyArtifactId: "internal-0",
+            storyRevision: pinnedRevision,
+            storagePath: "other",
+            worktreePath: join(worktreePath, "other"),
+          });
+        const status = mode === "implicit" ? "done" : "in-progress";
+        await index("d".repeat(40), "");
+        expect((await detail()).status).toBe(status);
+        await index("e".repeat(40), "", false, "Refunded");
+        expect(await detail()).toMatchObject({ status, scopeChanged: true });
+        expect(
+          (
+            await app.inject({
+              headers,
+              url: `${base}/artifacts?type=story&storyWork=true`,
+            })
+          ).json().artifacts[0],
+        ).toMatchObject({ delivery: { status }, scopeChanged: true });
+        expect(await readFile(file, "utf8")).toBe("local edit");
+        return;
+      }
       if (mode === "renamed")
         expect((await read()).delivery.status).toBe("in-review");
       const reopen = await app.inject({
@@ -16362,6 +16398,9 @@ Merged in 2024. Tracker: completed.
   test.each([
     "stale index",
     "legacy accepted",
+    "legacy accepted reset",
+    "legacy accepted unlink",
+    "legacy accepted replacement",
     "legacy rejected",
     "legacy partial",
     "legacy link ready",
@@ -16380,6 +16419,12 @@ Merged in 2024. Tracker: completed.
     "automatic delivery on a protected context branch: %s",
     async (scenario) => {
       const legacy = scenario.startsWith("legacy");
+      const external =
+        scenario === "legacy accepted unlink"
+          ? await externalFixture()
+          : undefined;
+      const linked = await external?.update();
+      if (external) await external.index(head, "", true);
       const link = scenario.startsWith("legacy link");
       const change =
         scenario === "legacy converted" || scenario === "legacy closed";
@@ -16397,12 +16442,14 @@ Merged in 2024. Tracker: completed.
         repo,
         adminId,
         path,
-      } = await linkedReviewFixture(
-        "github",
-        !legacy && !partial && scenario !== "stale index",
-        false,
-        link,
-      );
+      } =
+        external ??
+        (await linkedReviewFixture(
+          "github",
+          !legacy && !partial && scenario !== "stale index",
+          false,
+          link,
+        ));
       if (legacy) {
         await index("c".repeat(40), "");
         expect((await read()).delivery.status).toBe(
@@ -16645,7 +16692,7 @@ Merged in 2024. Tracker: completed.
           uncertain: true,
           pending: true,
         });
-        accepted = scenario === "legacy accepted";
+        accepted = scenario.startsWith("legacy accepted");
         rejected = !accepted;
         expect((await read()).deliveryReview.state).toBe(
           accepted ? "merged" : "closed",
@@ -16660,6 +16707,34 @@ Merged in 2024. Tracker: completed.
             from: "in-review",
             to: "done",
             actor: "Merged request #3",
+          });
+          expect((await list()).status).toBe("done");
+          if (scenario === "legacy accepted reset")
+            await index("8".repeat(40), "delivery: {status: not-started}");
+          await index("f".repeat(40), "");
+          if (external)
+            expect(
+              (await external.update(linked!.json().linkId)).statusCode,
+            ).toBe(200);
+          if (scenario === "legacy accepted replacement")
+            await database.db
+              .update(repositoryConnections)
+              .set({ sourceGeneration: 2 })
+              .where(eq(repositoryConnections.id, repo.id));
+          if (scenario !== "legacy accepted") {
+            expect((await read()).delivery.status).not.toBe("done");
+            expect((await list()).status).not.toBe("done");
+            await index("9".repeat(40), "", false, "Refunded");
+            expect((await read()).delivery.status).not.toBe("done");
+            expect((await list()).status).not.toBe("done");
+            return;
+          }
+          expect.soft((await read()).delivery.status).toBe("done");
+          expect.soft((await list()).status).toBe("done");
+          await index("9".repeat(40), "", false, "Refunded");
+          expect((await read()).delivery).toMatchObject({
+            status: "done",
+            scopeChanged: true,
           });
           expect((await list()).status).toBe("done");
         } else expect((await list()).status).toBe("in-review");
@@ -16988,7 +17063,14 @@ Merged in 2024. Tracker: completed.
     ).toMatchObject({ delivery: { status: "in-review" }, scopeChanged: true });
   }, 60000);
 
-  test.each(["unlink", "replacement", "reopened", "explicit reset"])(
+  test.each([
+    "unlink",
+    "replacement",
+    "reopened",
+    "explicit reset",
+    "changed criteria",
+    "missing original revision",
+  ])(
     "a successful legacy merge loses authority after %s",
     async (mode) => {
       const { index, read, update, send, pr, repo, headers, base } =
@@ -17005,7 +17087,34 @@ Merged in 2024. Tracker: completed.
         await index("d".repeat(40), "delivery: {status: in-progress}");
       if (mode === "explicit reset")
         await index("d".repeat(40), "delivery: {status: not-started}");
-      await index("e".repeat(40), "");
+      if (mode === "changed criteria")
+        await index(
+          "d".repeat(40),
+          "delivery: {status: done}",
+          false,
+          "Changed",
+        );
+      if (mode === "missing original revision")
+        await database.db.delete(indexedContextArtifacts).where(
+          inArray(
+            indexedContextArtifacts.runId,
+            database.db
+              .select({ id: contextIndexRuns.id })
+              .from(contextIndexRuns)
+              .where(
+                and(
+                  eq(contextIndexRuns.workspaceId, repo.workspaceId),
+                  eq(contextIndexRuns.revision, pinnedRevision),
+                ),
+              ),
+          ),
+        );
+      await index(
+        "e".repeat(40),
+        "",
+        false,
+        mode === "changed criteria" ? "Changed" : "Paid",
+      );
       if (mode === "unlink")
         expect((await update(linked.json().linkId)).statusCode).toBe(200);
       if (mode === "replacement")

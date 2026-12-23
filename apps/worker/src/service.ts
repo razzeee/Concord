@@ -86,6 +86,7 @@ import {
   notExists,
   or,
   sql,
+  type SQL,
 } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import * as databaseSchema from "@werkli/database/schema";
@@ -181,11 +182,13 @@ import {
   workspaceImports,
   workspaces,
   storyScopeProperties,
+  storyFingerprint,
   activeStoryObservation,
   storyObservationKey,
   legacyDeliveryEvent,
   retainedLegacyStatus,
   removedCompletedDelivery,
+  acceptedStoryMerge,
   workspaceAvailable,
 } from "@werkli/database";
 import {
@@ -6270,24 +6273,27 @@ async function recordExternalDelivery(
   const completed = new Set<string>();
   const activeObservation = activeStoryObservation();
   if (legacy.length) {
-    const active = await tx.execute<{ story: string }>(sql`
-      select distinct s.stable_id as story from indexed_context_artifacts s
+    const matchesScope = (revision: SQL, path: SQL, fingerprint: SQL) => sql`(
+      ${fingerprint}=${storyFingerprint(sql`spec.properties - 'delivery' - 'owners' - 'status'`, sql`spec.markdown`)}
+      or exists(select from context_index_runs r join indexed_context_artifacts a on a.run_id=r.id
+        where r.connection_id=${data.connectionId} and r.revision=${revision} and r.status='completed'
+          and a.authoritative and a.stable_id=spec.stable_id and a.path=${path} and a.markdown=spec.markdown
+          and ${storyScopeProperties(sql`a.properties`)}=${storyScopeProperties(sql`spec.properties`)}))`;
+    const active = await tx.execute<{ story: string; thread: string }>(sql`
+      select spec.stable_id as story,t.id as thread from indexed_context_artifacts spec
       join interactive_threads t on t.workspace_id=${data.workspaceId}
-        and (t.story_artifact_id=s.stable_id or (t.story_artifact_id is null and t.story_path=s.path))
-      where s.run_id=${previous!.id} and s.type='story' and s.authoritative
-        and not (s.properties ? 'delivery')
+        and (t.story_artifact_id=spec.stable_id or (t.story_artifact_id is null and t.story_path=spec.path))
+      where spec.run_id=${previous!.id} and spec.type='story' and spec.authoritative
+        and not (spec.properties ? 'delivery')
         and t.status='active' and not t.review_handoff and coalesce(t.client_request_id,'') not like 'coding:%'
-        and (t.story_revision is null or exists(
-          select from context_index_runs r join indexed_context_artifacts a on a.run_id=r.id
-          where r.connection_id=${data.connectionId} and r.revision=t.story_revision and r.status='completed'
-            and a.path=coalesce(t.story_path,s.path) and a.stable_id=s.stable_id and a.markdown=s.markdown
-            and ${storyScopeProperties(sql`a.properties`)} = ${storyScopeProperties(sql`s.properties`)}))`);
-    for (const row of active.rows) ongoing.set(row.story, "in-progress");
+        and (t.story_revision is null or ${matchesScope(sql`t.story_revision`, sql`coalesce(t.story_path,spec.path)`, sql`t.delivered_story_fingerprint`)})`);
+    const mergedThreads = new Set<string>();
     const requestKey = storyObservationKey();
     const observations = await tx.execute<{
       story: string;
       metadata: Record<string, unknown>;
       completed: boolean;
+      thread: string | null;
     }>(sql`
       with latest as (
       select distinct on (target_id,${requestKey}) target_id as story,metadata,action,request_id,id
@@ -6300,27 +6306,59 @@ async function recordExternalDelivery(
         and (action='story.delivery' and (metadata ? 'scopeChanged' or metadata->>'from'<>metadata->>'to')
           or action in ('story.merge_observed','story.review_observed') and ${activeObservation})
       order by target_id,${requestKey},id desc)
-      select story,metadata, (metadata->>'state'='merged' and exists(
-        select from audit_events receipt
-        where receipt.workspace_id=${data.workspaceId}
-          and receipt.action='pull_request.merged_in_tandem'
-          and receipt.request_id=latest.request_id and receipt.target_id=latest.metadata->>'repositoryId'
-          and receipt.metadata->>'sourceGeneration'=latest.metadata->>'sourceGeneration'
-          and receipt.metadata->>'pullRequestUrl'=latest.metadata->>'pullRequestUrl'
-          and receipt.metadata->>'linkId' is not distinct from latest.metadata->>'linkId'
-          and receipt.metadata->>'linkedStoryId'=latest.story and receipt.metadata->>'merged'='true'
-          and receipt.metadata->>'storyOutcome' in ('updated','requires_review')
-          and receipt.metadata->>'partial' is distinct from 'true'
+      select latest.story,latest.metadata,verified.thread,verified.id is not null as completed from latest
+      left join lateral (
+        select audit_events.id,origin.thread from audit_events
+        join indexed_context_artifacts spec on spec.run_id=${previous!.id}
+          and spec.stable_id=latest.story and spec.type='story' and spec.authoritative
+        join lateral (
+          select t.id as thread,t.story_revision as revision,t.story_path as path,t.delivered_story_fingerprint as fingerprint
+          from interactive_threads t join repository_connections repo on repo.id::text=audit_events.target_id
+          where t.workspace_id=audit_events.workspace_id and not t.review_handoff
+            and (t.application_connection_id=repo.id or t.application_connection_id is null
+              and repo.kind='primary_application' and t.created_at>=repo.created_at)
+            and coalesce(t.application_source_generation,1)::text=audit_events.metadata->>'sourceGeneration'
+            and t.pull_request_url=audit_events.metadata->>'pullRequestUrl'
+            and t.pull_request_number::text=audit_events.metadata->>'pullRequestNumber'
+            and (t.story_artifact_id=latest.story or t.story_artifact_id is null and t.story_path=spec.path)
+            and not (audit_events.metadata ? 'linkId')
+          union all
+          select null,link.metadata->>'storyRevision',link.metadata->>'storyPath',audit_events.metadata->>'deliveredStoryFingerprint'
+          from audit_events link where link.workspace_id=audit_events.workspace_id
+            and link.target_id=audit_events.target_id and link.action='story.implementation_pr_opened'
+            and link.id<audit_events.id and link.metadata->>'storyArtifactId'=latest.story
+            and link.metadata->>'pullRequestUrl'=audit_events.metadata->>'pullRequestUrl'
+            and link.metadata->>'sourceGeneration'=audit_events.metadata->>'sourceGeneration'
+            and link.metadata->>'linkId' is not distinct from audit_events.metadata->>'linkId'
+        ) origin on origin.revision is not null
+        where audit_events.workspace_id=${data.workspaceId}
+          and latest.metadata->>'state'='merged'
+          and action='pull_request.merged_in_tandem'
+          and request_id=latest.request_id and target_id=latest.metadata->>'repositoryId'
+          and metadata->>'sourceGeneration'=latest.metadata->>'sourceGeneration'
+          and metadata->>'pullRequestUrl'=latest.metadata->>'pullRequestUrl'
+          and metadata->>'linkId' is not distinct from latest.metadata->>'linkId'
+          and metadata->>'linkedStoryId'=latest.story and metadata->>'merged'='true'
+          and (metadata->>'storyOutcome'='updated' or ${acceptedStoryMerge()})
+          and metadata->>'partial' is distinct from 'true'
+          and ${matchesScope(sql`origin.revision`, sql`origin.path`, sql`origin.fingerprint`)}
           and not exists(select from audit_events decision where decision.workspace_id=${data.workspaceId}
             and decision.action='story.delivery' and decision.target_id=latest.story
             and decision.metadata->>'connectionId'=${data.connectionId} and decision.id>latest.id
             and (decision.metadata ? 'scopeChanged' or decision.metadata->>'from'<>decision.metadata->>'to')
             and decision.metadata->>'to'<>'done' and decision.metadata->>'from'<>'done')
-      )) as completed from latest where action='story.delivery'
+        order by origin.thread nulls last limit 1
+      ) verified on true where action='story.delivery'
         or (action='story.review_observed' and metadata->>'uncertain'='false')
       order by action='story.delivery'`);
-    for (const { story, metadata, completed: verified } of observations.rows) {
+    for (const {
+      story,
+      metadata,
+      completed: verified,
+      thread,
+    } of observations.rows) {
       if (verified) completed.add(story);
+      if (thread) mergedThreads.add(thread);
       if (
         metadata.scopeChanged === true &&
         (metadata.to === "in-review" || metadata.to === "in-progress")
@@ -6332,6 +6370,9 @@ async function recordExternalDelivery(
           metadata.readiness === "ready" ? "in-review" : "in-progress",
         );
     }
+    for (const row of active.rows)
+      if (!mergedThreads.has(row.thread) && !ongoing.has(row.story))
+        ongoing.set(row.story, "in-progress");
   }
   const retainedStatuses = new Map(
     legacy.length

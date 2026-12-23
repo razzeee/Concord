@@ -2,6 +2,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import * as schema from "./schema.js";
 import { and, isNull, sql, type SQLWrapper } from "drizzle-orm";
+export * from "./review-index.js";
 
 export function activeImplementationLink(before?: number) {
   return sql`(not (audit_events.metadata ? 'linkId') or not exists (
@@ -68,6 +69,10 @@ export function activeStoryObservation() {
 
 export function storyScopeProperties(properties: SQLWrapper) {
   return sql`((jsonb_build_object('werkli_version', 1, 'relationships', '[]'::jsonb) || ${properties}) - array['delivery','status','owners'])`;
+}
+
+export function storyFingerprint(properties: SQLWrapper, markdown: SQLWrapper) {
+  return sql<string>`encode(sha256(convert_to(jsonb_build_array(${properties}, ${markdown})::text, 'UTF8')), 'hex')`;
 }
 
 export function workspaceAvailable(id: SQLWrapper) {
