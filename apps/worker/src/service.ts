@@ -6265,7 +6265,7 @@ async function recordExternalDelivery(
     const published = recorded.some(
       (row) => row.metadata.revision === data.revision,
     );
-    if (published && !departures.length) continue;
+
     const old = prior.get(story.id);
     const before = read(old?.properties.delivery);
     const after = read(story.properties.delivery);
@@ -6293,7 +6293,7 @@ async function recordExternalDelivery(
       !removed.length
     )
       continue;
-    if (old && !published) {
+    if (old && (!published || scopeChanged)) {
       const [publication] =
         changed && before.status === "done"
           ? await tx
@@ -6349,8 +6349,8 @@ async function recordExternalDelivery(
           at: new Date().toISOString(),
           from: before.status,
           to: after.status,
-          added,
-          removed,
+          added: published ? [] : added,
+          removed: published ? [] : removed,
         },
       });
     }
@@ -6412,7 +6412,7 @@ export async function processContextIndex(
       .limit(1);
     return Boolean(receipt);
   }
-  const prepare = async (tx: Transaction) => {
+  const prepare = async (tx: Transaction, failedSnapshot = false) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${runLock}))`);
     const [latestRun] = await tx
       .select()
@@ -6489,9 +6489,10 @@ export async function processContextIndex(
         )
           missing.add(sha);
       }
-      if (missing.size) return { missing, workspace, connection, revision };
+      if (missing.size && !failedSnapshot)
+        return { missing, workspace, connection, revision };
     }
-    if (latestRun?.status === "completed") {
+    if (latestRun?.status === "completed" && !failedSnapshot) {
       if (current && revision && !latestRun.current) {
         await recordExternalDelivery(
           tx,
@@ -6578,43 +6579,49 @@ export async function processContextIndex(
     if (!run) throw new Error("Context index run was not prepared");
     return { run, workspace, connection, revision };
   };
-  let prepared = await db.transaction(prepare);
+  let prepared = await db.transaction((tx) => prepare(tx));
+  let snapshotFailure: { error: unknown } | undefined;
   while (prepared?.missing) {
     const { connection, workspace, revision, missing } = prepared;
-    const credential = connection.credentialEncrypted
-      ? decryptRepositoryCredential(
-          connection.credentialEncrypted,
-          encryptionKey,
-        )
-      : undefined;
-    for (const sha of missing) {
-      const snapshot = await reader(
-        omitUndefined({ url: revision.url, revision: sha, credential }),
-      );
-      if (snapshot.revision !== sha) throw new Error("revision_mismatch");
-      const teams = new Map<string, Set<string>>();
-      for (const story of parseContextSnapshot(
-        snapshot.files,
-        workspace.capabilities as Capability[],
-      ).artifacts) {
-        if (!story.authoritative || story.type !== "story" || !story.id)
-          continue;
-        const delivery = storyDeliverySchema.safeParse(
-          story.properties.delivery,
-        ).data;
-        if (delivery)
-          teams.set(
-            story.id,
-            new Set(delivery.assignees.map((ref) => ref.toLowerCase())),
-          );
+    try {
+      const credential = connection.credentialEncrypted
+        ? decryptRepositoryCredential(
+            connection.credentialEncrypted,
+            encryptionKey,
+          )
+        : undefined;
+      for (const sha of missing) {
+        const snapshot = await reader(
+          omitUndefined({ url: revision.url, revision: sha, credential }),
+        );
+        if (snapshot.revision !== sha) throw new Error("revision_mismatch");
+        const teams = new Map<string, Set<string>>();
+        for (const story of parseContextSnapshot(
+          snapshot.files,
+          workspace.capabilities as Capability[],
+        ).artifacts) {
+          if (!story.authoritative || story.type !== "story" || !story.id)
+            continue;
+          const delivery = storyDeliverySchema.safeParse(
+            story.properties.delivery,
+          ).data;
+          if (delivery)
+            teams.set(
+              story.id,
+              new Set(delivery.assignees.map((ref) => ref.toLowerCase())),
+            );
+        }
+        snapshots.set(`${connection.sourceGeneration}:${sha}`, teams);
       }
-      snapshots.set(`${connection.sourceGeneration}:${sha}`, teams);
+    } catch (error) {
+      snapshotFailure = { error };
     }
-    prepared = await db.transaction(prepare);
+    prepared = await db.transaction((tx) => prepare(tx, !!snapshotFailure));
   }
   if (!prepared) return;
 
   try {
+    if (snapshotFailure) throw snapshotFailure.error;
     const credential = prepared.connection.credentialEncrypted
       ? decryptRepositoryCredential(
           prepared.connection.credentialEncrypted,

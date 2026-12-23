@@ -14134,7 +14134,11 @@ Merged in 2024. Tracker: completed.
       await stage(revision, frontmatter, accepted, criterion, standing, owner);
       await processRevision(revision, accepted);
     }
-    async function processRevision(revision: string, accepted = false) {
+    async function processRevision(
+      revision: string,
+      accepted = false,
+      missing?: string,
+    ) {
       const [queued] = await database.db
         .select()
         .from(jobOutbox)
@@ -14172,7 +14176,9 @@ Merged in 2024. Tracker: completed.
               revision,
               operationId: crypto.randomUUID(),
             },
-            snapshots: Object.fromEntries(snapshots),
+            snapshots: Object.fromEntries(
+              [...snapshots].filter(([sha]) => sha !== missing),
+            ),
           }),
         ],
         { cwd: new URL("../../worker/", import.meta.url), timeout: 15000 },
@@ -15374,6 +15380,23 @@ Merged in 2024. Tracker: completed.
         await processRevision(revision);
         expect((await read()).indexedRevision).toBe(pinnedRevision);
       }
+      if (scenario === "superseded") {
+        await expect(processRevision(next, false, revision)).rejects.toThrow();
+        const [failure] = await database.db
+          .select()
+          .from(contextIndexRuns)
+          .where(
+            and(
+              eq(contextIndexRuns.workspaceId, workspaceId),
+              eq(contextIndexRuns.revision, next),
+            ),
+          );
+        expect(failure).toMatchObject({
+          status: "failed",
+          errorCode: "context_index_failed",
+          retryAt: expect.any(Date),
+        });
+      }
       await processRevision(next);
       if (scenario === "superseded") await processRevision(next);
       const asViewer = async () =>
@@ -16517,6 +16540,34 @@ Merged in 2024. Tracker: completed.
     },
     45000,
   );
+
+  test("an assignment cannot hide a scope change carried into Done", async () => {
+    const { read, index, headers, base, path } = await deliveryFixture();
+    await index(pinnedRevision, "delivery: {status: done}");
+    repositoryFiles[0]!.content = repositoryFiles[0]!.content.replace(
+      "- Paid",
+      "- Refunded",
+    );
+    publishStory = async (input) => {
+      repositoryFiles = input.files;
+      head = "c".repeat(40);
+      return { revision: head, branch: input.branch, filesWritten: 1 };
+    };
+    const result = await app.inject({
+      method: "POST",
+      headers,
+      url: `${base}/stories/delivery`,
+      payload: {
+        path,
+        baseRevision: pinnedRevision,
+        action: "assign",
+        assignees: ["@ada@team.example"],
+      },
+    });
+    expect(result.statusCode, result.body).toBe(200);
+    await index(head, "", true);
+    expect((await read()).delivery.scopeChanged).toBe(true);
+  }, 30000);
 
   test("a changed Story keeps completion visible until an editor confirms the new scope", async () => {
     const { read, index, headers, base, path } = await deliveryFixture();
