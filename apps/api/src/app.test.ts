@@ -14624,6 +14624,16 @@ Merged in 2024. Tracker: completed.
     return { ...fixture, url, update, retry };
   }
 
+  test("GitHub fork requests cannot create an implementation link", async () => {
+    const { pr, update, url, headers, writes } = await externalFixture();
+    pr.head.repo.id = 99;
+    const result = await update();
+    expect(result.statusCode, result.body).toBe(409);
+    expect(result.json().error.message).toMatch(/fork/i);
+    expect((await app.inject({ headers, url })).json()[0].links).toEqual([]);
+    expect(writes()).toBe(0);
+  }, 60000);
+
   test.each(["start", "retry", "later decision", "done"])(
     "an old ready request uses the original link time after %s",
     async (mode) => {

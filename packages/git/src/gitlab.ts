@@ -282,6 +282,7 @@ export const gitLabWebhookAdapter: GitForgeWebhookAdapter = {
     const push = this.normalizePushEvent(payload);
     return { ...push, deleted };
   },
+  supportsImplementationSource: () => true,
   implementationEvent(name, payload) {
     if (
       this.classifyEvent(name, payload) !== "pull_request" ||

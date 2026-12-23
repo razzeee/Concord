@@ -503,6 +503,7 @@ import {
   encryptRepositoryCredential,
   decryptRepositoryCredential,
   gitForgePullRequestUrl,
+  getGitForgeWebhookAdapter,
   gitHttpUsername,
   GitForgeRequestError,
   GitForgePullRequestRejectedError,
@@ -7617,8 +7618,10 @@ export function registerPlatformExtensionRoutes(
     );
     if (!repo || repo.pin.kind === "context" || !repo.pin.externalRepositoryId)
       throw conflict;
+    const repositoryId = repo.pin.externalRepositoryId;
+    const provider = parseGitForgeType(repo.forge.provider);
     const url = gitForgePullRequestUrl(
-      parseGitForgeType(repo.forge.provider),
+      provider,
       repo.forge.baseUrl,
       repo.fullName,
       number,
@@ -7692,6 +7695,18 @@ export function registerPlatformExtensionRoutes(
           !Number.isFinite(Date.parse(detail.updatedAt)))
       )
         throw conflict;
+      if (
+        detail &&
+        !getGitForgeWebhookAdapter(provider).supportsImplementationSource(
+          repositoryId,
+          detail.headRepositoryId,
+        )
+      )
+        throw new ExtensionHttpError(
+          409,
+          "unsupported_implementation_source",
+          "Link a pull request from this repository. Werkli cannot track requests from forks or unknown sources on this host.",
+        );
       const linkId = unlink ?? crypto.randomUUID();
       await db.transaction(async (tx) => {
         await tx.execute(

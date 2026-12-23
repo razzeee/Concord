@@ -478,6 +478,10 @@ export interface GitForgeWebhookAdapter {
   normalizePushEvent(payload: unknown): GitForgePushEvent;
   normalizeBranchEvent(payload: unknown, deleted: boolean): GitForgePushEvent;
   normalizePullRequestEvent(payload: unknown): GitForgePullRequestEvent;
+  supportsImplementationSource(
+    repositoryId: number,
+    headRepositoryId: number | undefined,
+  ): boolean;
   implementationEvent(
     rawEvent: string,
     payload: unknown,

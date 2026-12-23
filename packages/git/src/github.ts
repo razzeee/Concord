@@ -151,12 +151,17 @@ export const gitHubWebhookAdapter: GitForgeWebhookAdapter = {
   },
   normalizePushEvent: normalizeForgejoPushEvent,
   normalizeBranchEvent: normalizeForgejoBranchEvent,
+  supportsImplementationSource: (repositoryId, headRepositoryId) =>
+    repositoryId === headRepositoryId,
   implementationEvent(name, payload) {
     if (name !== "pull_request") return null;
     const change = event.extend({ number: id }).safeParse(payload);
     if (
       !change.success ||
-      change.data.pull_request.head.repo?.id !== change.data.repository.id
+      !this.supportsImplementationSource(
+        change.data.repository.id,
+        change.data.pull_request.head.repo?.id,
+      )
     )
       return null;
     if (

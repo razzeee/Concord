@@ -3,6 +3,20 @@ import { parseNextLink, parseRetryAt } from "./forge.js";
 import { createGitForgeProvider, getGitForgeWebhookAdapter } from "./index.js";
 
 test.each(["forgejo", "github", "gitlab"] as const)(
+  "%s implementation links follow the webhook source policy",
+  (provider) => {
+    const adapter = getGitForgeWebhookAdapter(provider);
+    expect(adapter.supportsImplementationSource(7, 7)).toBe(true);
+    expect(adapter.supportsImplementationSource(7, 8)).toBe(
+      provider !== "github",
+    );
+    expect(adapter.supportsImplementationSource(7, undefined)).toBe(
+      provider !== "github",
+    );
+  },
+);
+
+test.each(["forgejo", "github", "gitlab"] as const)(
   "%s reports only explicit review readiness",
   async (provider) => {
     const sha = "a".repeat(40);
@@ -49,6 +63,8 @@ test("GitLab does not invent an event time for a review update", () => {
       action: "update",
       id: 9,
       iid: 1,
+      source_project_id: 8,
+      target_project_id: 5,
       state: "opened",
       url: "https://gitlab.example/team/app/-/merge_requests/1",
       source_branch: "topic",
@@ -56,6 +72,7 @@ test("GitLab does not invent an event time for a review update", () => {
     },
   });
   expect(event?.sourceTimestamp).toBe("");
+  expect(event?.repositoryId).toBe(5);
 });
 
 test.each(["forgejo", "github"] as const)(
@@ -85,6 +102,10 @@ test.each(["forgejo", "github"] as const)(
       repositoryId: 3,
       pullRequest: { number: 4 },
     });
+    payload.pull_request.head.repo.id = 8;
+    const fork = adapter.implementationEvent("pull_request", payload);
+    if (provider === "github") expect(fork).toBeNull();
+    else expect(fork?.repositoryId).toBe(3);
   },
 );
 

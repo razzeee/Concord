@@ -275,6 +275,7 @@ export const forgejoWebhookAdapter: GitForgeWebhookAdapter = {
   normalizePushEvent: normalizeForgejoPushEvent,
   normalizeBranchEvent: normalizeForgejoBranchEvent,
   normalizePullRequestEvent: normalizeForgejoPullRequestEvent,
+  supportsImplementationSource: () => true,
   implementationEvent(name, payload) {
     if (name !== "pull_request") return null;
     return normalizeForgejoPullRequestEvent(
