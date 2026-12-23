@@ -107,7 +107,14 @@ export function useBoardMoves(
           const target = storyDeliverySchema.shape.status.parse(
             data.action === "reopen" ? "in-progress" : data.action,
           );
-          offerUndo(id, data.path, target, revision, description);
+          offerUndo(
+            id,
+            data.path,
+            target,
+            revision,
+            description,
+            placementVersion,
+          );
         }
         if (placementVersion)
           pending.current.set(id, { version: placementVersion, accepted });
@@ -136,6 +143,7 @@ export function useBoardMoves(
     target: Status,
     baseRevision: string,
     description: string | undefined,
+    placementVersion: string | undefined,
     duration = 12000,
   ) {
     toast({
@@ -149,7 +157,14 @@ export function useBoardMoves(
           toast.dismiss(id);
           move.mutate({
             workspaceId,
-            data: { path, baseRevision, action: "undo" },
+            data: {
+              path,
+              baseRevision,
+              action: "undo",
+              ...(placementVersion && {
+                placement: { version: placementVersion },
+              }),
+            },
           });
         },
       },
@@ -195,6 +210,7 @@ export function useBoardMoves(
           story.delivery.status,
           revision,
           storyTitle(story),
+          reviewed.version,
           Math.min(remaining, 12000),
         );
       }

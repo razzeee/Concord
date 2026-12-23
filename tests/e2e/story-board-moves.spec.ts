@@ -315,7 +315,14 @@ test("offer Undo when the reviewed position reaches both boards", async ({
     peer.getByRole("button", { name: "Undo", exact: true }),
   ).toHaveCount(0);
   await expect(undo).toBeVisible();
+  const request = page.waitForRequest((req) =>
+    req.url().endsWith("/stories/delivery"),
+  );
   await undo.click();
+  expect((await request).postDataJSON()).toMatchObject({
+    action: "undo",
+    placement: { version: state.placementVersion },
+  });
   await expect(
     column(peer, "Not started").getByText(refund.title),
   ).toBeVisible();
@@ -359,11 +366,19 @@ test("choose a destination neighbor from the board menu", async ({
   });
   const column = peer.getByRole("region", { name: "In review" });
   await expect(column.locator("h3")).toHaveText([receipts.title, refund.title]);
+  const acceptedVersion = refund.priority.version;
+  const undo = page.waitForRequest((req) =>
+    req.url().endsWith("/stories/delivery"),
+  );
   await page
     .locator('[data-slot="toast-content"]')
     .filter({ hasText: refund.title })
     .getByRole("button", { name: "Undo" })
     .click();
+  expect((await undo).postDataJSON()).toMatchObject({
+    action: "undo",
+    placement: { version: acceptedVersion },
+  });
   await expect(column.locator("h3")).toHaveText([receipts.title]);
   if (test.info().project.name === "desktop") {
     const board = page.getByRole("region", { name: "Story board" });

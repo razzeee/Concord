@@ -17675,6 +17675,7 @@ Merged in 2024. Tracker: completed.
     "hidden neighbor",
     "implicit neighbor",
     "changed column",
+    "newer assignment",
   ])(
     "Board column Undo with an interleaved %s",
     async (mode) => {
@@ -17760,6 +17761,31 @@ Merged in 2024. Tracker: completed.
       expect(moved.statusCode, moved.body).toBe(200);
       await index(head, "", true);
       await hideNeighbor();
+      if (mode === "newer assignment") {
+        const second = { origin, cookie: await signIn() };
+        const send = (action: string, data: object = {}) =>
+          app.inject({
+            method: "POST",
+            headers: second,
+            url: `${base}/stories/delivery`,
+            payload: { path, baseRevision: head, action, ...data },
+          });
+        const assigned = await send("assign", {
+          assignees: ["@ada@team.example"],
+        });
+        expect(assigned.statusCode, assigned.body).toBe(200);
+        await index(head, "", true);
+        expect(
+          (
+            await send("undo", {
+              placement: { version: moved.json().placementVersion },
+            })
+          ).statusCode,
+        ).toBe(409);
+        expect(writes).toBe(2);
+        expect((await send("undo")).statusCode).toBe(200);
+        return;
+      }
       if (mode === "changed column") {
         await database.db
           .update(indexedContextArtifacts)
@@ -17796,7 +17822,17 @@ Merged in 2024. Tracker: completed.
       const done = column(await list(), "done").filter(
         (id) => id !== "internal-0",
       );
-      const undo = await change(true);
+      const undo = await app.inject({
+        method: "POST",
+        headers,
+        url: `${base}/stories/delivery`,
+        payload: {
+          path,
+          baseRevision: head,
+          action: "undo",
+          placement: { version: moved.json().placementVersion },
+        },
+      });
       expect(undo.statusCode, undo.body).toBe(200);
       await index(head, "", true);
       await hideNeighbor();
@@ -18894,6 +18930,7 @@ Merged in 2024. Tracker: completed.
     ["forge_review", "start", "superseded"],
     ["forge_review", "start", "unplaced"],
     ["forge_review", "start", "delayed"],
+    ["forge_review", "start", "assigned"],
     ["forge_review", "reconcile", ""],
   ] as const)(
     "delivery respects %s policy and protected branches across sessions for %s %s",
@@ -19398,12 +19435,41 @@ Merged in 2024. Tracker: completed.
           expect(undo.json().reviewUrl).toBe(reviewUrl);
         }
         if (timing && timing !== "stale") {
+          if (timing === "assigned") {
+            const assigned = await app.inject({
+              method: "POST",
+              headers: second,
+              url: `${base}/stories/delivery`,
+              payload: {
+                path,
+                baseRevision: acceptedRevision,
+                action: "assign",
+                assignees: [],
+              },
+            });
+            expect(assigned.statusCode, assigned.body).toBe(200);
+            await index(head, "", true);
+            expect(
+              (await positions()).find((row) => row.id === "internal-0")
+                ?.priority.version,
+            ).toBe(response.json().placementVersion);
+          }
           const undo = await app.inject({
             method: "POST",
             headers,
             url: `${base}/stories/delivery`,
-            payload: { path, baseRevision: acceptedRevision, action: "undo" },
+            payload: {
+              path,
+              baseRevision: timing === "assigned" ? head : acceptedRevision,
+              action: "undo",
+              placement: { version: response.json().placementVersion },
+            },
           });
+          if (timing === "assigned") {
+            expect(undo.statusCode, undo.body).toBe(409);
+            expect((await read()).delivery.assignees).toEqual([]);
+            return;
+          }
           expect(undo.statusCode, undo.body).toBe(200);
           await index(head, "", true);
           expect((await positions()).map((row) => row.id)).toEqual(

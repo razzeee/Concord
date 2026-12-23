@@ -6189,7 +6189,8 @@ export function registerPlatformExtensionRoutes(
     ).data;
     let reversal: z.infer<typeof deliveryEventSchema> | undefined;
     if (action === "undo") {
-      if (placement) throw conflict;
+      if (placement?.side || placement?.anchor || placement?.anchorVersion)
+        throw conflict;
       const [last] = await db
         .select()
         .from(auditEvents)
@@ -6256,8 +6257,12 @@ export function registerPlatformExtensionRoutes(
       )
         throw conflict;
       reversal ??= deliveryEventSchema.parse(last.metadata);
-      if (accepted) {
-        const original = acceptedPlacementSchema.parse(accepted);
+      const original = accepted
+        ? acceptedPlacementSchema.parse(accepted)
+        : undefined;
+      if (placement && placement.version !== original?.acceptedVersion)
+        throw conflict;
+      if (original) {
         placement = { version: original.acceptedVersion, ...original.restore };
       }
       if (
