@@ -4630,6 +4630,34 @@ function ReviewedDeliveryUndo({
   );
 }
 
+type DeliveryUndoConfirmation = { title: string; confirm: () => void };
+const DeliveryUndoContext = createContext<
+  (request: DeliveryUndoConfirmation) => void
+>(() => {});
+
+function DeliveryUndoProvider({ children }: { children: React.ReactNode }) {
+  const [request, setRequest] = useState<DeliveryUndoConfirmation | null>(null);
+  return (
+    <DeliveryUndoContext.Provider value={setRequest}>
+      {children}
+      <ConfirmDialog
+        open={!!request}
+        onOpenChange={(open) => {
+          if (!open) setRequest(null);
+        }}
+        title="Mark this Story as Done?"
+        description={`${request?.title} may still have open work.`}
+        confirmLabel="Mark Done anyway"
+        variant="default"
+        onConfirm={() => {
+          setRequest(null);
+          request?.confirm();
+        }}
+      />
+    </DeliveryUndoContext.Provider>
+  );
+}
+
 function StoryDelivery({
   workspaceId,
   board = false,
@@ -4657,6 +4685,7 @@ function StoryDelivery({
       onError: (error) => toast.error(error.message),
     },
   });
+  const confirmUndo = useContext(DeliveryUndoContext);
   const undo = werkli.usePostApiWorkspacesWorkspaceIdStoriesDelivery({
     mutation: {
       onSettled: () => invalidate(path),
@@ -4667,8 +4696,17 @@ function StoryDelivery({
             : "Delivery change undone",
         });
       },
-      onError: (error) => {
-        if (error.status === 409) void showConflict();
+      onError: (error, variables) => {
+        if (error.code === "open_work" && !variables.data.confirmOpenWork)
+          confirmUndo({
+            title: detail.artifact.title ?? "This Story",
+            confirm: () =>
+              undo.mutate({
+                ...variables,
+                data: { ...variables.data, confirmOpenWork: true },
+              }),
+          });
+        else if (error.status === 409) void showConflict();
         else toast.error(error.message);
       },
     },
@@ -13322,7 +13360,9 @@ createRoot(document.getElementById("root")!, reactErrorOptions).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <Toaster>
-        <RouterProvider router={router} />
+        <DeliveryUndoProvider>
+          <RouterProvider router={router} />
+        </DeliveryUndoProvider>
       </Toaster>
     </QueryClientProvider>
   </StrictMode>,

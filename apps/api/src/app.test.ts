@@ -20085,6 +20085,10 @@ Merged in 2024. Tracker: completed.
       status: "in-progress",
       assignees: ["@ada@team.example"],
     });
+    expect((await change("undo")).json().error.code).toBe("open_work");
+    expect(pushes).toBe(3);
+    expect(await accept("undo", true)).toMatchObject({ status: "done" });
+    expect(await accept("reopen")).toMatchObject({ status: "in-progress" });
     expect(await accept("not-started")).toMatchObject({
       status: "not-started",
     });
@@ -20092,8 +20096,8 @@ Merged in 2024. Tracker: completed.
       (await read()).deliveryHistory.map(
         (event: { cause: string }) => event.cause,
       ),
-    ).toEqual(["not-started", "reopen", "done", "in-review"]);
-    expect(pushes).toBe(4);
+    ).toEqual(["not-started", "reopen", "undo", "reopen", "done", "in-review"]);
+    expect(pushes).toBe(6);
   }, 60000);
 
   test.each(["keep-done", "reopen"])(

@@ -6,6 +6,9 @@ for (const mode of ["direct", "forge_review"])
     browser,
   }) => trackWork(page, browser, mode));
 
+test("Undo Reopen rejects a stale confirmation", async ({ page, browser }) =>
+  trackWork(page, browser, "direct", false, 1, "undo", true));
+
 test("manage delivery from the Story list", async ({ page, browser }) =>
   trackWork(page, browser, "direct", true));
 
@@ -25,6 +28,21 @@ test("filter 320 published Stories and update one within the request budget", as
 }) => trackWork(page, browser, "direct", true, 320));
 
 for (const scheme of ["light", "dark"] as const) {
+  for (const entry of ["details", "list", "review"] as const)
+    test(`Undo Reopen with open work from ${entry} in ${scheme}`, async ({
+      page,
+      browser,
+    }) => {
+      await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+      await trackWork(
+        page,
+        browser,
+        entry === "review" ? "forge_review" : "direct",
+        entry === "list",
+        1,
+        "undo",
+      );
+    });
   test(`Product owners can retry signed reviews only in ${scheme}`, async ({
     page,
     browser,
@@ -47,7 +65,8 @@ async function trackWork(
   mode: string,
   list = false,
   count = 1,
-  collaborate?: "status" | "assign" | "link" | "owner",
+  collaborate?: "status" | "assign" | "link" | "owner" | "undo",
+  staleUndo = false,
 ) {
   let standing = "approved";
   const reads: string[] = [];
@@ -82,6 +101,11 @@ async function trackWork(
   let canRetry = collaborate !== "owner";
   let needsRedelivery = false;
   let reviewedUndoUntil: string | undefined;
+  const undos: unknown[] = [];
+  if (collaborate === "undo") {
+    offline = uncertain = false;
+    delivery.status = "done";
+  }
   let review:
     | { state: string; url: string; status: string; assignees: string[] }
     | undefined;
@@ -172,6 +196,8 @@ async function trackWork(
         if (endpoint === `${base}/stories/delivery`) {
           expect(editor || collaborate).toBeTruthy();
           const body = request.postDataJSON();
+          if (collaborate === "undo" && body.action === "undo")
+            undos.push(body);
           const independent =
             collaborate &&
             body.action === "assign" &&
@@ -196,12 +222,23 @@ async function trackWork(
             revision = "d".repeat(40);
             return route.fulfill({ json: { revision, reviewUrl: null } });
           }
+          if (
+            collaborate === "undo" &&
+            body.action === "undo" &&
+            !body.confirmOpenWork
+          )
+            return route.fulfill({
+              status: 409,
+              json: {
+                error: { code: "open_work", message: "There is open work." },
+              },
+            });
           if (mode === "forge_review") {
             if (body.action === "undo") {
               review = {
                 state: "pending",
                 url: "https://git.example/team/context/pulls/2",
-                status: delivery.status,
+                status: collaborate === "undo" ? "done" : delivery.status,
                 assignees: ["@ada@team.example", "@sam@team.example"],
               };
               reviewedUndoUntil = undefined;
@@ -437,6 +474,56 @@ async function trackWork(
     name: "Delivery status",
     exact: true,
   });
+  if (collaborate === "undo") {
+    const reviewed = mode === "forge_review";
+    await page.bringToFront();
+    const button = (name: string) =>
+      page.getByRole("button", { name, exact: true });
+    const filter = page.getByLabel("Filter by Delivery status");
+    if (list) {
+      await filter.selectOption("done");
+      await button("Manage delivery").click();
+    }
+    if (list) await button("Reopen").press("Enter");
+    else await button("Reopen").click();
+    if (reviewed) {
+      await expect(page.getByText("Pending delivery review")).toBeVisible();
+      review = undefined;
+      revision = "c".repeat(40);
+      delivery.status = "in-progress";
+      reviewedUndoUntil = new Date(Date.now() + 60000).toISOString();
+      await page.reload();
+    }
+    if (list) await expect(button("Manage delivery")).toHaveCount(0);
+    else await expect(status).toHaveValue("in-progress");
+    const undo = button(reviewed ? "Undo delivery change" : "Undo");
+    const original = { path, baseRevision: revision, action: "undo" };
+    await expect(undo).toBeVisible();
+    await undo.click();
+    const confirm = button("Mark Done anyway");
+    await expect(confirm).toBeVisible();
+    expect(undos).toEqual([original]);
+    if (reviewed) {
+      await button("Cancel").click();
+      await expect(confirm).toBeHidden();
+      expect(undos).toEqual([original]);
+      await undo.click();
+      await expect(confirm).toBeVisible();
+    }
+    if (staleUndo) revision = "d".repeat(40);
+    await confirm.click();
+    if (staleUndo)
+      await expect(
+        page.getByRole("listitem", { name: "Delivery change declined" }),
+      ).toBeVisible();
+    else if (reviewed)
+      await expect(page.getByText("Proposed status: Done")).toBeVisible();
+    else if (list) await expect(button("Manage delivery")).toBeVisible();
+    else await expect(status).toHaveValue("done");
+    expect(undos.at(-1)).toEqual({ ...original, confirmOpenWork: true });
+    await reader.close();
+    return;
+  }
   if (collaborate === "owner") {
     const notice = page
       .getByRole("status")
