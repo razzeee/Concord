@@ -6236,6 +6236,55 @@ async function recordExternalDelivery(
       .filter((row) => row.run === previous?.id)
       .map((row) => [row.id, row]),
   );
+  const resets = stories.flatMap((story) =>
+    story.run === runId &&
+    story.id &&
+    prior.has(story.id) &&
+    prior.get(story.id)?.properties.delivery === undefined &&
+    storyDeliverySchema.safeParse(story.properties.delivery).data?.status ===
+      "not-started"
+      ? [story.id]
+      : [],
+  );
+  if (resets.length)
+    await tx.execute(sql`update story_priorities set previous_version=version
+      where connection_id=${data.connectionId} and status='not-started'
+      and story_id in (${sql.join(
+        resets.map((id) => sql`${id}`),
+        sql`, `,
+      )})`);
+  const legacy = [...prior.values()].flatMap((story) =>
+    story.id && story.properties.delivery === undefined ? [story.id] : [],
+  );
+  const completed = new Set(
+    legacy.length
+      ? (
+          await tx.execute<{ story: string }>(sql`
+    with latest as (
+      select distinct on (target_id) target_id as story, action, metadata
+      from audit_events where workspace_id=${data.workspaceId}
+        and target_id in (${sql.join(
+          legacy.map((id) => sql`${id}`),
+          sql`, `,
+        )})
+        and metadata->>'connectionId'=${data.connectionId}
+        and action in ('story.delivery','story.merge_observed','story.review_observed')
+      order by target_id,id desc
+    )
+    select story from latest l where
+      (l.action='story.delivery' and l.metadata->>'to'='done' and l.metadata->>'scopeChanged'='true')
+      or (l.action='story.merge_observed' and l.metadata->>'mergeOutcome' in ('requires-review','write-failed')
+        and exists (
+          select from audit_events a join repository_connections r on r.id::text=a.target_id
+          where a.workspace_id=${data.workspaceId} and a.action='pull_request.merged_in_tandem'
+            and r.deleted_at is null and r.source_generation::text=l.metadata->>'sourceGeneration'
+            and a.target_id=l.metadata->>'repositoryId' and a.metadata->>'sourceGeneration'=r.source_generation::text
+            and a.metadata->>'pullRequestUrl'=l.metadata->>'pullRequestUrl'
+            and a.metadata->>'linkedStoryId'=l.story and a.metadata->>'merged'='true'
+        ))`)
+        ).rows.map((row) => row.story)
+      : [],
+  );
   const manual = await tx
     .select({ id: auditEvents.targetId, metadata: auditEvents.metadata })
     .from(auditEvents)
@@ -6267,6 +6316,10 @@ async function recordExternalDelivery(
     const before = read(old?.properties.delivery);
     const after = read(story.properties.delivery);
     if (!before || !after) continue;
+    if (completed.has(story.id)) {
+      before.status = "done";
+      if (story.properties.delivery === undefined) after.status = "done";
+    }
     const original = new Set(before.assignees.map((ref) => ref.toLowerCase()));
     for (const { metadata } of recorded)
       for (const ref of deliveryEventSchema.parse(metadata).added)

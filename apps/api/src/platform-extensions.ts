@@ -1,4 +1,9 @@
-import { matchesReviewedChange, withReviewLease } from "./delivery-review.js";
+import {
+  matchesReviewedChange,
+  reviewReachedIndex,
+  reviewedChangeUntil,
+  withReviewLease,
+} from "./delivery-review.js";
 import { checkPriority, priorityRows } from "./story-priority.js";
 import { configuredWorktreeRoot } from "./worktree-root.js";
 import {
@@ -1700,7 +1705,7 @@ export function registerPlatformExtensionRoutes(
         if (indexed) return;
       }
       if (status === proposal.status) {
-        if (delivery.event.from !== delivery.event.to) return;
+        if (reviewReachedIndex(delivery, status)) return;
         const [current] = await reader
           .select({ properties: indexedContextArtifacts.properties })
           .from(indexedContextArtifacts)
@@ -1719,12 +1724,7 @@ export function registerPlatformExtensionRoutes(
           );
         const team = storyDeliverySchema.safeParse(current?.properties.delivery)
           .data?.assignees;
-        if (
-          team &&
-          delivery.event.added.every((handle) => team.includes(handle)) &&
-          delivery.event.removed.every((handle) => !team.includes(handle))
-        )
-          return;
+        if (reviewReachedIndex(delivery, status, team)) return;
       }
       return { ...proposal, state: "merged" as const };
     }
@@ -1764,6 +1764,7 @@ export function registerPlatformExtensionRoutes(
       z.infer<typeof deliveryProposalSchema>,
       "storyId" | "event"
     > & { placement?: z.infer<typeof changeStoryDeliverySchema>["placement"] },
+    anchorStatus: string | undefined,
   ) {
     if (delivery.placement) {
       const { version, side, anchor, anchorVersion } = delivery.placement;
@@ -1791,7 +1792,7 @@ export function registerPlatformExtensionRoutes(
           target === card ||
           target.version !== anchorVersion ||
           (delivery.event.cause !== "undo" &&
-            target.status !== delivery.event.to)
+            anchorStatus !== delivery.event.to)
         )
           throw conflict;
       }
@@ -1871,6 +1872,36 @@ export function registerPlatformExtensionRoutes(
       );
     const operationId = crypto.randomUUID();
     const branch = `werkli/${subject}-${operationId}`;
+    let anchorStatus: string | undefined;
+    if (delivery?.placement?.anchor && delivery.event.cause !== "undo") {
+      const run = await latestContextRun(ctx.workspaceId);
+      if (run?.connectionId === repo.id && run.revision === revision) {
+        const [anchor] = await db
+          .select()
+          .from(indexedContextArtifacts)
+          .where(
+            and(
+              eq(indexedContextArtifacts.runId, run.id),
+              eq(indexedContextArtifacts.stableId, delivery.placement.anchor),
+              eq(indexedContextArtifacts.type, "story"),
+              eq(indexedContextArtifacts.authoritative, true),
+              arrayContained(
+                indexedContextArtifacts.capabilities,
+                ctx.access.capabilities,
+              ),
+            ),
+          );
+        if (anchor) {
+          const effective = await storyDelivery(
+            ctx.workspaceId,
+            ctx.access,
+            anchor,
+            run,
+          );
+          if (!effective.uncertain) anchorStatus = effective.status;
+        }
+      }
+    }
     const result = await db.transaction(async (tx) => {
       let action: "workspace.setup" | "product.use" | "engineering.use" =
         "workspace.setup";
@@ -1954,7 +1985,7 @@ export function registerPlatformExtensionRoutes(
           `Workspace publication settings changed. Reload the ${subject} and retry.`,
         );
       const placement = delivery?.placement
-        ? await preparePlacement(tx, repo, delivery)
+        ? await preparePlacement(tx, repo, delivery, anchorStatus)
         : undefined;
       const proposal = delivery && { ...delivery, placement };
       if (delivery?.review)
@@ -7861,6 +7892,7 @@ export function registerPlatformExtensionRoutes(
     access: WorkspaceAccess,
     run: typeof contextIndexRuns.$inferSelect,
     stories: (typeof indexedContextArtifacts.$inferSelect)[],
+    userId?: string,
   ) {
     const ids = stories.flatMap((story) =>
       story.stableId ? [story.stableId] : [],
@@ -7876,9 +7908,10 @@ export function registerPlatformExtensionRoutes(
         position: number;
         version: string;
         accepted_revision: string | null;
+        indexed_revision: string | null;
         failed: string | null;
       }>(sql`
-        select story_id, position, version, accepted_revision, case when not applied then requested_version end as failed from story_priorities left join story_placement_results using(connection_id,story_id)
+        select story_id, position, version, accepted_revision, indexed_revision, case when not applied then requested_version end as failed from story_priorities left join story_placement_results using(connection_id,story_id)
         where connection_id = ${run.connectionId} and story_id = any(array[${sql.join(
           ids.map((id) => sql`${id}`),
           sql`, `,
@@ -8006,6 +8039,7 @@ export function registerPlatformExtensionRoutes(
     const activeMembers = new Set(members);
     const ended = new Map<string, Set<string>>();
     const pending = new Map<string, string>();
+    const proposals = new Map<string, z.infer<typeof deliveryProposalSchema>>();
     const decisions = new Map<
       string,
       { at: number; closed: boolean; merged: boolean }
@@ -8050,13 +8084,34 @@ export function registerPlatformExtensionRoutes(
     for (const row of ranks.rows)
       if (row.accepted_revision) indexed.add(row.accepted_revision);
     const uncertain = new Set<string>();
+    const retainedDone = new Set<string>();
+    const changes = new Map<string, Record<string, unknown>>();
+    const reviewed = new Map<string, z.infer<typeof deliveryProposalSchema>>();
     for (const { id, action, metadata } of events) {
+      if (
+        action === "story.delivery_reviewed" &&
+        typeof metadata.mergeRevision === "string"
+      ) {
+        const proposal = deliveryProposalSchema.safeParse(
+          metadata.delivery,
+        ).data;
+        if (proposal?.placement)
+          reviewed.set(proposal.placement.acceptedVersion, proposal);
+      }
       if (action === "story.delivery" || action === "story.review_observed") {
         if (metadata.uncertain === true) uncertain.add(id);
         else uncertain.delete(id);
       }
       if (action === "story.delivery" || action === "story.assignment_ended") {
+        changes.set(id, metadata);
         const event = deliveryEventSchema.parse(metadata);
+        if (
+          action === "story.delivery" &&
+          (event.scopeChanged !== undefined || event.from !== event.to)
+        ) {
+          if (event.scopeChanged && event.to === "done") retainedDone.add(id);
+          else retainedDone.delete(id);
+        }
         const removed = ended.get(id) ?? new Set<string>();
         updateEndedAssignments(removed, action, event);
         ended.set(id, removed);
@@ -8067,8 +8122,13 @@ export function registerPlatformExtensionRoutes(
         action === "story.delivery_review_failed"
       ) {
         if (metadata.rejected === true) pending.delete(id);
-        else if (typeof metadata.operationId === "string")
+        else if (typeof metadata.operationId === "string") {
           pending.set(id, metadata.operationId);
+          const proposal = deliveryProposalSchema.safeParse(
+            metadata.delivery,
+          ).data;
+          if (proposal) proposals.set(metadata.operationId, proposal);
+        }
       } else if (
         action === "story.delivery_reviewed" &&
         pending.get(id) === metadata.operationId &&
@@ -8078,14 +8138,29 @@ export function registerPlatformExtensionRoutes(
         pending.delete(id);
     }
     const priority = new Map(
-      ranks.rows.map((row) => [
-        row.story_id,
-        {
-          position: row.position,
-          version: row.version,
-          ...(row.failed && { failedPlacement: row.failed }),
-        },
-      ]),
+      ranks.rows.map((row) => {
+        const version = row.failed ?? row.version;
+        const until =
+          row.indexed_revision === run.revision && deliveryAction(access)
+            ? reviewedChangeUntil(
+                userId,
+                run.revision,
+                reviewed.get(version),
+                changes.get(row.story_id),
+              )
+            : undefined;
+        return [
+          row.story_id,
+          {
+            position: row.position,
+            version: row.version,
+            ...(row.failed && { failedPlacement: row.failed }),
+            ...(until && {
+              reviewedPlacement: { version, applied: !row.failed, until },
+            }),
+          },
+        ] as const;
+      }),
     );
     return new Map(
       stories.map((story, i) => {
@@ -8107,11 +8182,20 @@ export function registerPlatformExtensionRoutes(
             : undefined;
         const removed = ended.get(id);
         const decision = decisions.get(pending.get(id) ?? "");
+        const proposal = proposals.get(pending.get(id) ?? "");
+        const accepted =
+          decision?.merged &&
+          proposal &&
+          reviewReachedIndex(proposal, explicit?.status, explicit?.assignees);
         const closed = decision?.closed && !decision.merged;
         const assignees =
           explicit?.assignees.map((handle) => handle.toLowerCase()) ?? [];
         const delivery = {
-          status: explicit?.status ?? evidence?.status ?? "not-started",
+          status:
+            explicit?.status ??
+            (retainedDone.has(id) && evidence
+              ? "done"
+              : (evidence?.status ?? "not-started")),
           assignees: [
             ...new Set(
               assignees.filter(
@@ -8119,7 +8203,7 @@ export function registerPlatformExtensionRoutes(
               ),
             ),
           ],
-          ...(pending.has(id) && !closed && { pending: true }),
+          ...(pending.has(id) && !closed && !accepted && { pending: true }),
           ...(assignees.some((handle) => removed?.has(handle)) && {
             cleanup: true,
           }),
@@ -8174,6 +8258,35 @@ export function registerPlatformExtensionRoutes(
     );
   }
 
+  async function inferredDone(
+    workspaceId: string,
+    access: WorkspaceAccess,
+    revision: string,
+    path: string,
+  ) {
+    const run = await latestContextRun(workspaceId);
+    if (!run?.current || run.revision !== revision) return false;
+    const [story] = await db
+      .select()
+      .from(indexedContextArtifacts)
+      .where(
+        and(
+          eq(indexedContextArtifacts.runId, run.id),
+          eq(indexedContextArtifacts.path, path),
+          eq(indexedContextArtifacts.type, "story"),
+          eq(indexedContextArtifacts.authoritative, true),
+          arrayContained(
+            indexedContextArtifacts.capabilities,
+            access.capabilities,
+          ),
+        ),
+      );
+    return (
+      !!story &&
+      (await storyDelivery(workspaceId, access, story, run)).status === "done"
+    );
+  }
+
   async function storyDelivery(
     workspaceId: string,
     access: WorkspaceAccess,
@@ -8212,6 +8325,24 @@ export function registerPlatformExtensionRoutes(
     }
     if (!run.current || properties.delivery !== undefined)
       return { status: "not-started" as const, assignees: [], uncertain: true };
+    if (story.stableId) {
+      const [last] = await db
+        .select({ metadata: auditEvents.metadata })
+        .from(auditEvents)
+        .where(
+          and(
+            eq(auditEvents.workspaceId, workspaceId),
+            eq(auditEvents.action, "story.delivery"),
+            eq(auditEvents.targetId, story.stableId),
+            sql`${auditEvents.metadata}->>'connectionId'=${run.connectionId}`,
+            sql`(${auditEvents.metadata} ? 'scopeChanged' or ${auditEvents.metadata}->>'from' <> ${auditEvents.metadata}->>'to')`,
+          ),
+        )
+        .orderBy(desc(auditEvents.id))
+        .limit(1);
+      if (last?.metadata.scopeChanged === true && last.metadata.to === "done")
+        return { status: "done" as const, assignees: [] };
+    }
     const { status, assignees, uncertain } = await deliveryEvidence(
       workspaceId,
       access,
@@ -20981,6 +21112,7 @@ export function registerPlatformExtensionRoutes(
     notifyWorkbenchCommandTerminal,
     notifyThreadUpdated,
     storyDelivery,
+    inferredDone,
     storyListWork,
     deliveryAction,
     deliveryReview,

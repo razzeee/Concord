@@ -1992,6 +1992,13 @@ export const storyPrioritySchema = z.object({
   position: z.number().int().positive(),
   version: idSchema,
   failedPlacement: idSchema.optional(),
+  reviewedPlacement: z
+    .object({
+      version: idSchema,
+      applied: z.boolean(),
+      until: z.string().datetime(),
+    })
+    .optional(),
 });
 
 export const storyDeliverySchema = z.object({

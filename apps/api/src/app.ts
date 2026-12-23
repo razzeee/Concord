@@ -1,4 +1,4 @@
-import { matchesReviewedChange, withReviewLease } from "./delivery-review.js";
+import { reviewedChangeUntil, withReviewLease } from "./delivery-review.js";
 import { checkPriority, priorityRows } from "./story-priority.js";
 import { registerAccountPreferenceRoutes } from "./account-preferences.js";
 import { approveStoryPost } from "./approve-story-post.js";
@@ -1680,6 +1680,7 @@ export async function createApp(options: AppOptions) {
       );
       return {
         revision: connection.currentRevision,
+        access,
         sourceStatus: connection.status,
         sourceErrorCode: connection.errorCode,
         artifacts: parseContextSnapshot(
@@ -3190,17 +3191,24 @@ export async function createApp(options: AppOptions) {
         (item) => item.path === draft.path,
       );
       let reopenDiff;
-      if (
-        original?.type === "story" &&
-        !errors.length &&
-        storyDeliverySchema.safeParse(original.properties.delivery).data
-          ?.status === "done"
-      ) {
+      if (original?.type === "story" && !errors.length) {
         const [proposed] = parseContextSnapshot(
           [{ path: draft.path, content: draft.renderedMarkdown }],
           source.capabilities,
         ).artifacts;
-        if (proposed && storyScopeChanged(original, proposed)) {
+        if (
+          proposed &&
+          storyScopeChanged(original, proposed) &&
+          (storyDeliverySchema.safeParse(original.properties.delivery).data
+            ?.status === "done" ||
+            (original.properties.delivery === undefined &&
+              (await platformExtensions.inferredDone(
+                draft.workspaceId,
+                source.access,
+                source.revision,
+                draft.path,
+              ))))
+        ) {
           if (
             storyDeliverySchema.safeParse(proposed.properties.delivery).data
               ?.status !== "done"
@@ -11165,6 +11173,7 @@ export async function createApp(options: AppOptions) {
                     item.authoritative &&
                     item.stableId,
                 ),
+                user.id,
               )
             : undefined;
         return artifactCollectionSchema.parse({
@@ -11343,6 +11352,10 @@ export async function createApp(options: AppOptions) {
                 action: auditEvents.action,
                 metadata: auditEvents.metadata,
                 actorId: auditEvents.actorId,
+                placementCurrent: sql<boolean>`case when ${auditEvents.action}='story.delivery_reviewed' then exists(
+                  select from story_priorities where connection_id=${context.run.connectionId}
+                    and story_id=${artifact.stableId} and version::text=${auditEvents.metadata}#>>'{delivery,placement,acceptedVersion}'
+                ) end`,
                 indexedPlacement: sql<
                   string | null
                 >`case when ${auditEvents.action}='story.delivery_reviewed' then (
@@ -11397,18 +11410,20 @@ export async function createApp(options: AppOptions) {
       const proposal = deliveryProposalSchema.safeParse(
         merged.get(context.run.revision),
       ).data;
-      const undoUntil =
-        lastChange && typeof lastChange.metadata.at === "string"
-          ? Date.parse(lastChange.metadata.at) + 60000
-          : 0;
       const reviewedUndoUntil =
-        proposal?.actorId === user.id &&
-        !proposal.placement &&
         platformExtensions.deliveryAction(context.access) &&
-        lastChange?.metadata.revision === context.run.revision &&
-        matchesReviewedChange(proposal.event, lastChange.metadata) &&
-        undoUntil > Date.now()
-          ? new Date(undoUntil).toISOString()
+        (!proposal?.placement ||
+          history?.some(
+            (row) =>
+              row.placementCurrent &&
+              row.indexedPlacement === context.run.revision,
+          ))
+          ? reviewedChangeUntil(
+              user.id,
+              context.run.revision,
+              proposal,
+              lastChange?.metadata,
+            )
           : undefined;
       const ended = new Set<string>();
       const changes = history

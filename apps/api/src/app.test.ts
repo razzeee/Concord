@@ -14119,7 +14119,10 @@ Merged in 2024. Tracker: completed.
             path: `context/product/stories/${id}.md`,
             content: checkout.content
               .replace("internal-0", id)
-              .replace(/^delivery:.*$/m, `delivery: {status: ${column}}`),
+              .replace(
+                /^delivery:.*(?:\n +.*)*/m,
+                `delivery: {status: ${column}}`,
+              ),
           })),
         ]),
       );
@@ -14896,6 +14899,58 @@ Merged in 2024. Tracker: completed.
     60000,
   );
 
+  test("verified legacy completion survives a scope edit and requires a publishing decision", async () => {
+    const { index, read, headers, path, base, send, pr } =
+      await linkedReviewFixture("github");
+    const revision = "d".repeat(40);
+    await index(revision, "");
+    pr.merged = true;
+    pr.merge_commit_sha = "b".repeat(40);
+    pr.merged_at = new Date().toISOString();
+    publishStory = async () => {
+      throw new Error("offline");
+    };
+    await send("closed", 65, pr, crypto.randomUUID(), 503);
+    expect((await read()).delivery.status).toBe("done");
+    const preview = await app.inject({
+      method: "POST",
+      headers,
+      url: `${base}/changes/preview`,
+      payload: {
+        requestId: crypto.randomUUID(),
+        path,
+        existing: true,
+        baseRevision: revision,
+        artifact: {
+          id: "internal-0",
+          type: "story",
+          title: "Checkout",
+          status: "approved",
+          owners: ["Product"],
+          capabilities: ["product"],
+          relationships: [],
+          markdown:
+            "## Description\nCheckout\n\n## Acceptance criteria\n- Refunded\n",
+        },
+      },
+    });
+    expect(preview.statusCode, preview.body).toBe(200);
+    expect.soft(preview.json().reopenDiff).toBeTruthy();
+    await index("e".repeat(40), "", false, "Refunded");
+    expect((await read()).delivery).toMatchObject({
+      status: "done",
+      scopeChanged: true,
+    });
+    const list = await app.inject({
+      headers,
+      url: `${base}/artifacts?type=story&storyWork=true`,
+    });
+    expect(list.json().artifacts[0]).toMatchObject({
+      scopeChanged: true,
+      delivery: { status: "done" },
+    });
+  }, 60000);
+
   test("merging a request for the previous specification leaves the Story in review", async () => {
     const { read, index, send, pr, writes } =
       await linkedReviewFixture("github");
@@ -15121,6 +15176,89 @@ Merged in 2024. Tracker: completed.
       });
     },
     45000,
+  );
+
+  test.each(["anchor", "reset"])(
+    "Board placement uses an inferred %s",
+    async (scenario) => {
+      const { index, workspaceId, adminId, path, headers, base } =
+        await deliveryFixture("approved", { alpha: "not-started" });
+      await index(pinnedRevision, "delivery: {status: not-started}");
+      const inferred = scenario === "anchor" ? "alpha" : "internal-0";
+      await database.db
+        .update(indexedContextArtifacts)
+        .set({ properties: {} })
+        .where(eq(indexedContextArtifacts.stableId, inferred));
+      if (scenario === "reset")
+        repositoryFiles[0]!.content = repositoryFiles[0]!.content.replace(
+          /^delivery:.*$/m,
+          "",
+        );
+      const [profile] = await database.db
+        .insert(workspaceAgentProfiles)
+        .values({
+          workspaceId,
+          createdByUserId: adminId,
+          scope: "workspace_bot",
+          name: "Implementation",
+          provider: "fixture",
+          model: "fixture",
+        })
+        .returning();
+      await database.db.insert(interactiveThreads).values({
+        workspaceId,
+        createdByUserId: adminId,
+        agentProfileId: profile!.id,
+        title: "Implementation",
+        branch: "topic",
+        storyPath:
+          scenario === "anchor" ? "context/product/stories/alpha.md" : path,
+        storyArtifactId: inferred,
+        storyRevision: pinnedRevision,
+        storagePath: "unused",
+        worktreePath: "unused",
+        status: "active",
+      });
+      const list = async () =>
+        (
+          await app.inject({
+            headers,
+            url: `${base}/artifacts?type=story&storyWork=true`,
+          })
+        ).json().artifacts;
+      const [alpha, source] = await list();
+      expect((scenario === "anchor" ? alpha : source).delivery.status).toBe(
+        "in-progress",
+      );
+      publishStory = async (input) => {
+        repositoryFiles = input.files;
+        head = "e".repeat(40);
+        return { revision: head, branch: input.branch, filesWritten: 1 };
+      };
+      const moved = await app.inject({
+        method: "POST",
+        headers,
+        url: `${base}/stories/delivery`,
+        payload: {
+          path,
+          baseRevision: pinnedRevision,
+          action: scenario === "anchor" ? "in-progress" : "not-started",
+          placement: {
+            version: source.priority.version,
+            anchor: "alpha",
+            anchorVersion: alpha.priority.version,
+            side: "before",
+          },
+        },
+      });
+      expect(moved.statusCode, moved.body).toBe(200);
+      await index(head, "", true);
+      expect(
+        (await list()).find((item: { id: string }) => item.id === "internal-0")
+          .priority,
+      ).toMatchObject({ position: 1, version: moved.json().placementVersion });
+    },
+    30000,
   );
 
   test.each([false, true])(
@@ -16123,14 +16261,17 @@ Merged in 2024. Tracker: completed.
     ["forge_review", "start", "skipped"],
     ["forge_review", "start", "stale"],
     ["forge_review", "assign", ""],
+    ["forge_review", "assign", "unplaced"],
+    ["forge_review", "start", "unplaced"],
     ["forge_review", "reconcile", ""],
   ] as const)(
     "delivery respects %s policy and protected branches across sessions for %s %s",
     async (mode, action, timing) => {
+      const placed = timing && timing !== "unplaced";
       const { index, workspaceId, headers, path, base, read } =
         await deliveryFixture(
           "approved",
-          timing ? { alpha: "in-progress", beta: "in-progress" } : {},
+          placed ? { alpha: "in-progress", beta: "in-progress" } : {},
         );
       const assigning = action === "assign";
       const departing = action === "reconcile";
@@ -16156,8 +16297,8 @@ Merged in 2024. Tracker: completed.
           }[]
         ).sort((a, b) => a.priority.position - b.priority.position);
       };
-      const initial = timing ? await positions() : [];
-      const placement = timing
+      const initial = placed ? await positions() : [];
+      const placement = placed
         ? {
             version: initial[2]!.priority.version,
             side: "after",
@@ -16216,7 +16357,7 @@ Merged in 2024. Tracker: completed.
           state: closed ? "closed" : "open",
           merged,
           merge_commit_sha: merged
-            ? timing === "skipped"
+            ? timing === "skipped" || timing === "unplaced"
               ? "f".repeat(40)
               : acceptedRevision
             : null,
@@ -16421,7 +16562,7 @@ Merged in 2024. Tracker: completed.
       } else {
         merged = true;
         expect((await read()).deliveryReview.state).toBe("merged");
-        if (timing)
+        if (placed)
           expect((await positions()).map((row) => row.priority)).toEqual(
             initial.map((row) => row.priority),
           );
@@ -16448,14 +16589,58 @@ Merged in 2024. Tracker: completed.
             : `delivery: {status: in-progress, assignees: ["@ada@team.example"]}`,
         );
         if (timing === "late") await notify(true);
-        if (timing) {
+        if (timing === "unplaced") {
+          expect((await read()).deliveryReview).toBeUndefined();
+          expect(
+            (
+              await app.inject({
+                headers,
+                url: `${base}/artifacts?type=story&storyWork=true`,
+              })
+            ).json().artifacts[0].delivery.pending,
+          ).toBeFalsy();
+          return;
+        }
+        if (placed) {
           const ordered = await positions();
+          expect((await read()).reviewedUndoUntil).toEqual(
+            timing === "stale" ? undefined : expect.any(String),
+          );
+          expect(
+            ordered.find((item) => item.id === "internal-0")?.priority,
+          ).toMatchObject({
+            reviewedPlacement: {
+              version: response.json().placementVersion,
+              applied: timing !== "stale",
+              until: expect.any(String),
+            },
+          });
           expect(ordered.map((row) => row.id)).toEqual(
             timing === "stale"
               ? ["internal-0", "beta", "alpha"]
               : ["alpha", "internal-0", "beta"],
           );
           expect(await positions(headers)).toEqual(ordered);
+          if (timing === "early") {
+            const peer = { origin, cookie: await signIn("other@example.com") };
+            const [member] = await database.db
+              .select()
+              .from(users)
+              .where(eq(users.email, "other@example.com"));
+            await database.db
+              .insert(workspaceMemberships)
+              .values({ workspaceId, userId: member!.id, roles: ["engineer"] });
+            expect(
+              (await positions(peer)).find((item) => item.id === "internal-0")
+                ?.priority,
+            ).not.toHaveProperty("reviewedPlacement");
+            const otherDetail = await app.inject({
+              headers: peer,
+              url: `${base}/artifact?path=${path}`,
+            });
+            expect(otherDetail.statusCode).toBe(200);
+            expect(otherDetail.json().reviewedUndoUntil).toBeUndefined();
+          }
           if (timing === "stale") {
             expect(ordered[0]!.priority).toMatchObject({
               failedPlacement: response.json().placementVersion,
