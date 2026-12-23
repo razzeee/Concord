@@ -1,10 +1,12 @@
 import {
   matchesReviewedChange,
+  sameHandles,
   reviewReachedIndex,
   reviewedChangeUntil,
-  withReviewLease,
 } from "./delivery-review.js";
+import { withReviewLease } from "./review-lease.js";
 import { checkPriority, priorityRows } from "./story-priority.js";
+import { indexedReviewRevision, reviewMergedAt } from "./review-index.js";
 import { configuredWorktreeRoot } from "./worktree-root.js";
 import {
   endedAssignments,
@@ -516,6 +518,7 @@ import {
   parseContextSnapshot,
   renderStoryDelivery,
   hasAssignee,
+  storyScopeChanged,
   renderContextArtifact,
 } from "@werkli/context";
 import {
@@ -1709,28 +1712,33 @@ export function registerPlatformExtensionRoutes(
           .limit(1);
         if (indexed) return;
       }
-      if (status === proposal.status) {
-        if (reviewReachedIndex(delivery, status)) return;
-        const [current] = await reader
-          .select({ properties: indexedContextArtifacts.properties })
-          .from(indexedContextArtifacts)
-          .innerJoin(
-            contextIndexRuns,
-            eq(contextIndexRuns.id, indexedContextArtifacts.runId),
-          )
-          .where(
-            and(
-              eq(contextIndexRuns.connectionId, connectionId),
-              eq(contextIndexRuns.current, true),
-              eq(indexedContextArtifacts.stableId, storyId),
-              eq(indexedContextArtifacts.type, "story"),
-              eq(indexedContextArtifacts.authoritative, true),
-            ),
-          );
-        const team = storyDeliverySchema.safeParse(current?.properties.delivery)
-          .data?.assignees;
-        if (reviewReachedIndex(delivery, status, team)) return;
-      }
+      if (reviewReachedIndex(delivery, status)) return;
+      const [current] = await reader
+        .select({
+          properties: indexedContextArtifacts.properties,
+          superseded: sql<boolean>`exists(
+            select from audit_events where workspace_id=${workspaceId} and target_id=${connectionId}
+            and action='story.delivery_reviewed' and metadata->>'operationId'=${operationId}
+            and metadata->>'mergeRevision'=${pull.mergeRevision} and ${reviewMergedAt(sql`metadata`, sql`created_at`)}<=${contextIndexRuns.createdAt})`,
+        })
+        .from(indexedContextArtifacts)
+        .innerJoin(
+          contextIndexRuns,
+          eq(contextIndexRuns.id, indexedContextArtifacts.runId),
+        )
+        .where(
+          and(
+            eq(contextIndexRuns.connectionId, connectionId),
+            eq(contextIndexRuns.current, true),
+            eq(indexedContextArtifacts.stableId, storyId),
+            eq(indexedContextArtifacts.type, "story"),
+            eq(indexedContextArtifacts.authoritative, true),
+          ),
+        );
+      const team = storyDeliverySchema.safeParse(current?.properties.delivery)
+        .data?.assignees;
+      if (current?.superseded || reviewReachedIndex(delivery, status, team))
+        return;
       return { ...proposal, state: "merged" as const };
     }
     if (pull.state === "closed")
@@ -1769,7 +1777,7 @@ export function registerPlatformExtensionRoutes(
       z.infer<typeof deliveryProposalSchema>,
       "storyId" | "event"
     > & { placement?: z.infer<typeof changeStoryDeliverySchema>["placement"] },
-    anchorStatus: string | undefined,
+    anchorStatus: z.infer<typeof storyDeliverySchema>["status"] | undefined,
   ) {
     if (delivery.placement) {
       const { version, side, anchor, anchorVersion } = delivery.placement;
@@ -1877,7 +1885,7 @@ export function registerPlatformExtensionRoutes(
       );
     const operationId = crypto.randomUUID();
     const branch = `werkli/${subject}-${operationId}`;
-    let anchorStatus: string | undefined;
+    let anchorStatus: z.infer<typeof storyDeliverySchema>["status"] | undefined;
     if (delivery?.placement?.anchor && delivery.event.cause !== "undo") {
       const run = await latestContextRun(ctx.workspaceId);
       if (run?.connectionId === repo.id && run.revision === revision) {
@@ -2041,8 +2049,7 @@ export function registerPlatformExtensionRoutes(
           if (
             existing.state === "pending" &&
             existing.status === delivery.proposal.status &&
-            JSON.stringify(existing.assignees) ===
-              JSON.stringify(delivery.proposal.assignees)
+            sameHandles(existing.assignees, delivery.proposal.assignees)
           ) {
             const prior = existing.placement;
             if (
@@ -6118,7 +6125,8 @@ export function registerPlatformExtensionRoutes(
           where a.workspace_id=${ctx.workspaceId} and (
             (a.target_id=${repo.id} and a.action='story.delivery_reviewed'
               and a.metadata#>>'{delivery,storyId}'=${base.stableId}
-              and (a.metadata->>'mergeRevision'=${baseRevision} or
+              and a.metadata->>'mergeRevision' is not null
+              and (${indexedReviewRevision(repo.id, sql`a.metadata`, sql`a.created_at`)}=${baseRevision} or
                 (a.metadata->>'mergeRevision'=r.accepted_revision and a.metadata#>>'{delivery,placement,acceptedVersion}'=r.requested_version::text)))
             or (a.target_id=${base.stableId} and a.action='story.delivery'
               and a.metadata->>'connectionId'=${repo.id} and a.metadata->>'revision'=r.accepted_revision
@@ -6163,8 +6171,12 @@ export function registerPlatformExtensionRoutes(
         Date.now() - Date.parse(reversal.at) > 60_000 ||
         reversal.scopeChanged !== undefined ||
         current.status !== reversal.to ||
-        reversal.added.some((handle) => !current.assignees.includes(handle)) ||
-        reversal.removed.some((handle) => current.assignees.includes(handle))
+        reversal.added.some(
+          (handle) => !hasAssignee(current.assignees, handle),
+        ) ||
+        reversal.removed.some((handle) =>
+          hasAssignee(current.assignees, handle),
+        )
       )
         throw conflict;
     }
@@ -6189,11 +6201,11 @@ export function registerPlatformExtensionRoutes(
             ? "in-progress"
             : action;
     if (action === "reopen" && before.status !== "done") throw conflict;
-    if (
-      (action === "done" ||
-        (reversal && status === "done" && before.status !== "done")) &&
-      !confirmOpenWork
-    ) {
+    const completing =
+      action === "done" ||
+      (action === "undo" && status === "done" && before.status !== "done");
+    if (completing && storyScopeChanged(base, story)) throw conflict;
+    if (completing && !confirmOpenWork) {
       const evidence = await deliveryEvidence(
         ctx.workspaceId,
         ctx.access,
@@ -6260,7 +6272,7 @@ export function registerPlatformExtensionRoutes(
       added = reversal.removed;
       removed = reversal.added;
       team = [
-        ...before.assignees.filter((handle) => !removed.includes(handle)),
+        ...before.assignees.filter((handle) => !hasAssignee(removed, handle)),
         ...added,
       ];
     } else if (assignees) {
@@ -8067,6 +8079,7 @@ export function registerPlatformExtensionRoutes(
       db
         .select({
           id: sql<string>`coalesce(${reviewStory}, ${auditEvents.targetId})`,
+          indexedAfter: sql<boolean>`case when ${auditEvents.action}='story.delivery_reviewed' then ${reviewMergedAt(sql`${auditEvents.metadata}`, sql`${auditEvents.createdAt}`)} <= ${run.createdAt.toISOString()}::timestamptz end`,
           action: auditEvents.action,
           metadata: auditEvents.metadata,
         })
@@ -8198,10 +8211,13 @@ export function registerPlatformExtensionRoutes(
     for (const row of ranks.rows)
       if (row.accepted_revision) indexed.add(row.accepted_revision);
     const uncertain = new Set<string>();
-    const retainedDone = new Set<string>();
+    const retained = new Map<
+      string,
+      z.infer<typeof storyDeliverySchema>["status"]
+    >();
     const changes = new Map<string, Record<string, unknown>>();
     const reviewed = new Map<string, z.infer<typeof deliveryProposalSchema>>();
-    for (const { id, action, metadata } of events) {
+    for (const { id, action, metadata, indexedAfter } of events) {
       if (
         action === "story.delivery_reviewed" &&
         typeof metadata.mergeRevision === "string"
@@ -8223,8 +8239,8 @@ export function registerPlatformExtensionRoutes(
           action === "story.delivery" &&
           (event.scopeChanged !== undefined || event.from !== event.to)
         ) {
-          if (event.scopeChanged && event.to === "done") retainedDone.add(id);
-          else retainedDone.delete(id);
+          if (event.scopeChanged) retained.set(id, event.to);
+          else retained.delete(id);
         }
         const removed = ended.get(id) ?? new Set<string>();
         updateEndedAssignments(removed, action, event);
@@ -8247,7 +8263,7 @@ export function registerPlatformExtensionRoutes(
         action === "story.delivery_reviewed" &&
         pending.get(id) === metadata.operationId &&
         typeof metadata.mergeRevision === "string" &&
-        indexed.has(metadata.mergeRevision)
+        (indexedAfter || indexed.has(metadata.mergeRevision))
       )
         pending.delete(id);
     }
@@ -8307,9 +8323,9 @@ export function registerPlatformExtensionRoutes(
         const delivery = {
           status:
             explicit?.status ??
-            (retainedDone.has(id) && evidence
-              ? "done"
-              : (evidence?.status ?? "not-started")),
+            (evidence && retained.get(id)) ??
+            evidence?.status ??
+            "not-started",
           assignees: [
             ...new Set(
               assignees.filter(
@@ -8454,8 +8470,11 @@ export function registerPlatformExtensionRoutes(
         )
         .orderBy(desc(auditEvents.id))
         .limit(1);
-      if (last?.metadata.scopeChanged === true && last.metadata.to === "done")
-        return { status: "done" as const, assignees: [] };
+      if (last?.metadata.scopeChanged === true)
+        return {
+          status: deliveryEventSchema.parse(last.metadata).to,
+          assignees: [],
+        };
     }
     const { status, assignees, uncertain } = await deliveryEvidence(
       workspaceId,

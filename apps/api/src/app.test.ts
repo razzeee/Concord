@@ -14988,6 +14988,35 @@ Merged in 2024. Tracker: completed.
     60000,
   );
 
+  test("inferred review survives a scope edit without using stale requests for completion", async () => {
+    const { index, read, headers, base, send, pr, created, writes } =
+      await linkedReviewFixture("github");
+    await index("d".repeat(40), "");
+    expect((await read()).delivery.status).toBe("in-review");
+    await index("e".repeat(40), "", false, "Refunded");
+    expect((await read()).delivery).toMatchObject({
+      status: "in-review",
+      scopeChanged: true,
+    });
+    const list = await app.inject({
+      headers,
+      url: `${base}/artifacts?type=story&storyWork=true`,
+    });
+    expect(list.json().artifacts[0]).toMatchObject({
+      scopeChanged: true,
+      delivery: { status: "in-review" },
+    });
+    pr.merged = true;
+    pr.merge_commit_sha = "b".repeat(40);
+    pr.merged_at = new Date(Date.parse(created) + 120000).toISOString();
+    await send("closed", 120);
+    expect(writes()).toBe(2);
+    expect((await read()).delivery).toMatchObject({
+      status: "in-review",
+      scopeChanged: true,
+    });
+  }, 60000);
+
   test("verified legacy completion survives a scope edit and requires a publishing decision", async () => {
     const { index, read, headers, path, base, send, pr } =
       await linkedReviewFixture("github");
@@ -15267,47 +15296,58 @@ Merged in 2024. Tracker: completed.
     45000,
   );
 
-  test.each(["anchor", "reset"])(
-    "Board placement uses an inferred %s",
-    async (scenario) => {
-      const { index, workspaceId, adminId, path, headers, base } =
-        await deliveryFixture("approved", { alpha: "not-started" });
-      await index(pinnedRevision, "delivery: {status: not-started}");
-      const inferred = scenario === "anchor" ? "alpha" : "internal-0";
-      await database.db
-        .update(indexedContextArtifacts)
-        .set({ properties: {} })
-        .where(eq(indexedContextArtifacts.stableId, inferred));
-      if (scenario === "reset")
-        repositoryFiles[0]!.content = repositoryFiles[0]!.content.replace(
-          /^delivery:.*$/m,
-          "",
-        );
-      const [profile] = await database.db
-        .insert(workspaceAgentProfiles)
-        .values({
-          workspaceId,
-          createdByUserId: adminId,
-          scope: "workspace_bot",
-          name: "Implementation",
-          provider: "fixture",
-          model: "fixture",
-        })
-        .returning();
-      await database.db.insert(interactiveThreads).values({
+  async function activeImplementation(
+    workspaceId: string,
+    adminId: string,
+    path: string,
+    inferred: string,
+  ) {
+    const [profile] = await database.db
+      .insert(workspaceAgentProfiles)
+      .values({
         workspaceId,
         createdByUserId: adminId,
-        agentProfileId: profile!.id,
-        title: "Implementation",
-        branch: "topic",
-        storyPath:
-          scenario === "anchor" ? "context/product/stories/alpha.md" : path,
-        storyArtifactId: inferred,
-        storyRevision: pinnedRevision,
-        storagePath: "unused",
-        worktreePath: "unused",
-        status: "active",
-      });
+        scope: "workspace_bot",
+        name: "Implementation",
+        provider: "fixture",
+        model: "fixture",
+      })
+      .returning();
+    await database.db.insert(interactiveThreads).values({
+      workspaceId,
+      createdByUserId: adminId,
+      agentProfileId: profile!.id,
+      title: "Implementation",
+      branch: "topic",
+      storyPath: path,
+      storyArtifactId: inferred,
+      storyRevision: pinnedRevision,
+      storagePath: "unused",
+      worktreePath: "unused",
+      status: "active",
+    });
+  }
+  test.each(["anchor", "reset", "scope"])(
+    "Board placement uses an inferred %s",
+    async (scenario) => {
+      const { index, workspaceId, adminId, path, headers, base, read } =
+        await deliveryFixture("approved", { alpha: "not-started" });
+      await index(
+        pinnedRevision,
+        scenario === "anchor" ? "delivery: {status: not-started}" : "",
+      );
+      const inferred = scenario === "anchor" ? "alpha" : "internal-0";
+      if (scenario === "anchor")
+        await database.db
+          .update(indexedContextArtifacts)
+          .set({ properties: {} })
+          .where(eq(indexedContextArtifacts.stableId, inferred));
+      await activeImplementation(
+        workspaceId,
+        adminId,
+        scenario === "anchor" ? "context/product/stories/alpha.md" : path,
+        inferred,
+      );
       const list = async () =>
         (
           await app.inject({
@@ -15319,6 +15359,20 @@ Merged in 2024. Tracker: completed.
       expect((scenario === "anchor" ? alpha : source).delivery.status).toBe(
         "in-progress",
       );
+      if (scenario === "scope") {
+        await index("c".repeat(40), "", false, "Refunded");
+        expect((await read()).delivery).toMatchObject({
+          scopeChanged: true,
+          status: "in-progress",
+        });
+        expect(
+          (await list()).find((item: { id: string }) => item.id === inferred),
+        ).toMatchObject({
+          scopeChanged: true,
+          delivery: { status: "in-progress" },
+        });
+        return;
+      }
       publishStory = async (input) => {
         repositoryFiles = input.files;
         head = "e".repeat(40);
@@ -16346,33 +16400,71 @@ Merged in 2024. Tracker: completed.
   test.each([
     ["direct", "start", ""],
     ["forge_review", "start", "early"],
+    ["forge_review", "not-started", "reset"],
     ["forge_review", "start", "late"],
     ["forge_review", "start", "skipped"],
     ["forge_review", "start", "stale"],
     ["forge_review", "assign", ""],
     ["forge_review", "assign", "unplaced"],
+    ["forge_review", "assign", "combined"],
+    ["forge_review", "start", "superseded"],
     ["forge_review", "start", "unplaced"],
+    ["forge_review", "start", "delayed"],
     ["forge_review", "reconcile", ""],
   ] as const)(
     "delivery respects %s policy and protected branches across sessions for %s %s",
     async (mode, action, timing) => {
-      const placed = timing && timing !== "unplaced";
-      const { index, workspaceId, headers, path, base, read } =
+      const placed =
+        timing &&
+        !["unplaced", "combined", "superseded", "delayed"].includes(timing);
+      const reset = timing === "reset";
+      const { index, workspaceId, headers, path, base, read, adminId } =
         await deliveryFixture(
           "approved",
-          placed ? { alpha: "in-progress", beta: "in-progress" } : {},
+          placed
+            ? {
+                alpha: reset ? "not-started" : "in-progress",
+                beta: reset ? "not-started" : "in-progress",
+              }
+            : {},
         );
       const assigning = action === "assign";
+      const replaceTeam = assigning && timing === "unplaced";
+      const proposedTeam = replaceTeam ? ["@sam@team.example"] : [];
+      if (replaceTeam) {
+        await signIn("other@example.com");
+        const [peer] = await database.db
+          .select()
+          .from(users)
+          .where(eq(users.email, "other@example.com"));
+        await database.db
+          .insert(workspaceMemberships)
+          .values({ workspaceId, userId: peer!.id, roles: ["engineer"] });
+        await database.db
+          .insert(federationHandles)
+          .values({
+            handle: "sam",
+            userId: peer!.id,
+            personalActorId: crypto.randomUUID(),
+            origin: "https://team.example",
+            enabled: false,
+            signingKeyEncrypted: "",
+          });
+      }
       const departing = action === "reconcile";
       const nextStatus = action === "start" ? "in-progress" : "not-started";
       await index(
         pinnedRevision,
-        departing
-          ? `delivery: {status: not-started, assignees: ["@sam@team.example"]}`
-          : assigning
-            ? `delivery: {status: not-started, assignees: ["@ada@team.example"]}`
-            : "delivery: {status: not-started}",
+        reset
+          ? ""
+          : departing
+            ? `delivery: {status: not-started, assignees: ["@sam@team.example"]}`
+            : assigning
+              ? `delivery: {status: not-started, assignees: ["${timing === "unplaced" ? "@Ada@Team.Example" : "@ada@team.example"}"]}`
+              : "delivery: {status: not-started}",
       );
+      if (reset)
+        await activeImplementation(workspaceId, adminId, path, "internal-0");
       const second = { origin, cookie: await signIn() };
       const positions = async (actor = second) => {
         const response = await app.inject({
@@ -16410,7 +16502,7 @@ Merged in 2024. Tracker: completed.
             action,
             baseRevision: pinnedRevision,
             ...(placement && { placement }),
-            ...(assigning && { assignees: [] }),
+            ...(assigning && { assignees: proposedTeam }),
           },
         });
       let protectedBranch = mode === "direct";
@@ -16446,7 +16538,13 @@ Merged in 2024. Tracker: completed.
           state: closed ? "closed" : "open",
           merged,
           merge_commit_sha: merged
-            ? timing === "skipped" || timing === "unplaced"
+            ? [
+                "skipped",
+                "unplaced",
+                "combined",
+                "superseded",
+                "delayed",
+              ].includes(timing)
               ? "f".repeat(40)
               : acceptedRevision
             : null,
@@ -16568,13 +16666,13 @@ Merged in 2024. Tracker: completed.
         ).json();
       expect(await other()).toMatchObject({
         delivery: {
-          status: "not-started",
+          status: reset ? "in-progress" : "not-started",
           assignees: assigning ? ["@ada@team.example"] : [],
         },
         deliveryReview: {
           state: "pending",
           status: nextStatus,
-          assignees: assigning ? [] : ["@ada@team.example"],
+          assignees: assigning || reset ? proposedTeam : ["@ada@team.example"],
           url: reviewUrl,
         },
         deliveryHistory: [],
@@ -16627,7 +16725,9 @@ Merged in 2024. Tracker: completed.
       changedHead = false;
       closed = true;
       expect((await read()).deliveryReview.state).toBe("closed");
-      expect((await other()).delivery.status).toBe("not-started");
+      expect((await other()).delivery.status).toBe(
+        reset ? "in-progress" : "not-started",
+      );
       if (assigning) {
         const pending = async () =>
           (
@@ -16670,16 +16770,28 @@ Merged in 2024. Tracker: completed.
           });
           expect(reordered.statusCode, reordered.body).toBe(200);
         }
-        if (timing !== "late") await notify(true);
+        if (timing !== "late" && timing !== "delayed") await notify(true);
         await index(
           acceptedRevision,
-          assigning
-            ? `delivery: {status: not-started, assignees: []}`
-            : `delivery: {status: in-progress, assignees: ["@ada@team.example"]}`,
+          timing === "combined"
+            ? "delivery: {status: in-review, assignees: []}"
+            : timing === "superseded"
+              ? 'delivery: {status: in-review, assignees: ["@ada@team.example"]}'
+              : replaceTeam
+                ? 'delivery: {status: not-started, assignees: ["@Sam@Team.Example"]}'
+                : assigning || reset
+                  ? `delivery: {status: not-started, assignees: []}`
+                  : `delivery: {status: in-progress, assignees: ["@ada@team.example"]}`,
         );
-        if (timing === "late") await notify(true);
-        if (timing === "unplaced") {
-          expect((await read()).deliveryReview).toBeUndefined();
+        if (timing === "late" || timing === "delayed") await notify(true);
+        if (!placed && timing) {
+          const detail = await read();
+          expect(detail.deliveryReview).toBeUndefined();
+          const reversible = timing === "unplaced" || timing === "delayed";
+          if (reversible) {
+            expect(detail.reviewedUndoUntil).toEqual(expect.any(String));
+            expect(detail.deliveryHistory[0].cause).toBe(action);
+          } else expect(detail.reviewedUndoUntil).toBeUndefined();
           expect(
             (
               await app.inject({
@@ -16688,6 +16800,54 @@ Merged in 2024. Tracker: completed.
               })
             ).json().artifacts[0].delivery.pending,
           ).toBeFalsy();
+          const peer = { origin, cookie: await signIn("other@example.com") };
+          const [member] = await database.db
+            .select()
+            .from(users)
+            .where(eq(users.email, "other@example.com"));
+          if (!replaceTeam)
+            await database.db
+              .insert(workspaceMemberships)
+              .values({ workspaceId, userId: member!.id, roles: ["engineer"] });
+          const teammate = await app.inject({
+            headers: peer,
+            url: `${base}/artifact?path=${path}`,
+          });
+          expect(teammate.json().reviewedUndoUntil).toBeUndefined();
+          if (replaceTeam)
+            expect(teammate.json().assignedBy).toBe("Administrator");
+          const update = (actor: typeof headers, action: string) =>
+            app.inject({
+              method: "POST",
+              headers: actor,
+              url: `${base}/stories/delivery`,
+              payload: { path, action, baseRevision: acceptedRevision },
+            });
+          expect((await update(peer, "undo")).statusCode).toBe(409);
+          await database.db
+            .update(workspaces)
+            .set({ contextPublicationMode: "direct" })
+            .where(eq(workspaces.id, workspaceId));
+          publishStory = async (input) => {
+            repositoryFiles = input.files;
+            head = "e".repeat(40);
+            return { revision: head, branch: input.branch, filesWritten: 1 };
+          };
+          if (!reversible)
+            expect((await update(headers, "undo")).statusCode).toBe(409);
+          const next = await update(
+            headers,
+            reversible ? "undo" : "in-progress",
+          );
+          expect(next.statusCode, next.body).toBe(200);
+          await index(head, "", true);
+          expect((await read()).delivery.status).toBe(
+            reversible ? "not-started" : "in-progress",
+          );
+          if (timing === "unplaced" && assigning)
+            expect((await read()).delivery.assignees).toEqual([
+              "@ada@team.example",
+            ]);
           return;
         }
         if (placed) {
@@ -16764,7 +16924,7 @@ Merged in 2024. Tracker: completed.
           expect(accepted.deliveryReview).toBeUndefined();
           expect(accepted.delivery).toEqual({
             status: nextStatus,
-            assignees: assigning ? [] : ["@ada@team.example"],
+            assignees: assigning || reset ? [] : ["@ada@team.example"],
           });
           expect(accepted.deliveryHistory).toMatchObject([
             { cause: action, actor: "Administrator" },
@@ -16802,11 +16962,13 @@ Merged in 2024. Tracker: completed.
           expect((await positions()).map((row) => row.id)).toEqual(
             initial.map((row) => row.id),
           );
-          expect((await other()).delivery.status).toBe("not-started");
+          expect((await other()).delivery.status).toBe(
+            reset ? "in-progress" : "not-started",
+          );
         }
       }
     },
-    30000,
+    60000,
   );
 
   test("delivery enforces access and review, confirms open work and reconciles a lost push response", async () => {
@@ -17056,6 +17218,41 @@ Merged in 2024. Tracker: completed.
       });
     },
     45000,
+  );
+
+  test.each(["done", "undo"])(
+    "a stale editor cannot restore Done across new criteria with %s",
+    async (action) => {
+      const { index, headers, base, path } = await deliveryFixture();
+      await index(
+        pinnedRevision,
+        `delivery: {status: ${action === "undo" ? "done" : "in-progress"}}`,
+      );
+      const change = (action: string) =>
+        app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/delivery`,
+          payload: { path, baseRevision: head, action, confirmOpenWork: true },
+        });
+      publishStory = async (input) => {
+        repositoryFiles = input.files;
+        head = "c".repeat(40);
+        return { revision: head, branch: input.branch, filesWritten: 1 };
+      };
+      if (action === "undo") {
+        const response = await change("reopen");
+        expect(response.statusCode, response.body).toBe(200);
+        await index(head, "", true);
+      }
+      repositoryFiles[0]!.content = repositoryFiles[0]!.content.replace(
+        "- Paid",
+        "- Refunded",
+      );
+      const response = await change(action);
+      expect(response.statusCode, response.body).toBe(409);
+    },
+    60000,
   );
 
   test("an assignment cannot hide a scope change carried into Done", async () => {

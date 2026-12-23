@@ -5,41 +5,9 @@ import {
   manualDeliveryActionSchema,
 } from "@werkli/contracts";
 import { hasAssignee } from "@werkli/context";
-import type { createDatabase } from "@werkli/database";
-import { sql } from "drizzle-orm";
-import { ExtensionHttpError } from "./extension-http-error.js";
 import type { z } from "zod";
 
 type Event = z.infer<typeof deliveryEventSchema>;
-
-export async function withReviewLease<T>(
-  db: ReturnType<typeof createDatabase>["db"],
-  operation: string,
-  work: (owner: string) => Promise<T>,
-  busy?: () => T,
-) {
-  const owner = crypto.randomUUID();
-  const claim = await db.execute(sql`
-    insert into linked_review_leases (operation, owner, expires_at)
-    values (${operation}, ${owner}, now() + interval '10 minutes')
-    on conflict (operation) do update set owner = excluded.owner, expires_at = excluded.expires_at
-    where linked_review_leases.expires_at <= now()`);
-  if (!claim.rowCount) {
-    if (busy) return busy();
-    throw new ExtensionHttpError(
-      503,
-      "delivery_unavailable",
-      "Retry the delivery update.",
-    );
-  }
-  try {
-    return await work(owner);
-  } finally {
-    await db.execute(
-      sql`delete from linked_review_leases where operation=${operation} and owner=${owner}`,
-    );
-  }
-}
 
 export function reviewReachedIndex(
   delivery: z.infer<typeof deliveryProposalSchema>,
@@ -48,11 +16,18 @@ export function reviewReachedIndex(
 ) {
   const { event, proposal } = delivery;
   return (
-    status === proposal.status &&
-    (event.from !== event.to ||
+    (event.from === event.to || status === proposal.status) &&
+    ((!event.added.length && !event.removed.length) ||
       (!!team &&
         event.added.every((handle) => hasAssignee(team, handle)) &&
         event.removed.every((handle) => !hasAssignee(team, handle))))
+  );
+}
+
+export function sameHandles(left: string[], right: string[]) {
+  return (
+    left.every((ref) => hasAssignee(right, ref)) &&
+    right.every((ref) => hasAssignee(left, ref))
   );
 }
 
@@ -64,11 +39,10 @@ export function matchesReviewedChange(
   return (
     event?.cause === "git" &&
     event.scopeChanged === undefined &&
-    manualDeliveryActionSchema.safeParse(proposal.cause).success &&
     proposal.from === event.from &&
     proposal.to === event.to &&
-    JSON.stringify(proposal.added) === JSON.stringify(event.added) &&
-    JSON.stringify(proposal.removed) === JSON.stringify(event.removed)
+    sameHandles(proposal.added, event.added) &&
+    sameHandles(proposal.removed, event.removed)
   );
 }
 
@@ -81,6 +55,7 @@ export function reviewedChangeUntil(
   if (
     !userId ||
     proposal?.actorId !== userId ||
+    !manualDeliveryActionSchema.safeParse(proposal.event.cause).success ||
     change?.revision !== revision ||
     typeof change.at !== "string" ||
     !matchesReviewedChange(proposal.event, change)

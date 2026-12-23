@@ -1,4 +1,9 @@
-import { reviewedChangeUntil, withReviewLease } from "./delivery-review.js";
+import {
+  matchesReviewedChange,
+  reviewedChangeUntil,
+} from "./delivery-review.js";
+import { withReviewLease } from "./review-lease.js";
+import { indexedReviewRevision } from "./review-index.js";
 import { checkPriority, priorityRows } from "./story-priority.js";
 import { registerAccountPreferenceRoutes } from "./account-preferences.js";
 import { approveStoryPost } from "./approve-story-post.js";
@@ -338,6 +343,7 @@ import {
   mergeContextDraft,
   editableArtifactFields,
   parseContextSnapshot,
+  hasAssignee,
   renderContextArtifact,
   renderStoryDelivery,
   storyScopeChanged,
@@ -11442,6 +11448,9 @@ export async function createApp(options: AppOptions) {
                 action: auditEvents.action,
                 metadata: auditEvents.metadata,
                 actorId: auditEvents.actorId,
+                indexedReview: sql<
+                  string | null
+                >`case when ${auditEvents.action}='story.delivery_reviewed' then ${indexedReviewRevision(context.run.connectionId, sql`${auditEvents.metadata}`, sql`${auditEvents.createdAt}`)} end`,
                 placementCurrent: sql<boolean>`case when ${auditEvents.action}='story.delivery_reviewed' then exists(
                   select from story_priorities where connection_id=${context.run.connectionId}
                     and story_id=${artifact.stableId} and version::text=${auditEvents.metadata}#>>'{delivery,placement,acceptedVersion}'
@@ -11482,8 +11491,8 @@ export async function createApp(options: AppOptions) {
       const merged = new Map(
         history
           ?.filter((row) => row.action === "story.delivery_reviewed")
-          .map(({ metadata, indexedPlacement }) => [
-            indexedPlacement ?? metadata.mergeRevision,
+          .map(({ metadata, indexedPlacement, indexedReview }) => [
+            indexedPlacement ?? indexedReview ?? metadata.mergeRevision,
             metadata.delivery,
           ]),
       );
@@ -11539,11 +11548,7 @@ export async function createApp(options: AppOptions) {
           if (!review || event.cause !== "git") return { event, actorId };
           const { event: proposed, actorId: proposer } =
             deliveryProposalSchema.parse(review);
-          return proposed.to === event.to &&
-            proposed.removed.every((handle) =>
-              event.removed.includes(handle),
-            ) &&
-            proposed.added.every((handle) => event.added.includes(handle))
+          return matchesReviewedChange(proposed, event)
             ? {
                 event: {
                   ...event,
@@ -11558,14 +11563,15 @@ export async function createApp(options: AppOptions) {
       let assignedBy: string | undefined;
       if (delivery?.assignees.length && changes?.length) {
         const handle = await personalHandle(db, user.id);
-        if (handle && delivery.assignees.some((ref) => ref === handle)) {
+        if (handle && hasAssignee(delivery.assignees, handle)) {
           const change = changes.find(
             ({ event }) =>
-              event.added.includes(handle) || event.removed.includes(handle),
+              hasAssignee(event.added, handle) ||
+              hasAssignee(event.removed, handle),
           );
           if (
             change?.event.cause === "assign" &&
-            change.event.added.includes(handle) &&
+            hasAssignee(change.event.added, handle) &&
             change.actorId &&
             change.actorId !== user.id
           )

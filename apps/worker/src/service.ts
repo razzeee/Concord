@@ -3431,7 +3431,10 @@ async function processForgejoReviewWebhookDelivery(
       const { pullRequest } = event;
       const operationId = pullRequest.head.ref.slice("werkli/stories-".length);
       const [request] = await tx
-        .select({ metadata: auditEvents.metadata })
+        .select({
+          metadata: auditEvents.metadata,
+          createdAt: auditEvents.createdAt,
+        })
         .from(auditEvents)
         .where(
           and(
@@ -3472,6 +3475,7 @@ async function processForgejoReviewWebhookDelivery(
             operationId,
             decision: event.action,
             sourceTimestamp: event.sourceTimestamp,
+            requestedAt: request.createdAt.toISOString(),
             mergeRevision,
             delivery: request.metadata.delivery,
           },
@@ -6256,6 +6260,56 @@ async function recordExternalDelivery(
   const legacy = [...prior.values()].flatMap((story) =>
     story.id && story.properties.delivery === undefined ? [story.id] : [],
   );
+  const ongoing = new Map<string, "in-progress" | "in-review">();
+  if (legacy.length) {
+    const active = await tx.execute<{ story: string }>(sql`
+      select distinct s.stable_id as story from indexed_context_artifacts s
+      join interactive_threads t on t.workspace_id=${data.workspaceId}
+        and (t.story_path=s.path or (t.story_path is null and t.story_artifact_id=s.stable_id))
+        and (t.story_artifact_id is null or t.story_artifact_id=s.stable_id)
+      where s.run_id=${previous!.id} and s.type='story' and s.authoritative
+        and not (s.properties ? 'delivery')
+        and t.status='active' and not t.review_handoff and coalesce(t.client_request_id,'') not like 'coding:%'
+        and (t.story_revision is null or exists(
+          select from context_index_runs r join indexed_context_artifacts a on a.run_id=r.id
+          where r.connection_id=${data.connectionId} and r.revision=t.story_revision and r.status='completed'
+            and a.path=s.path and a.stable_id=s.stable_id and a.markdown=s.markdown
+            and a.properties - array['delivery','status','owners'] = s.properties - array['delivery','status','owners']))`);
+    for (const row of active.rows) ongoing.set(row.story, "in-progress");
+    const observations = await tx.execute<{
+      story: string;
+      metadata: Record<string, unknown>;
+    }>(sql`
+      with latest as (
+      select distinct on (target_id,metadata->>'pullRequestUrl') target_id as story,metadata,action
+      from audit_events
+      where workspace_id=${data.workspaceId} and metadata->>'connectionId'=${data.connectionId}
+        and target_id in (${sql.join(
+          legacy.map((id) => sql`${id}`),
+          sql`, `,
+        )})
+        and (action='story.delivery' and (metadata ? 'scopeChanged' or metadata->>'from'<>metadata->>'to')
+          or action in ('story.merge_observed','story.review_observed'))
+      order by target_id,metadata->>'pullRequestUrl',id desc)
+      select story,metadata from latest where action='story.delivery'
+        or (action='story.review_observed' and metadata->>'uncertain'='false' and exists(
+          select from repository_connections r where r.id::text=metadata->>'repositoryId'
+            and r.workspace_id=${data.workspaceId} and r.deleted_at is null
+            and r.source_generation::text=metadata->>'sourceGeneration'))
+      order by action='story.delivery'`);
+    for (const { story, metadata } of observations.rows) {
+      if (
+        metadata.scopeChanged === true &&
+        (metadata.to === "in-review" || metadata.to === "in-progress")
+      )
+        ongoing.set(story, metadata.to);
+      else if (metadata.state === "open" && ongoing.get(story) !== "in-review")
+        ongoing.set(
+          story,
+          metadata.readiness === "ready" ? "in-review" : "in-progress",
+        );
+    }
+  }
   const completed = new Set(
     legacy.length
       ? (
@@ -6268,12 +6322,13 @@ async function recordExternalDelivery(
           sql`, `,
         )})
         and metadata->>'connectionId'=${data.connectionId}
-        and action in ('story.delivery','story.merge_observed','story.review_observed')
+        and (action='story.merge_observed' or action='story.delivery' and (metadata ? 'scopeChanged' or metadata->>'from'<>metadata->>'to'))
       order by target_id,id desc
     )
     select story from latest l where
       (l.action='story.delivery' and l.metadata->>'to'='done' and l.metadata->>'scopeChanged'='true')
       or (l.action='story.merge_observed' and l.metadata->>'mergeOutcome' in ('requires-review','write-failed')
+        and l.metadata->>'completionVerified' is distinct from 'false'
         and exists (
           select from audit_events a join repository_connections r on r.id::text=a.target_id
           where a.workspace_id=${data.workspaceId} and a.action='pull_request.merged_in_tandem'
@@ -6316,9 +6371,10 @@ async function recordExternalDelivery(
     const before = read(old?.properties.delivery);
     const after = read(story.properties.delivery);
     if (!before || !after) continue;
-    if (completed.has(story.id)) {
-      before.status = "done";
-      if (story.properties.delivery === undefined) after.status = "done";
+    const retained = completed.has(story.id) ? "done" : ongoing.get(story.id);
+    if (retained) {
+      before.status = retained;
+      if (story.properties.delivery === undefined) after.status = retained;
     }
     const original = new Set(before.assignees.map((ref) => ref.toLowerCase()));
     for (const { metadata } of recorded)

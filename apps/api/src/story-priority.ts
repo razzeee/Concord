@@ -1,4 +1,6 @@
 import type { createDatabase } from "@werkli/database";
+import type { storyDeliverySchema } from "@werkli/contracts";
+import type { z } from "zod";
 import { sql } from "drizzle-orm";
 import { ExtensionHttpError } from "./extension-http-error.js";
 
@@ -12,7 +14,7 @@ export async function priorityRows(
     id: string;
     version: string;
     position: number;
-    status: string;
+    status: z.infer<typeof storyDeliverySchema>["status"];
     actor: string | null;
   }>(sql`select p.story_id as id,p.version,p.position,p.status,u.name as actor
     from story_priorities p left join users u on u.id=p.actor_id
