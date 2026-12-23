@@ -17431,6 +17431,23 @@ Merged in 2024. Tracker: completed.
         })
       ).json().artifacts[0],
     ).toMatchObject({ delivery: { status: "in-review" }, scopeChanged: true });
+    mock.mockRejectedValue(new Error("Forge unavailable"));
+    expect((await read()).delivery).toMatchObject({
+      status: "in-review",
+      scopeChanged: true,
+      uncertain: true,
+    });
+    expect(
+      (
+        await app.inject({
+          headers,
+          url: `${base}/artifacts?type=story&storyWork=true`,
+        })
+      ).json().artifacts[0],
+    ).toMatchObject({
+      delivery: { status: "in-review", uncertain: true },
+      scopeChanged: true,
+    });
   }, 60000);
 
   test.each([

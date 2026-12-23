@@ -9788,12 +9788,6 @@ export function registerPlatformExtensionRoutes(
           run.connectionId,
         )
       : undefined;
-    if (previous?.scopeChanged === true)
-      return {
-        status: deliveryEventSchema.parse(previous).to,
-        completionVerified: false,
-        uncertain: undefined,
-      };
     const evidence = await deliveryEvidence(
       workspaceId,
       access,
@@ -9801,6 +9795,12 @@ export function registerPlatformExtensionRoutes(
       run,
       true,
     );
+    if (previous?.scopeChanged === true)
+      return {
+        status: deliveryEventSchema.parse(previous).to,
+        completionVerified: false,
+        uncertain: evidence.uncertain,
+      };
     return {
       status: legacyStatus(evidence, previous),
       completionVerified: legacyCompletion(evidence, previous),
