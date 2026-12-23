@@ -6311,10 +6311,13 @@ async function recordExternalDelivery(
         );
     }
   }
-  const completed = new Set(
+  const retainedStatuses = new Map(
     legacy.length
       ? (
-          await tx.execute<{ story: string }>(sql`
+          await tx.execute<{
+            story: string;
+            status: "done" | "in-review" | "in-progress";
+          }>(sql`
     with latest as (
       select distinct on (target_id) target_id as story, action, metadata
       from audit_events where workspace_id=${data.workspaceId}
@@ -6327,10 +6330,12 @@ async function recordExternalDelivery(
           or action='story.delivery' and (metadata ? 'scopeChanged' or metadata->>'from'<>metadata->>'to'))
       order by target_id,id desc
     )
-    select story from latest l where
+    select story, case when l.action='story.delivery' then 'done'
+      when l.metadata->>'from'='in-review' then 'in-review'
+      else 'in-progress' end as status from latest l where
       (l.action='story.delivery' and l.metadata->>'to'='done' and l.metadata->>'scopeChanged'='true')
       or (l.action='story.merge_observed' and l.metadata->>'mergeOutcome' in ('requires-review','write-failed')
-        and l.metadata->>'completionVerified' is distinct from 'false'
+        and (l.metadata->>'completionVerified' is distinct from 'false' or l.metadata->>'mergeOutcome'='requires-review')
         and exists (
           select from audit_events a join repository_connections r on r.id::text=a.target_id
           where a.workspace_id=${data.workspaceId} and a.action='pull_request.merged_in_tandem'
@@ -6340,7 +6345,7 @@ async function recordExternalDelivery(
             and a.metadata->>'linkId' is not distinct from l.metadata->>'linkId'
             and a.metadata->>'linkedStoryId'=l.story and a.metadata->>'merged'='true'
         ))`)
-        ).rows.map((row) => row.story)
+        ).rows.map((row) => [row.story, row.status] as const)
       : [],
   );
   const manual = await tx
@@ -6374,7 +6379,7 @@ async function recordExternalDelivery(
     const before = read(old?.properties.delivery);
     const after = read(story.properties.delivery);
     if (!before || !after) continue;
-    const retained = completed.has(story.id) ? "done" : ongoing.get(story.id);
+    const retained = retainedStatuses.get(story.id) ?? ongoing.get(story.id);
     if (retained) {
       before.status = retained;
       if (story.properties.delivery === undefined) after.status = retained;

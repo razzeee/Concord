@@ -15518,6 +15518,68 @@ Merged in 2024. Tracker: completed.
     60000,
   );
 
+  test.each(["rename", "changed scope"])(
+    "partial merge across a Story rename: %s",
+    async (mode) => {
+      const { update, index, pr, mock, send, path, headers, base, repo } =
+        await externalFixture();
+      const other = {
+        ...pr,
+        number: 4,
+        id: 44,
+        html_url: pr.html_url.replace("/3", "/4"),
+      };
+      mock.mockImplementation(async (input) =>
+        Response.json(
+          [pr, other].find((r) =>
+            String(input).endsWith(`/pulls/${r.number}`),
+          ) ?? [pr, other],
+        ),
+      );
+      expect((await update()).statusCode).toBe(200);
+      await index(head, "", true);
+      const second = await app.inject({
+        method: "POST",
+        headers,
+        url: `${base}/stories/internal-0/implementation-requests`,
+        payload: {
+          path,
+          baseRevision: head,
+          connectionId: repo.id,
+          sourceGeneration: 1,
+          number: 4,
+        },
+      });
+      expect(second.statusCode, second.body).toBe(200);
+      pr.merged = true;
+      pr.merge_commit_sha = "b".repeat(40);
+      pr.merged_at = new Date().toISOString();
+      await send("closed", 65);
+      expect(repositoryFiles[0]!.content).toContain("status: in-review");
+      const moved = path.replace("checkout.md", "renamed.md");
+      await index(
+        "c".repeat(40),
+        "delivery: {status: in-review}",
+        false,
+        mode === "rename" ? "Paid" : "Refunded",
+        "approved",
+        "Product",
+        moved,
+      );
+      await send("closed", 66, other);
+      if (mode === "rename")
+        expect(repositoryFiles.map((f) => f.path)).toEqual([moved]);
+      else
+        expect(repositoryFiles.find((f) => f.path === path)?.content).toContain(
+          "status: in-review",
+        );
+      expect(repositoryFiles.find((f) => f.path === moved)?.content).toContain(
+        mode === "rename" ? "status: done" : "status: in-review",
+      );
+    },
+    60000,
+  );
+
   test.each(["close", "retry", "draft", "offline", "stale", "start"])(
     "a partial merge waits for the other request: %s",
     async (action) => {
@@ -16299,6 +16361,9 @@ Merged in 2024. Tracker: completed.
   }
   test.each([
     "stale index",
+    "legacy accepted",
+    "legacy rejected",
+    "legacy partial",
     "pending review",
     "partial",
     "late acceptance",
@@ -16309,7 +16374,11 @@ Merged in 2024. Tracker: completed.
   ])(
     "automatic delivery on a protected context branch: %s",
     async (scenario) => {
+      const legacy = scenario.startsWith("legacy");
+      const partial = scenario.endsWith("partial");
       const {
+        base,
+        headers,
         workspaceId,
         read,
         pr,
@@ -16322,8 +16391,12 @@ Merged in 2024. Tracker: completed.
         path,
       } = await linkedReviewFixture(
         "github",
-        scenario !== "partial" && scenario !== "stale index",
+        !legacy && !partial && scenario !== "stale index",
       );
+      if (legacy) {
+        await index("c".repeat(40), "");
+        expect((await read()).delivery.status).toBe("in-review");
+      }
       const forge = await connectDeliveryForge(workspaceId);
       const other = {
         ...pr,
@@ -16332,7 +16405,7 @@ Merged in 2024. Tracker: completed.
         draft: true,
         html_url: pr.html_url.replace("/3", "/4"),
       };
-      if (scenario === "partial")
+      if (partial)
         await linkSecondRequest(
           workspaceId,
           adminId,
@@ -16356,7 +16429,7 @@ Merged in 2024. Tracker: completed.
         const endpoint = new URL(String(input)).pathname;
         if (endpoint.endsWith("/pulls/3")) return Response.json(pr);
         if (endpoint.includes("/team/app/"))
-          return Response.json(scenario === "partial" ? [pr, other] : [pr]);
+          return Response.json(partial ? [pr, other] : [pr]);
         if (endpoint.endsWith("/branches/main"))
           return Response.json({ name: "main", protected: true });
         if (init?.method === "POST") {
@@ -16393,12 +16466,11 @@ Merged in 2024. Tracker: completed.
         );
         return { revision, branch: input.branch, filesWritten: 1 };
       };
-      const first =
-        scenario === "partial"
-          ? "in-progress"
-          : scenario !== "stale index"
-            ? "in-review"
-            : "done";
+      const first = partial
+        ? "in-progress"
+        : !legacy && scenario !== "stale index"
+          ? "in-review"
+          : "done";
       if (first === "in-review") await send("ready_for_review", 1);
       if (["draft", "closed", "rejected", "ready again"].includes(scenario)) {
         const id = crypto.randomUUID();
@@ -16457,6 +16529,77 @@ Merged in 2024. Tracker: completed.
       pr.merge_commit_sha = "b".repeat(40);
       pr.merged_at = new Date(Date.parse(created) + 2000).toISOString();
       const id = crypto.randomUUID();
+      if (legacy) {
+        pr.merged_at = new Date().toISOString();
+        await send("closed", 65, pr, id);
+        expect(submissions).toBe(1);
+        const detail = await read();
+        if (partial) {
+          expect(detail.delivery.status).toBe("in-review");
+          expect(detail.deliveryReview).toMatchObject({
+            state: "pending",
+            status: "in-progress",
+          });
+          accepted = true;
+          expect((await read()).deliveryReview.state).toBe("merged");
+          await notifyReview(forge.id, reviewPayload, true, "closed");
+          await index(acceptedRevision, "delivery: {status: in-progress}");
+          expect((await read()).deliveryHistory[0]).toMatchObject({
+            from: "in-review",
+            to: "in-progress",
+            actor: "Merged request #3",
+          });
+          return;
+        }
+        expect.soft(detail.delivery.status).toBe("in-review");
+        expect
+          .soft(detail.deliveryReview)
+          .toMatchObject({ state: "pending", status: "done" });
+        expect.soft(detail.deliveryHistory[0]).toMatchObject({
+          from: "in-review",
+          to: "in-review",
+          mergeOutcome: "requires-review",
+        });
+        const list = async () =>
+          (
+            await app.inject({
+              headers,
+              url: `${base}/artifacts?type=story&storyWork=true`,
+            })
+          ).json().artifacts[0].delivery;
+        expect
+          .soft(await list())
+          .toMatchObject({ status: "in-review", pending: true });
+        mock.mockRejectedValueOnce(new Error("host unavailable"));
+        expect((await read()).delivery.status).toBe("in-review");
+        mock.mockRejectedValueOnce(new Error("host unavailable"));
+        expect(await list()).toMatchObject({
+          status: "in-review",
+          uncertain: true,
+          pending: true,
+        });
+        accepted = scenario === "legacy accepted";
+        rejected = !accepted;
+        expect((await read()).deliveryReview.state).toBe(
+          accepted ? "merged" : "closed",
+        );
+        await notifyReview(forge.id, reviewPayload, accepted, "closed");
+        expect((await read()).delivery.status).toBe("in-review");
+        if (accepted) {
+          await index(acceptedRevision, "delivery: {status: done}");
+          const indexed = await read();
+          expect(indexed.delivery.status).toBe("done");
+          expect(indexed.deliveryHistory[0]).toMatchObject({
+            from: "in-review",
+            to: "done",
+            actor: "Merged request #3",
+          });
+          expect((await list()).status).toBe("done");
+        } else expect((await list()).status).toBe("in-review");
+        expect((await list()).pending).toBeUndefined();
+        expect(submissions).toBe(1);
+        return;
+      }
       if (scenario !== "stale index") {
         await send("closed", 2, pr, id, scenario === "partial" ? 202 : 503);
         if (scenario === "late acceptance")
@@ -16639,7 +16782,7 @@ Merged in 2024. Tracker: completed.
         throw new Error("offline");
       };
       await send("closed", 65, pr, crypto.randomUUID(), 503);
-      expect((await read()).delivery.status).toBe("done");
+      expect((await read()).delivery.status).toBe("in-review");
       if (mode === "untagged")
         await database.db
           .update(auditEvents)
@@ -16666,7 +16809,29 @@ Merged in 2024. Tracker: completed.
     60000,
   );
 
-  test("verified legacy completion survives a scope edit and requires a publishing decision", async () => {
+  test("a failed legacy write recovers on signed redelivery and initializes verified work", async () => {
+    const { index, read, send, pr } = await linkedReviewFixture("github");
+    await index("d".repeat(40), "");
+    pr.merged = true;
+    pr.merge_commit_sha = "b".repeat(40);
+    pr.merged_at = new Date().toISOString();
+    const publish = publishStory;
+    publishStory = async () => {
+      throw new Error("offline");
+    };
+    const id = crypto.randomUUID();
+    await send("closed", 65, pr, id, 503);
+    expect((await read()).delivery.status).toBe("in-review");
+    publishStory = publish;
+    await send("closed", 65, pr, id);
+    expect(repositoryFiles[0]?.content).toContain("status: done");
+    await index(head, "", true);
+    expect((await read()).delivery.status).toBe("done");
+    await index("e".repeat(40), "");
+    expect((await read()).delivery.status).toBe("done");
+  }, 60000);
+
+  test("verified legacy completion still requires a scope decision after a failed write", async () => {
     const { index, read, headers, path, base, send, pr } =
       await linkedReviewFixture("github");
     const revision = "d".repeat(40);
@@ -16678,7 +16843,7 @@ Merged in 2024. Tracker: completed.
       throw new Error("offline");
     };
     await send("closed", 65, pr, crypto.randomUUID(), 503);
-    expect((await read()).delivery.status).toBe("done");
+    expect((await read()).delivery.status).toBe("in-review");
     const preview = await app.inject({
       method: "POST",
       headers,
@@ -16705,7 +16870,7 @@ Merged in 2024. Tracker: completed.
     expect.soft(preview.json().reopenDiff).toBeTruthy();
     await index("e".repeat(40), "", false, "Refunded");
     expect((await read()).delivery).toMatchObject({
-      status: "done",
+      status: "in-review",
       scopeChanged: true,
     });
     const list = await app.inject({
@@ -16714,7 +16879,7 @@ Merged in 2024. Tracker: completed.
     });
     expect(list.json().artifacts[0]).toMatchObject({
       scopeChanged: true,
-      delivery: { status: "done" },
+      delivery: { status: "in-review" },
     });
   }, 60000);
 
