@@ -24,13 +24,22 @@ test("filter 320 published Stories and update one within the request budget", as
   browser,
 }) => trackWork(page, browser, "direct", true, 320));
 
+for (const scheme of ["light", "dark"] as const)
+  test(`link and unlink an external implementation request in ${scheme}`, async ({
+    page,
+    browser,
+  }) => {
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+    await trackWork(page, browser, "direct", false, 1, "link");
+  });
+
 async function trackWork(
   page: Page,
   browser: Browser,
   mode: string,
   list = false,
   count = 1,
-  collaborate?: "status" | "assign",
+  collaborate?: "status" | "assign" | "link",
 ) {
   const reads: string[] = [];
   let detailUnavailable = count > 1;
@@ -46,7 +55,9 @@ async function trackWork(
   let offline = !list;
   let cleanup: string[] | undefined;
   let scopeChanged = false;
-  let uncertain = mode === "direct" && !list;
+  let uncertain = mode === "direct" && !list && collaborate !== "link";
+  const linkId = "a4f49631-41fe-462d-a551-999ed3e0f9f9";
+  let linked = false;
   let reviewedUndoUntil: string | undefined;
   let review:
     | { state: string; url: string; status: string; assignees: string[] }
@@ -58,6 +69,42 @@ async function trackWork(
       (route) => {
         const request = route.request();
         const endpoint = new URL(request.url()).pathname;
+        if (endpoint === `${base}/stories/refunds/implementation-requests`) {
+          expect(editor).toBe(true);
+          if (request.method() === "POST") {
+            if (request.postDataJSON().number === 41)
+              return route.fulfill({
+                status: 409,
+                json: {
+                  error: {
+                    code: "implementation_changed",
+                    message:
+                      "Check the Story, repository and request number, then refresh.",
+                  },
+                },
+              });
+            expect(request.postDataJSON()).toEqual({
+              path,
+              baseRevision: revision,
+              connectionId: workspaceId,
+              sourceGeneration: 1,
+              number: 42,
+              ...(linked && { unlink: linkId }),
+            });
+            linked = !linked;
+            return route.fulfill({ json: { linkId, deliveryPending: false } });
+          }
+          return route.fulfill({
+            json: [
+              {
+                connectionId: workspaceId,
+                sourceGeneration: 1,
+                fullName: "atlas/storefront",
+                links: linked ? [{ linkId, number: 42 }] : [],
+              },
+            ],
+          });
+        }
         if (editor && request.method() === "GET") reads.push(endpoint);
         if (detailUnavailable && endpoint === `${base}/artifact`)
           return route.fulfill({
@@ -231,9 +278,11 @@ async function trackWork(
               name: "Atlas",
               roles: [editor || collaborate ? "engineer" : "viewer"],
               actions:
-                editor || collaborate
-                  ? ["workspace.view", "engineering.use"]
-                  : ["workspace.view"],
+                editor && collaborate === "link"
+                  ? ["workspace.view", "engineering.use", "delivery.use"]
+                  : editor || (collaborate && collaborate !== "link")
+                    ? ["workspace.view", "engineering.use"]
+                    : ["workspace.view"],
               capabilities: ["core", "product", "delivery"],
               contextPublicationMode: mode,
             },
@@ -304,6 +353,41 @@ async function trackWork(
     name: "Delivery status",
     exact: true,
   });
+  if (collaborate === "link") {
+    const link = page.getByRole("button", { name: "Link pull request" });
+    const region = page.getByRole("region", {
+      name: "Implementation requests",
+    });
+    const submit = region.getByRole("button", {
+      name: "Link request",
+      exact: true,
+    });
+    await link.click();
+    await expect(submit).toBeDisabled();
+    await page.getByLabel("Pull request number").fill("41");
+    await submit.click();
+    await expect(region.getByRole("alert")).toContainText("Check the Story");
+    await region.getByRole("button", { name: "Cancel" }).click();
+    await expect(region.getByRole("alert")).toHaveCount(0);
+    await link.click();
+    await expect(page.getByLabel("Pull request number")).toHaveValue("");
+    await page.getByLabel("Pull request number").fill("42");
+    await page
+      .getByRole("button", { name: "Link request", exact: true })
+      .click();
+    const unlink = page.getByRole("button", {
+      name: "Unlink atlas/storefront #42",
+    });
+    await expect(unlink).toBeVisible();
+    await expect(
+      reader.getByRole("button", { name: "Link pull request" }),
+    ).toHaveCount(0);
+    await unlink.click();
+    await expect(unlink).toHaveCount(0);
+    await expect(link).toBeVisible();
+    await reader.close();
+    return;
+  }
   if (list) {
     const row = page
       .getByRole("list", { name: "Stories", exact: true })

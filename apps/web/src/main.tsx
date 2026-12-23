@@ -5135,6 +5135,192 @@ function StoryDelivery({
   );
 }
 
+function ImplementationRequests({
+  workspaceId,
+  storyArtifactId,
+  path,
+  baseRevision,
+  repositories,
+  target,
+}: {
+  workspaceId: string;
+  storyArtifactId: string;
+  path: string;
+  baseRevision: string;
+  repositories: Awaited<
+    ReturnType<
+      typeof werkli.getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdImplementationRequests
+    >
+  >;
+  target: string | undefined;
+}) {
+  const [selected, setSelected] = useState<string>();
+  const [number, setNumber] = useState("");
+  const client = useQueryClient();
+  const { invalidate } = useDeliveryCache(workspaceId);
+  const change =
+    werkli.usePostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdImplementationRequests(
+      {
+        mutation: {
+          onSuccess: ({ deliveryPending }) => {
+            setSelected(undefined);
+            setNumber("");
+            if (deliveryPending)
+              toast.error(
+                "Request linked. Check the Git host for a pending delivery change. If none exists, unlink the request and link it again to retry.",
+              );
+          },
+          onSettled: () => {
+            invalidate(path);
+            void client.invalidateQueries({
+              queryKey:
+                werkli.getGetApiWorkspacesWorkspaceIdPullRequestsQueryKey(
+                  workspaceId,
+                ),
+            });
+            void client.invalidateQueries({
+              queryKey:
+                werkli.getGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdImplementationRequestsQueryKey(
+                  workspaceId,
+                  storyArtifactId,
+                ),
+            });
+          },
+        },
+      },
+    );
+  const choices = repositories.filter(
+    (repo) => !target || repo.connectionId === target,
+  );
+  const repo = choices.find((item) => item.connectionId === selected);
+  function submit(
+    { connectionId, sourceGeneration }: (typeof repositories)[number],
+    requestNumber: number,
+    unlink?: string,
+  ) {
+    change.mutate({
+      workspaceId,
+      storyArtifactId,
+      data: {
+        path,
+        baseRevision,
+        connectionId,
+        sourceGeneration,
+        number: requestNumber,
+        ...(unlink && { unlink }),
+      },
+    });
+  }
+  return (
+    <section
+      aria-label="Implementation requests"
+      className="flex flex-col gap-2 border-t border-border/70 pt-3.5"
+    >
+      {repositories.flatMap((item) =>
+        item.links.map((link) => (
+          <div
+            key={link.linkId}
+            className="flex items-center justify-between gap-2"
+          >
+            <span className="wrap-anywhere">
+              {item.fullName} #{link.number}
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              aria-label={`Unlink ${item.fullName} #${link.number}`}
+              disabled={change.isPending}
+              onClick={() => submit(item, link.number, link.linkId)}
+            >
+              Unlink
+            </Button>
+          </div>
+        )),
+      )}
+      {repo ? (
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            submit(repo, Number(number));
+          }}
+        >
+          <label className="flex flex-col gap-1.5">
+            Application repository
+            <NativeSelect
+              value={selected}
+              onChange={(event) => setSelected(event.target.value)}
+              disabled={change.isPending}
+            >
+              {choices.map((item) => (
+                <NativeSelectOption
+                  key={item.connectionId}
+                  value={item.connectionId}
+                >
+                  {item.fullName}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </label>
+          <label className="flex flex-col gap-1.5">
+            Pull request number
+            <Input
+              type="number"
+              min={1}
+              max={2147483647}
+              required
+              value={number}
+              disabled={change.isPending}
+              onChange={(event) => setNumber(event.target.value)}
+            />
+          </label>
+          <p className="text-xs text-muted-foreground">
+            Werkli updates this Story’s delivery status when the request
+            changes.
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={change.isPending}
+              onClick={() => {
+                setSelected(undefined);
+                setNumber("");
+                change.reset();
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              size="sm"
+              disabled={change.isPending || !number}
+            >
+              Link request
+            </Button>
+          </div>
+        </form>
+      ) : choices.length > 0 ? (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={change.isPending}
+          onClick={() => setSelected(choices[0]!.connectionId)}
+        >
+          <GitPullRequestIcon />
+          Link pull request
+        </Button>
+      ) : null}
+      {change.error && (
+        <p role="alert" className="text-destructive">
+          {change.error.message}
+        </p>
+      )}
+    </section>
+  );
+}
+
 function ArtifactPage() {
   const hasReturnLink = useLocation({
     select: ({ state }) =>
@@ -5246,10 +5432,35 @@ function ArtifactPage() {
     );
   const storyThreads = storyThreadsQuery.data ?? [];
   const showDelivery = workspace?.capabilities.includes("delivery");
+  const canLink = Boolean(
+    showDelivery &&
+    workspace?.actions.includes("delivery.use") &&
+    workspace.actions.includes("engineering.use") &&
+    canManageDelivery(workspace) &&
+    artifact?.type === "story" &&
+    artifact.id &&
+    !revision &&
+    !detail.data?.historical &&
+    detail.data?.indexStatus === "current" &&
+    detail.data.sourceStatus === "current",
+  );
+  const implementation =
+    werkli.useGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdImplementationRequests(
+      workspaceId,
+      artifact?.id ?? "",
+      { query: { enabled: canLink, retry: false, refetchInterval: 15000 } },
+    );
+  const sources = canLink ? (implementation.data ?? []) : [];
   const storyLists = useStoryPullRequests(
     workspaceId,
     isStoryOrFeature && artifact
-      ? [{ path: artifact.path, threads: storyThreads }]
+      ? [
+          {
+            path: artifact.path,
+            threads: storyThreads,
+            linkedSources: sources.filter((repo) => repo.links.length > 0),
+          },
+        ]
       : [],
     detail.data?.indexedRevision,
     showDelivery,
@@ -6078,6 +6289,17 @@ function ArtifactPage() {
                       </div>
                     ) : null}
 
+                    {sources.length > 0 && artifact.id && (
+                      <ImplementationRequests
+                        key={`${artifact.id}:${detail.data.indexedRevision}:${sources.map((repo) => `${repo.connectionId}:${repo.sourceGeneration}`).join(",")}`}
+                        workspaceId={workspaceId}
+                        storyArtifactId={artifact.id}
+                        path={path}
+                        baseRevision={detail.data.indexedRevision}
+                        repositories={sources}
+                        target={storyTargetRepositoryId}
+                      />
+                    )}
                     {showDelivery && storyList?.hasUnavailableSource && (
                       <p role="status">
                         {storyList.hasAvailableSource
