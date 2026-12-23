@@ -4622,6 +4622,61 @@ function StoryDelivery({
   const review = detail.deliveryReview;
   const cleanup = detail.deliveryCleanup;
   const { list, loadingMembers } = useWorkspaceMembersDirectory(workspaceId);
+  const client = useQueryClient();
+  const path = detail.artifact.path;
+  const undo = werkli.usePostApiWorkspacesWorkspaceIdStoriesDelivery({
+    mutation: {
+      onSettled: () => {
+        void client.invalidateQueries({
+          queryKey:
+            werkli.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(workspaceId),
+        });
+        void client.invalidateQueries({
+          queryKey: werkli.getGetApiWorkspacesWorkspaceIdArtifactQueryKey(
+            workspaceId,
+            { path },
+          ),
+        });
+      },
+      onSuccess: ({ reviewUrl }) => {
+        toast({
+          title: reviewUrl
+            ? "Undo submitted for review"
+            : "Delivery change undone",
+        });
+      },
+      onError: (error) => {
+        if (error.status === 409) void showConflict();
+        else toast.error(error.message);
+      },
+    },
+  });
+  async function showConflict() {
+    const latest = await client
+      .fetchQuery({
+        ...werkli.getGetApiWorkspacesWorkspaceIdArtifactQueryOptions(
+          workspaceId,
+          { path },
+        ),
+        staleTime: 0,
+      })
+      .catch(() => undefined);
+    const current = latest?.delivery;
+    const event = latest?.deliveryHistory?.[0];
+    toast({
+      type: "error",
+      title: "Delivery change declined",
+      description:
+        current &&
+        latest.indexStatus === "current" &&
+        latest.sourceStatus === "current"
+          ? `${event ? `Last change by ${event.actor ?? "Git"}. ` : ""}${deliveryLabels[current.status]}. ${current.assignees.join(", ") || "Unassigned"}.`
+          : "Refresh the Story to check the latest change.",
+    });
+  }
+  const [editingRevision, setEditingRevision] = useState(
+    detail.indexedRevision,
+  );
   const [selection, setSelection] = useState<string[] | null>(null);
   const changed =
     selection &&
@@ -4629,9 +4684,38 @@ function StoryDelivery({
       selection.some((handle) => !assignees.includes(handle)));
   const update = werkli.usePostApiWorkspacesWorkspaceIdStoriesDelivery({
     mutation: {
-      onSuccess: () => {
+      onSuccess: ({ revision, reviewUrl }, { data }) => {
         setSelection(null);
         refresh();
+        if (
+          reviewUrl ||
+          data.action === "reconcile" ||
+          revision === data.baseRevision
+        )
+          return;
+        const notice = toast({
+          id: `delivery-${workspaceId}-${path}`,
+          title:
+            data.action === "assign"
+              ? "Assignees updated"
+              : "Delivery status updated",
+          description: detail.artifact.title,
+          duration: 12000,
+          action: {
+            label: "Undo",
+            onAction: () => {
+              toast.dismiss(notice);
+              undo.mutate({
+                workspaceId,
+                data: { path, baseRevision: revision, action: "undo" },
+              });
+            },
+          },
+        });
+      },
+      onError: (error) => {
+        if (error.code === "delivery_conflict" || error.code === "stale_base")
+          void showConflict();
       },
     },
   });
@@ -4640,7 +4724,8 @@ function StoryDelivery({
   const waiting =
     update.data &&
     !update.data.reviewUrl &&
-    update.data.revision !== detail.indexedRevision;
+    update.data.revision !== detail.indexedRevision &&
+    update.variables.data.baseRevision === detail.indexedRevision;
   const disabled =
     stale ||
     uncertain ||
@@ -4656,7 +4741,11 @@ function StoryDelivery({
       workspaceId,
       data: {
         path: detail.artifact.path,
-        baseRevision: detail.indexedRevision,
+        baseRevision: selection
+          ? editingRevision
+          : confirmOpenWork
+            ? update.variables!.data.baseRevision
+            : detail.indexedRevision,
         action,
         ...(action === "assign" && selection && { assignees: selection }),
         confirmOpenWork,
@@ -4743,6 +4832,7 @@ function StoryDelivery({
               size="sm"
               onClick={() => {
                 update.reset();
+                setSelection(null);
                 refresh();
               }}
             >
@@ -4852,7 +4942,10 @@ function StoryDelivery({
                   loadingMembers ||
                   !list.some((member) => member.handle)
                 }
-                onClick={() => setSelection(assignees)}
+                onClick={() => {
+                  setEditingRevision(detail.indexedRevision);
+                  setSelection(assignees);
+                }}
               >
                 Edit Assignees
               </Button>
@@ -4956,17 +5049,21 @@ function StoryDelivery({
                   ) : (
                     <>
                       {event.actor ?? "Git"}{" "}
-                      {event.cause === "coding"
-                        ? "started coding"
-                        : event.cause === "start"
-                          ? "started work"
-                          : event.cause === "departure"
-                            ? "removed a workspace member"
-                            : event.cause === "reopen"
-                              ? "reopened the Story"
-                              : event.from === event.to
-                                ? "changed Assignees"
-                                : `changed ${deliveryLabels[event.from]} to ${deliveryLabels[event.to]}`}
+                      {event.cause === "undo"
+                        ? event.from === event.to
+                          ? "undid an assignment change"
+                          : `undid a delivery change and restored ${deliveryLabels[event.to]}`
+                        : event.cause === "coding"
+                          ? "started coding"
+                          : event.cause === "start"
+                            ? "started work"
+                            : event.cause === "departure"
+                              ? "removed a workspace member"
+                              : event.cause === "reopen"
+                                ? "reopened the Story"
+                                : event.from === event.to
+                                  ? "changed Assignees"
+                                  : `changed ${deliveryLabels[event.from]} to ${deliveryLabels[event.to]}`}
                       .
                     </>
                   )}
@@ -5018,7 +5115,7 @@ function ArtifactPage() {
             : query.state.data?.delivery && !revision
               ? query.state.data.indexStatus === "stale"
                 ? 2000
-                : 15000
+                : 3000
               : false,
       },
     },
@@ -5887,7 +5984,7 @@ function ArtifactPage() {
 
                     {detail.data.delivery && (
                       <StoryDelivery
-                        key={`${path}:${detail.data.indexedRevision}`}
+                        key={path}
                         workspaceId={workspaceId}
                         detail={detail.data}
                         editable={
@@ -11321,8 +11418,7 @@ function ListDeliveryEditor({
       query: {
         retry: false,
         refetchOnMount: "always",
-        refetchInterval: (query) =>
-          query.state.data?.indexStatus === "stale" ? 5000 : false,
+        refetchInterval: 3000,
       },
     },
   );
@@ -11337,7 +11433,7 @@ function ListDeliveryEditor({
     );
   return (
     <StoryDelivery
-      key={detail.data.indexedRevision}
+      key={path}
       detail={detail.data}
       workspaceId={workspaceId}
       editable
@@ -11409,7 +11505,7 @@ function ProductStories({
     },
     {
       query: {
-        refetchInterval: 30_000,
+        refetchInterval: 3000,
       },
     },
   );
@@ -11456,7 +11552,7 @@ function ProductStories({
     {
       query: {
         enabled: searching && matchingPaths.size > 0,
-        refetchInterval: 30000,
+        refetchInterval: 3000,
       },
     },
   );
@@ -11559,6 +11655,34 @@ function ProductStories({
     for (const handle of story.delivery?.assignees ?? []) assignees.add(handle);
   }
   const filteringDelivery = Boolean(filters.delivery || filters.assignee);
+  const [previousList, setPreviousList] = useState(stories.data);
+  const [completed, setCompleted] = useState(new Set<string>());
+  if (previousList !== stories.data) {
+    setPreviousList(stories.data);
+    const active = new Map(
+      previousList?.artifacts.map((story) => [
+        story.path,
+        story.delivery?.status,
+      ]),
+    );
+    const paths = storyList
+      .filter((story) => {
+        const before = active.get(story.path);
+        return (
+          before &&
+          before !== "done" &&
+          story.delivery?.status === "done" &&
+          (!filters.delivery || filters.delivery === before)
+        );
+      })
+      .map((story) => story.path);
+    if (paths.length) setCompleted(new Set(paths));
+  }
+  useEffect(() => {
+    if (!completed.size) return;
+    const timer = window.setTimeout(() => setCompleted(new Set()), 1400);
+    return () => window.clearTimeout(timer);
+  }, [completed]);
   const pendingEdits = new Map(
     allDrafts
       .filter(
@@ -11574,7 +11698,9 @@ function ProductStories({
   const visibleStories = storyList.filter((story) => {
     const delivery = story.delivery;
     if (!delivery) return !filteringDelivery;
-    if (filters.delivery && delivery.status !== filters.delivery) return false;
+    const finishing = delivery.status === "done" && completed.has(story.path);
+    if (!finishing && filters.delivery && delivery.status !== filters.delivery)
+      return false;
     if (filters.assignee === "unassigned") {
       if (delivery.assignees.length) return false;
     } else if (filters.assignee) {
@@ -11596,7 +11722,7 @@ function ProductStories({
     )
       return true;
     doneCount++;
-    return filters.showDelivered || filters.delivery === "done";
+    return finishing || filters.showDelivered || filters.delivery === "done";
   });
   const visiblePaths = new Set(visibleStories.map((story) => story.path));
   const visibleDrafts = filteringDelivery
@@ -12110,7 +12236,16 @@ function ProductStories({
                       delivery && (
                         <>
                           {delivery.status !== "not-started" && (
-                            <Badge variant="secondary">
+                            <Badge
+                              variant="secondary"
+                              role="status"
+                              className={
+                                delivery.status === "done" &&
+                                completed.has(story.path)
+                                  ? "bg-success/15 text-success motion-safe:animate-in motion-safe:fade-in"
+                                  : undefined
+                              }
+                            >
                               <span className="sr-only">Delivery status: </span>
                               {deliveryLabels[delivery.status]}
                             </Badge>

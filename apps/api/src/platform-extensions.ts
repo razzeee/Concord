@@ -219,6 +219,7 @@ import {
   changeStoryDeliverySchema,
   deliveryProposalSchema,
   deliveryEventSchema,
+  manualDeliveryActionSchema,
   type ContextPublicationMode,
   workbenchStorySelectionSchema,
   storyDeliverySchema,
@@ -5883,11 +5884,10 @@ export function registerPlatformExtensionRoutes(
       );
     const { repo } = row;
     const { url } = repo;
-    const run = await retainedContextRun(
-      ctx.workspaceId,
-      baseRevision,
-      repo.id,
-    );
+    const run =
+      action === "undo"
+        ? await latestContextRun(ctx.workspaceId)
+        : await retainedContextRun(ctx.workspaceId, baseRevision, repo.id);
     const unavailable = new ExtensionHttpError(
       503,
       "delivery_unavailable",
@@ -5907,7 +5907,12 @@ export function registerPlatformExtensionRoutes(
       !options.repositorySnapshotReader
     )
       throw unavailable;
-    if (!run || !path.startsWith("context/product/stories/")) throw conflict;
+    if (
+      !run ||
+      run.connectionId !== repo.id ||
+      !path.startsWith("context/product/stories/")
+    )
+      throw conflict;
     const [base] = await db
       .select()
       .from(indexedContextArtifacts)
@@ -5950,8 +5955,46 @@ export function registerPlatformExtensionRoutes(
     const previous = storyDeliverySchema.safeParse(
       base.properties.delivery,
     ).data;
+    let reversal: z.infer<typeof deliveryEventSchema> | undefined;
+    if (action === "undo") {
+      const [last] = await db
+        .select()
+        .from(auditEvents)
+        .where(
+          and(
+            eq(auditEvents.workspaceId, ctx.workspaceId),
+            eq(auditEvents.targetId, base.stableId),
+            inArray(auditEvents.action, [
+              "story.delivery",
+              "story.assignment_ended",
+            ]),
+            sql`${auditEvents.metadata}->>'connectionId'=${repo.id}`,
+          ),
+        )
+        .orderBy(desc(auditEvents.id))
+        .limit(1);
+      if (
+        !current ||
+        !last ||
+        last.actorId !== ctx.user.id ||
+        last.metadata.revision !== baseRevision ||
+        (revision !== baseRevision && revision !== run.revision)
+      )
+        throw conflict;
+      reversal = deliveryEventSchema.parse(last.metadata);
+      if (
+        !manualDeliveryActionSchema.safeParse(reversal.cause).success ||
+        Date.now() - Date.parse(reversal.at) > 60_000 ||
+        reversal.scopeChanged !== undefined ||
+        current.status !== reversal.to ||
+        reversal.added.some((handle) => !current.assignees.includes(handle)) ||
+        reversal.removed.some((handle) => current.assignees.includes(handle))
+      )
+        throw conflict;
+    }
     if (
-      (action !== "assign" &&
+      (action !== "undo" &&
+        action !== "assign" &&
         action !== "reconcile" &&
         current?.status !== previous?.status) ||
       (previous && !current) ||
@@ -5962,13 +6005,19 @@ export function registerPlatformExtensionRoutes(
       current ?? (await storyDelivery(ctx.workspaceId, ctx.access, base, run));
     if ("uncertain" in before && before.uncertain) throw conflict;
     const status =
-      action === "assign" || action === "reconcile"
-        ? before.status
-        : action === "start" || action === "reopen"
-          ? "in-progress"
-          : action;
+      action === "undo"
+        ? reversal!.from
+        : action === "assign" || action === "reconcile"
+          ? before.status
+          : action === "start" || action === "reopen"
+            ? "in-progress"
+            : action;
     if (action === "reopen" && before.status !== "done") throw conflict;
-    if (action === "done" && !confirmOpenWork) {
+    if (
+      (action === "done" ||
+        (reversal && status === "done" && before.status !== "done")) &&
+      !confirmOpenWork
+    ) {
       const evidence = await deliveryEvidence(
         ctx.workspaceId,
         ctx.access,
@@ -6018,13 +6067,20 @@ export function registerPlatformExtensionRoutes(
         return { revision, reviewUrl: null };
     } else if (
       before.assignees.some((ref) => ended.has(ref.toLowerCase())) &&
-      (starter || assignees)
+      (starter || assignees || reversal)
     ) {
       throw new ExtensionHttpError(
         409,
         "departure_pending",
         "Remove former Assignees from Git before changing the team.",
       );
+    } else if (reversal) {
+      added = reversal.removed;
+      removed = reversal.added;
+      team = [
+        ...before.assignees.filter((handle) => !removed.includes(handle)),
+        ...added,
+      ];
     } else if (assignees) {
       const selected = [...new Set(assignees)];
       const members = new Set(
@@ -6144,9 +6200,11 @@ export function registerPlatformExtensionRoutes(
       auth,
       revision,
       message:
-        action === "assign" || action === "reconcile"
-          ? "Change Story Assignees"
-          : `Set Story delivery to ${status}`,
+        action === "undo"
+          ? "Undo Story delivery change"
+          : action === "assign" || action === "reconcile"
+            ? "Change Story Assignees"
+            : `Set Story delivery to ${status}`,
       files: [{ path, content }],
       delivery: {
         storyId: base.stableId,

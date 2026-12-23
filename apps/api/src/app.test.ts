@@ -14825,6 +14825,80 @@ Merged in 2024. Tracker: completed.
     return forge!;
   }
 
+  test("Undo reverses the actor's latest manual delivery change and refuses intervening edits", async () => {
+    const { index, headers, path, base, read, workspaceId } =
+      await deliveryFixture();
+    await index(pinnedRevision, "delivery: {status: not-started}");
+    const other = { origin, cookie: await signIn("other@example.com") };
+    const [member] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.email, "other@example.com"));
+    await database.db
+      .insert(workspaceMemberships)
+      .values({ workspaceId, userId: member!.id, roles: ["engineer"] });
+    let pushes = 0;
+    publishStory = async (input) => {
+      repositoryFiles = input.files;
+      head = String(++pushes).repeat(40);
+      return {
+        revision: head,
+        branch: input.branch,
+        filesWritten: input.files.length,
+      };
+    };
+    const change = (action: string, baseRevision = head, actor = headers) =>
+      app.inject({
+        method: "POST",
+        url: `${base}/stories/delivery`,
+        headers: actor,
+        payload: {
+          path,
+          action,
+          baseRevision,
+          ...(action === "assign" && { assignees: ["@ada@team.example"] }),
+        },
+      });
+    expect((await change("start")).statusCode).toBe(200);
+    await index(head, "", true);
+    expect((await change("undo", head, other)).statusCode).toBe(409);
+    const undo = await change("undo");
+    expect(undo.statusCode, undo.body).toBe(200);
+    await index(head, "", true);
+    expect(await read()).toMatchObject({
+      delivery: { status: "not-started", assignees: [] },
+      deliveryHistory: [
+        {
+          cause: "undo",
+          actor: "Administrator",
+          removed: ["@ada@team.example"],
+        },
+        { cause: "start" },
+      ],
+    });
+    expect((await change("undo")).statusCode).toBe(409);
+    expect((await change("in-progress")).statusCode).toBe(200);
+    await index(head, "", true);
+    const before = head;
+    expect((await change("in-review", head, other)).statusCode).toBe(200);
+    await index(head, "", true);
+    expect((await change("undo", before)).statusCode).toBe(409);
+    expect((await read()).delivery.status).toBe("in-review");
+    expect((await change("assign", before)).statusCode).toBe(200);
+    await index(head, "", true);
+    expect((await read()).delivery).toMatchObject({
+      status: "in-review",
+      assignees: ["@ada@team.example"],
+    });
+    expect((await change("undo")).statusCode).toBe(200);
+    await index(head, "", true);
+    expect((await read()).delivery).toMatchObject({
+      status: "in-review",
+      assignees: [],
+    });
+    expect(pushes).toBe(6);
+  }, 45000);
+
   test("Story Assignees change independently of progress and ownership", async () => {
     const { index, headers, workspaceId, path, base, read } =
       await deliveryFixture();

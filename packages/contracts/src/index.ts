@@ -2035,11 +2035,15 @@ export const indexedArtifactRelationshipSchema = artifactRelationshipSchema
     resolvedTargetArtifactId: idSchema.nullable(),
   })
   .strict();
-const deliveryActionSchema = z.enum([
+export const manualDeliveryActionSchema = z.enum([
   "assign",
   "start",
   "reopen",
   ...storyDeliverySchema.shape.status.options,
+]);
+const deliveryActionSchema = z.enum([
+  "undo",
+  ...manualDeliveryActionSchema.options,
 ]);
 export const deliveryEventSchema = z.object({
   scopeChanged: z.boolean().optional(),

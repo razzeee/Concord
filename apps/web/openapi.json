@@ -16362,6 +16362,7 @@
                   "action": {
                     "type": "string",
                     "enum": [
+                      "undo",
                       "assign",
                       "start",
                       "reopen",
@@ -74878,6 +74879,7 @@
                               "coding",
                               "departure",
                               "linked-review",
+                              "undo",
                               "assign",
                               "start",
                               "reopen",

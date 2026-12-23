@@ -13,6 +13,7 @@ export const GetApiWorkspacesWorkspaceIdArtifact200DeliveryHistoryItemCause = {
   coding: 'coding',
   departure: 'departure',
   'linked-review': 'linked-review',
+  undo: 'undo',
   assign: 'assign',
   start: 'start',
   reopen: 'reopen',

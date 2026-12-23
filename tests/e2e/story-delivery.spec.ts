@@ -9,6 +9,16 @@ for (const mode of ["direct", "forge_review"])
 test("manage delivery from the Story list", async ({ page, browser }) =>
   trackWork(page, browser, "direct", true));
 
+test("List and open details follow teammates and indexed Git changes", async ({
+  page,
+  browser,
+}) => trackWork(page, browser, "direct", true, 1, "status"));
+
+test("Assignee edits survive independent changes and reject conflicting saves", async ({
+  page,
+  browser,
+}) => trackWork(page, browser, "direct", true, 1, "assign"));
+
 test("filter 320 published Stories and update one within the request budget", async ({
   page,
   browser,
@@ -20,6 +30,7 @@ async function trackWork(
   mode: string,
   list = false,
   count = 1,
+  collaborate?: "status" | "assign",
 ) {
   const reads: string[] = [];
   let detailUnavailable = count > 1;
@@ -29,6 +40,7 @@ async function trackWork(
   const url = `/atlas/artifacts/${path}`;
   const reader = await browser.newPage({ viewport: page.viewportSize() });
   let revision = "a".repeat(40);
+  let teamRevision = revision;
   let delivery = { status: "not-started", assignees: ["@ada@team.example"] };
   let history: object[] = [];
   let offline = !list;
@@ -58,9 +70,26 @@ async function trackWork(
             },
           });
         if (endpoint === `${base}/stories/delivery`) {
-          expect(editor).toBe(true);
+          expect(editor || collaborate).toBeTruthy();
           const body = request.postDataJSON();
-          expect(body).toMatchObject({ baseRevision: revision, path });
+          const independent =
+            collaborate &&
+            body.action === "assign" &&
+            body.baseRevision === teamRevision;
+          if (collaborate && body.baseRevision !== revision && !independent)
+            return route.fulfill({
+              status: 409,
+              json: {
+                error: {
+                  code: "delivery_conflict",
+                  message: "Delivery changed.",
+                },
+              },
+            });
+          expect(body).toMatchObject({
+            baseRevision: independent ? teamRevision : revision,
+            path,
+          });
           if (body.action === "reconcile") {
             expect(cleanup).toEqual(["@ada@team.example"]);
             cleanup = undefined;
@@ -105,17 +134,31 @@ async function trackWork(
                 error: { code: "open_work", message: "There is open work." },
               },
             });
+          const last = history[0] as {
+            from: string;
+            added: string[];
+            removed: string[];
+          };
           const status =
-            body.action === "assign"
-              ? delivery.status
-              : ["reopen", "start"].includes(body.action)
-                ? "in-progress"
-                : body.action;
+            body.action === "undo"
+              ? last.from
+              : body.action === "assign"
+                ? delivery.status
+                : ["reopen", "start"].includes(body.action)
+                  ? "in-progress"
+                  : body.action;
           const next: string[] =
-            body.assignees ??
-            (body.action === "start"
-              ? [...delivery.assignees, "@sam@team.example"]
-              : delivery.assignees);
+            body.action === "undo"
+              ? [
+                  ...delivery.assignees.filter(
+                    (handle) => !last.added.includes(handle),
+                  ),
+                  ...last.removed,
+                ]
+              : (body.assignees ??
+                (body.action === "start"
+                  ? [...delivery.assignees, "@sam@team.example"]
+                  : delivery.assignees));
           const added = next.filter(
             (handle) => !delivery.assignees.includes(handle),
           );
@@ -125,7 +168,7 @@ async function trackWork(
           history = [
             {
               cause: body.action,
-              actor: "Sam",
+              actor: editor ? "Sam" : "Ada",
               at: `2026-12-01T10:0${history.length}:00Z`,
               from: delivery.status,
               to: status,
@@ -136,6 +179,7 @@ async function trackWork(
           ];
           delivery = { status, assignees: next };
           revision = (history.length + "").repeat(40);
+          if (added.length || removed.length) teamRevision = revision;
           return route.fulfill({ json: { revision, reviewUrl: null } });
         }
         const story = {
@@ -166,10 +210,11 @@ async function trackWork(
               id: workspaceId,
               slug: "atlas",
               name: "Atlas",
-              roles: [editor ? "engineer" : "viewer"],
-              actions: editor
-                ? ["workspace.view", "engineering.use"]
-                : ["workspace.view"],
+              roles: [editor || collaborate ? "engineer" : "viewer"],
+              actions:
+                editor || collaborate
+                  ? ["workspace.view", "engineering.use"]
+                  : ["workspace.view"],
               capabilities: ["core", "product"],
               contextPublicationMode: mode,
             },
@@ -230,7 +275,10 @@ async function trackWork(
         return route.fulfill({ json: responses[endpoint] ?? [] });
       },
     );
-    if (editor || count === 1) await client.goto(list ? "/atlas/product" : url);
+    if (editor || count === 1)
+      await client.goto(
+        list && (editor || !collaborate) ? "/atlas/product" : url,
+      );
   }
   const status = page.getByRole("combobox", {
     name: "Delivery status",
@@ -238,8 +286,111 @@ async function trackWork(
   });
   if (list) {
     const row = page
+      .getByRole("list", { name: "Stories", exact: true })
       .getByRole("listitem")
       .filter({ hasText: "Refund a payment" });
+    if (collaborate) {
+      if (test.info().project.name === "narrow")
+        await page.emulateMedia({ reducedMotion: "reduce" });
+      const peer = reader.getByRole("combobox", {
+        name: "Delivery status",
+        exact: true,
+      });
+      await expect(row).toBeVisible();
+      if (collaborate === "assign") {
+        const edit = async (client: Page, name: RegExp) => {
+          await client.getByRole("button", { name: "Edit Assignees" }).click();
+          await client.getByRole("checkbox", { name }).click();
+        };
+        const save = (client: Page) =>
+          client.getByRole("button", { name: "Save Assignees" }).click();
+        const manage = row.getByRole("button", { name: "Manage delivery" });
+        await manage.click();
+        await edit(page, /Sam Lee/);
+        await peer.selectOption("in-review");
+        await expect(status).toHaveValue("in-review");
+        await save(page);
+        await expect(
+          page.getByText("@sam@team.example", { exact: true }),
+        ).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(
+          reader.getByText("@sam@team.example", { exact: true }),
+        ).toBeVisible();
+        await page.getByRole("button", { name: "Undo", exact: true }).click();
+        await expect(
+          reader.getByText("@sam@team.example", { exact: true }),
+        ).toBeHidden();
+        await expect(peer).toHaveValue("in-review");
+        await manage.click();
+        await edit(page, /Ada Jones/);
+        await edit(reader, /Sam Lee/);
+        await save(reader);
+        await expect(
+          reader.getByText("@sam@team.example", { exact: true }),
+        ).toBeVisible();
+        await save(page);
+        await expect(page.getByText("Delivery changed.")).toBeVisible();
+        await page
+          .getByRole("button", { name: "Refresh", exact: true })
+          .click();
+        await expect(
+          page.getByText("@ada@team.example", { exact: true }),
+        ).toBeVisible();
+        await expect(
+          page.getByText("@sam@team.example", { exact: true }),
+        ).toBeVisible();
+        await page.reload();
+        await expect(row.getByLabel("Assignee: Sam Lee")).toBeVisible();
+        await reader.close();
+        return;
+      }
+      await peer.selectOption("in-progress");
+      await expect(row).toContainText("In progress");
+      await reader.getByText("Delivery history", { exact: true }).click();
+      await reader.getByRole("button", { name: "Undo", exact: true }).click();
+      await expect(peer).toHaveValue("not-started");
+      await expect(reader.getByText(/Ada undid/)).toBeVisible();
+      await row.getByRole("button", { name: "Manage delivery" }).click();
+      await status.selectOption("in-review");
+      await expect(status).toHaveValue("in-review");
+      await page.keyboard.press("Escape");
+      await expect(peer).toHaveValue("in-review");
+      await peer.selectOption("in-progress");
+      await expect(peer).toHaveValue("in-progress");
+      await page.getByRole("button", { name: "Undo", exact: true }).click();
+      await expect(
+        page.getByText(/Last change by Ada\. In progress/),
+      ).toBeVisible();
+      await expect(row).toContainText("In progress");
+      await page
+        .getByLabel("Filter by Delivery status")
+        .selectOption("in-progress");
+      revision = "f".repeat(40);
+      delivery = { ...delivery, status: "done" };
+      history.unshift({
+        cause: "git",
+        actor: null,
+        at: "2026-12-01T10:06:00Z",
+        from: "in-progress",
+        to: "done",
+        added: [],
+        removed: [],
+      });
+      await expect(row).toContainText("Done");
+      await expect(row).toHaveCount(0);
+      await expect(peer).toHaveValue("done");
+      await expect(
+        reader.getByText("Git changed In progress to Done."),
+      ).toBeVisible();
+      await expect(reader).toHaveURL(url);
+      await page.getByLabel("Filter by Delivery status").selectOption("");
+      await expect(
+        page.getByRole("button", { name: "Show done (1)" }),
+      ).toBeVisible();
+      await reader.close();
+      return;
+    }
     if (count > 1) {
       const rows = page
         .getByRole("list", { name: "Stories", exact: true })
