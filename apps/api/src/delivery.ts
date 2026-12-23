@@ -28,7 +28,7 @@ export function reviewTransition({
   if (manual !== null && at < manual) return "ignore";
   if (!Number.isFinite(at) || at === manual) return "verify";
   if (action === "opened") return previous === null ? "apply" : "ignore";
-  if (action === "reopened") return previous === "open" ? "ignore" : "apply";
+  if (action === "reopened") return "apply";
   if (status === "done") return "ignore";
   if (action === "closed") return previous === "closed" ? "ignore" : "apply";
   if (previous === "closed") return "verify";

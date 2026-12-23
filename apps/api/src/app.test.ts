@@ -14222,7 +14222,7 @@ Merged in 2024. Tracker: completed.
           filesWritten: input.files.length,
         };
       };
-      const created = new Date(Date.now() - 3000).toISOString();
+      const created = new Date(Date.now() - 60000).toISOString();
       const pr = {
         id: 33,
         number: 3,
@@ -14327,8 +14327,11 @@ Merged in 2024. Tracker: completed.
             : "update";
       await send(ready, 1);
       await accepted("in-review");
-      await send("closed", 2);
-      await accepted("in-progress");
+      const completedWhileOpen = provider === "github";
+      if (!completedWhileOpen) {
+        await send("closed", 2);
+        await accepted("in-progress");
+      }
       const result = await app.inject({
         method: "POST",
         url: `${base}/stories/delivery`,
@@ -14342,11 +14345,40 @@ Merged in 2024. Tracker: completed.
       });
       expect(result.statusCode, result.body).toBe(200);
       await accepted("done");
-      await send("closed", 2);
-      expect(writes).toBe(4);
-      const reopened = Math.ceil((Date.now() - Date.parse(created)) / 1000);
+      const manualWrites = completedWhileOpen ? 3 : 4;
+      if (!completedWhileOpen) await send("closed", 2);
+      expect(writes).toBe(manualWrites);
+      const manual =
+        (Date.parse((await read()).deliveryHistory[0].at) -
+          Date.parse(created)) /
+        1000;
+      const reopened = manual + 10;
+      mock.mockResolvedValueOnce(
+        Response.json([
+          {
+            ...pr,
+            state: provider === "gitlab" ? "opened" : "open",
+            updated_at: new Date(
+              Date.parse(created) + reopened * 1000,
+            ).toISOString(),
+          },
+        ]),
+      );
+      await send("closed", manual - 10);
+      expect((await read()).delivery).toMatchObject({
+        status: "done",
+        uncertain: true,
+      });
+      await send(ready, 1);
+      await send("reopened", manual - 20);
+      expect((await read()).delivery).toMatchObject({
+        status: "done",
+        uncertain: true,
+      });
+      expect(writes).toBe(manualWrites);
       await send("reopened", reopened);
       await accepted("in-review");
+      expect((await read()).delivery.uncertain).toBeUndefined();
       await send("reopened", reopened);
       await send("closed", 2);
       expect((await read()).delivery.status).toBe("in-review");
@@ -14355,7 +14387,7 @@ Merged in 2024. Tracker: completed.
         status: "in-review",
         uncertain: true,
       });
-      expect(writes).toBe(5);
+      expect(writes).toBe(manualWrites + 1);
     },
     60000,
   );

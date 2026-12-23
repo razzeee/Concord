@@ -8,7 +8,8 @@ import {
 test.each([
   ["opened", "done", null, 10, 5, "apply"],
   ["reopened", "done", "closed", 10, 5, "apply"],
-  ["reopened", "done", "open", 10, 5, "ignore"],
+  ["reopened", "done", "open", 10, 5, "apply"],
+  ["reopened", "done", "open", 5, 10, "ignore"],
   ["synchronized", "done", "open", 10, 5, "ignore"],
   ["closed", "done", "open", 10, 5, "ignore"],
   ["reopened", "done", "closed", 5, 10, "ignore"],

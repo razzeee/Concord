@@ -7077,6 +7077,7 @@ export function registerPlatformExtensionRoutes(
         and(
           scope,
           eq(auditEvents.action, "story.review_observed"),
+          sql`${auditEvents.metadata}->>'uncertain' = 'false'`,
           sql`${auditEvents.metadata}->>'pullRequestUrl'=${pullRequest.url}`,
           sql`${auditEvents.metadata}->>'repositoryId'=${source.connectionId}`,
           sql`${auditEvents.metadata}->>'sourceGeneration'=${String(source.sourceGeneration)}`,
@@ -7091,14 +7092,15 @@ export function registerPlatformExtensionRoutes(
       last?.readiness === current.readiness && last.state === current.state;
     const tied = last && at === Date.parse(String(last.sourceTimestamp));
     if (tied && unchanged) return;
+    const manual =
+      decision?.createdAt.getTime() ??
+      (before.status === "done" ? run.createdAt.getTime() : null);
     const transition = reviewTransition({
       at,
       action,
       status: before.status,
       previous: last ? String(last.state) : null,
-      manual:
-        decision?.createdAt.getTime() ??
-        (before.status === "done" ? run.createdAt.getTime() : null),
+      manual,
       readinessChanged: !unchanged,
     });
     const uncertain =
@@ -7108,6 +7110,7 @@ export function registerPlatformExtensionRoutes(
       current.headSha !== pullRequest.head.revision ||
       current.state !== pullRequest.state ||
       Date.parse(current.updatedAt) !== at;
+    if (!uncertain && manual !== null && at < manual) return;
     const target =
       evidence.status === "in-review" ? "in-review" : "in-progress";
     const review = {
