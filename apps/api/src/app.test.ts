@@ -16364,6 +16364,11 @@ Merged in 2024. Tracker: completed.
     "legacy accepted",
     "legacy rejected",
     "legacy partial",
+    "legacy link ready",
+    "legacy link draft",
+    "legacy link rejected",
+    "legacy converted",
+    "legacy closed",
     "pending review",
     "partial",
     "late acceptance",
@@ -16375,6 +16380,9 @@ Merged in 2024. Tracker: completed.
     "automatic delivery on a protected context branch: %s",
     async (scenario) => {
       const legacy = scenario.startsWith("legacy");
+      const link = scenario.startsWith("legacy link");
+      const change =
+        scenario === "legacy converted" || scenario === "legacy closed";
       const partial = scenario.endsWith("partial");
       const {
         base,
@@ -16392,10 +16400,14 @@ Merged in 2024. Tracker: completed.
       } = await linkedReviewFixture(
         "github",
         !legacy && !partial && scenario !== "stale index",
+        false,
+        link,
       );
       if (legacy) {
         await index("c".repeat(40), "");
-        expect((await read()).delivery.status).toBe("in-review");
+        expect((await read()).delivery.status).toBe(
+          link ? "not-started" : "in-review",
+        );
       }
       const forge = await connectDeliveryForge(workspaceId);
       const other = {
@@ -16466,11 +16478,66 @@ Merged in 2024. Tracker: completed.
         );
         return { revision, branch: input.branch, filesWritten: 1 };
       };
-      const first = partial
-        ? "in-progress"
-        : !legacy && scenario !== "stale index"
-          ? "in-review"
-          : "done";
+      const first =
+        partial || scenario === "legacy link draft" || change
+          ? "in-progress"
+          : link || (!legacy && scenario !== "stale index")
+            ? "in-review"
+            : "done";
+      if (link || change) {
+        const from = link ? "not-started" : "in-review";
+        pr.draft =
+          scenario === "legacy link draft" || scenario === "legacy converted";
+        if (link) {
+          const result = await app.inject({
+            method: "POST",
+            headers,
+            url: `${base}/stories/internal-0/implementation-requests`,
+            payload: {
+              path,
+              baseRevision: head,
+              connectionId: repo.id,
+              sourceGeneration: 1,
+              number: 3,
+            },
+          });
+          expect(result.statusCode, result.body).toBe(200);
+        } else await send(pr.draft ? "converted_to_draft" : "closed", 120);
+        expect(submissions).toBe(1);
+        const list = async () =>
+          (
+            await app.inject({
+              headers,
+              url: `${base}/artifacts?type=story&storyWork=true`,
+            })
+          ).json().artifacts[0];
+        const detail = await read();
+        expect.soft(detail.delivery.status).toBe(from);
+        expect
+          .soft(detail.deliveryReview)
+          .toMatchObject({ state: "pending", status: first });
+        expect
+          .soft((await list()).delivery)
+          .toMatchObject({ status: from, pending: true });
+        if (link) expect((await list()).openPr.number).toBe(3);
+        rejected = scenario === "legacy link rejected";
+        accepted = !rejected;
+        expect((await read()).deliveryReview.state).toBe(
+          accepted ? "merged" : "closed",
+        );
+        await notifyReview(forge.id, reviewPayload, accepted, "closed");
+        expect.soft((await read()).delivery.status).toBe(from);
+        if (accepted) {
+          await index(acceptedRevision, `delivery: {status: ${first}}`);
+          expect((await read()).deliveryHistory[0]).toMatchObject({
+            from,
+            to: first,
+            actor: "Linked review",
+          });
+        }
+        expect((await list()).delivery.status).toBe(accepted ? first : from);
+        return;
+      }
       if (first === "in-review") await send("ready_for_review", 1);
       if (["draft", "closed", "rejected", "ready again"].includes(scenario)) {
         const id = crypto.randomUUID();
@@ -16809,8 +16876,161 @@ Merged in 2024. Tracker: completed.
     60000,
   );
 
+  test("an unavailable legacy link keeps the previous delivery through retries", async () => {
+    const { index, read, update, retry, headers, base } =
+      await externalFixture();
+    await index("d".repeat(40), "");
+    const publish = publishStory;
+    publishStory = async () => {
+      throw new Error("offline");
+    };
+    expect((await update()).json().deliveryPending).toBe(true);
+    expect((await read()).delivery).toMatchObject({
+      status: "not-started",
+      uncertain: true,
+    });
+    expect(
+      (
+        await app.inject({
+          headers,
+          url: `${base}/artifacts?type=story&storyWork=true`,
+        })
+      ).json().artifacts[0].delivery.status,
+    ).toBe("not-started");
+    publishStory = publish;
+    expect((await retry()).statusCode).toBe(204);
+    await index(head, "", true);
+    expect((await read()).delivery.status).toBe("in-review");
+  }, 60000);
+
+  test("a failed signed legacy draft transition keeps review until indexed", async () => {
+    const { index, read, send, pr, headers, base } =
+      await linkedReviewFixture("github");
+    await index("d".repeat(40), "");
+    pr.draft = true;
+    const publish = publishStory;
+    publishStory = async () => {
+      throw new Error("offline");
+    };
+    const id = crypto.randomUUID();
+    await send("converted_to_draft", 120, pr, id, 503);
+    expect.soft((await read()).delivery.status).toBe("in-review");
+    expect
+      .soft(
+        (
+          await app.inject({
+            headers,
+            url: `${base}/artifacts?type=story&storyWork=true`,
+          })
+        ).json().artifacts[0].delivery.status,
+      )
+      .toBe("in-review");
+    publishStory = publish;
+    await send("converted_to_draft", 120, pr, id);
+    await index(head, "", true);
+    expect((await read()).delivery.status).toBe("in-progress");
+  }, 60000);
+
+  test("a failed legacy partial merge retains review across a scope edit", async () => {
+    const {
+      index,
+      read,
+      send,
+      pr,
+      workspaceId,
+      adminId,
+      path,
+      repo,
+      mock,
+      headers,
+      base,
+    } = await linkedReviewFixture("github");
+    const other = {
+      ...pr,
+      number: 4,
+      id: 44,
+      draft: true,
+      html_url: pr.html_url.replace("/3", "/4"),
+    };
+    await linkSecondRequest(
+      workspaceId,
+      adminId,
+      repo.id,
+      path,
+      other.html_url,
+    );
+    mock.mockImplementation(async (input) =>
+      Response.json(String(input).endsWith("/pulls/3") ? pr : [pr, other]),
+    );
+    await index("d".repeat(40), "");
+    pr.merged = true;
+    pr.merge_commit_sha = "b".repeat(40);
+    pr.merged_at = new Date().toISOString();
+    publishStory = async () => {
+      throw new Error("offline");
+    };
+    await send("closed", 65, pr, crypto.randomUUID(), 503);
+    const detail = await read();
+    expect(detail.delivery.status).toBe("in-review");
+    expect(detail.deliveryHistory[0].mergeOutcome).toBe("write-failed");
+    await index("e".repeat(40), "", false, "Refunded");
+    expect((await read()).delivery).toMatchObject({
+      status: "in-review",
+      scopeChanged: true,
+    });
+    expect(
+      (
+        await app.inject({
+          headers,
+          url: `${base}/artifacts?type=story&storyWork=true`,
+        })
+      ).json().artifacts[0],
+    ).toMatchObject({ delivery: { status: "in-review" }, scopeChanged: true });
+  }, 60000);
+
+  test.each(["unlink", "replacement", "reopened", "explicit reset"])(
+    "a successful legacy merge loses authority after %s",
+    async (mode) => {
+      const { index, read, update, send, pr, repo, headers, base } =
+        await externalFixture();
+      const linked = await update();
+      await index(head, "", true);
+      pr.merged = true;
+      pr.merge_commit_sha = "b".repeat(40);
+      pr.merged_at = new Date().toISOString();
+      await send("closed", 120);
+      await index(head, "", true);
+      expect((await read()).delivery.status).toBe("done");
+      if (mode === "reopened")
+        await index("d".repeat(40), "delivery: {status: in-progress}");
+      if (mode === "explicit reset")
+        await index("d".repeat(40), "delivery: {status: not-started}");
+      await index("e".repeat(40), "");
+      if (mode === "unlink")
+        expect((await update(linked.json().linkId)).statusCode).toBe(200);
+      if (mode === "replacement")
+        await database.db
+          .update(repositoryConnections)
+          .set({ sourceGeneration: 2 })
+          .where(eq(repositoryConnections.id, repo.id));
+      expect.soft((await read()).delivery.status).not.toBe("done");
+      await index("f".repeat(40), "", false, "Refunded");
+      expect((await read()).delivery.status).not.toBe("done");
+      expect(
+        (
+          await app.inject({
+            headers,
+            url: `${base}/artifacts?type=story&storyWork=true`,
+          })
+        ).json().artifacts[0].delivery.status,
+      ).not.toBe("done");
+    },
+    60000,
+  );
+
   test("a failed legacy write recovers on signed redelivery and initializes verified work", async () => {
-    const { index, read, send, pr } = await linkedReviewFixture("github");
+    const { index, read, send, pr, headers, base } =
+      await linkedReviewFixture("github");
     await index("d".repeat(40), "");
     pr.merged = true;
     pr.merge_commit_sha = "b".repeat(40);
@@ -16829,6 +17049,19 @@ Merged in 2024. Tracker: completed.
     expect((await read()).delivery.status).toBe("done");
     await index("e".repeat(40), "");
     expect((await read()).delivery.status).toBe("done");
+    await index("f".repeat(40), "", false, "Refunded");
+    expect((await read()).delivery).toMatchObject({
+      status: "done",
+      scopeChanged: true,
+    });
+    expect(
+      (
+        await app.inject({
+          headers,
+          url: `${base}/artifacts?type=story&storyWork=true`,
+        })
+      ).json().artifacts[0],
+    ).toMatchObject({ delivery: { status: "done" }, scopeChanged: true });
   }, 60000);
 
   test("verified legacy completion still requires a scope decision after a failed write", async () => {

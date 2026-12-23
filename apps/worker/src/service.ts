@@ -183,6 +183,9 @@ import {
   storyScopeProperties,
   activeStoryObservation,
   storyObservationKey,
+  legacyDeliveryEvent,
+  retainedLegacyStatus,
+  removedCompletedDelivery,
   workspaceAvailable,
 } from "@werkli/database";
 import {
@@ -6264,6 +6267,7 @@ async function recordExternalDelivery(
     story.id && story.properties.delivery === undefined ? [story.id] : [],
   );
   const ongoing = new Map<string, "in-progress" | "in-review">();
+  const completed = new Set<string>();
   const activeObservation = activeStoryObservation();
   if (legacy.length) {
     const active = await tx.execute<{ story: string }>(sql`
@@ -6283,9 +6287,10 @@ async function recordExternalDelivery(
     const observations = await tx.execute<{
       story: string;
       metadata: Record<string, unknown>;
+      completed: boolean;
     }>(sql`
       with latest as (
-      select distinct on (target_id,${requestKey}) target_id as story,metadata,action
+      select distinct on (target_id,${requestKey}) target_id as story,metadata,action,request_id,id
       from audit_events
       where workspace_id=${data.workspaceId} and metadata->>'connectionId'=${data.connectionId}
         and target_id in (${sql.join(
@@ -6295,10 +6300,27 @@ async function recordExternalDelivery(
         and (action='story.delivery' and (metadata ? 'scopeChanged' or metadata->>'from'<>metadata->>'to')
           or action in ('story.merge_observed','story.review_observed') and ${activeObservation})
       order by target_id,${requestKey},id desc)
-      select story,metadata from latest where action='story.delivery'
+      select story,metadata, (metadata->>'state'='merged' and exists(
+        select from audit_events receipt
+        where receipt.workspace_id=${data.workspaceId}
+          and receipt.action='pull_request.merged_in_tandem'
+          and receipt.request_id=latest.request_id and receipt.target_id=latest.metadata->>'repositoryId'
+          and receipt.metadata->>'sourceGeneration'=latest.metadata->>'sourceGeneration'
+          and receipt.metadata->>'pullRequestUrl'=latest.metadata->>'pullRequestUrl'
+          and receipt.metadata->>'linkId' is not distinct from latest.metadata->>'linkId'
+          and receipt.metadata->>'linkedStoryId'=latest.story and receipt.metadata->>'merged'='true'
+          and receipt.metadata->>'storyOutcome' in ('updated','requires_review')
+          and receipt.metadata->>'partial' is distinct from 'true'
+          and not exists(select from audit_events decision where decision.workspace_id=${data.workspaceId}
+            and decision.action='story.delivery' and decision.target_id=latest.story
+            and decision.metadata->>'connectionId'=${data.connectionId} and decision.id>latest.id
+            and (decision.metadata ? 'scopeChanged' or decision.metadata->>'from'<>decision.metadata->>'to')
+            and decision.metadata->>'to'<>'done' and decision.metadata->>'from'<>'done')
+      )) as completed from latest where action='story.delivery'
         or (action='story.review_observed' and metadata->>'uncertain'='false')
       order by action='story.delivery'`);
-    for (const { story, metadata } of observations.rows) {
+    for (const { story, metadata, completed: verified } of observations.rows) {
+      if (verified) completed.add(story);
       if (
         metadata.scopeChanged === true &&
         (metadata.to === "in-review" || metadata.to === "in-progress")
@@ -6316,27 +6338,22 @@ async function recordExternalDelivery(
       ? (
           await tx.execute<{
             story: string;
-            status: "done" | "in-review" | "in-progress";
+            metadata: Record<string, unknown>;
+            removed: boolean;
           }>(sql`
     with latest as (
-      select distinct on (target_id) target_id as story, action, metadata
+      select distinct on (target_id) target_id as story, action, metadata, ${removedCompletedDelivery()} as removed
       from audit_events where workspace_id=${data.workspaceId}
         and target_id in (${sql.join(
           legacy.map((id) => sql`${id}`),
           sql`, `,
         )})
         and metadata->>'connectionId'=${data.connectionId}
-        and (action='story.merge_observed' and ${activeObservation}
-          or action='story.delivery' and (metadata ? 'scopeChanged' or metadata->>'from'<>metadata->>'to'))
+        and ${legacyDeliveryEvent()} and ${activeObservation}
       order by target_id,id desc
     )
-    select story, case when l.action='story.delivery' then 'done'
-      when l.metadata->>'from'='in-review' then 'in-review'
-      else 'in-progress' end as status from latest l where
-      (l.action='story.delivery' and l.metadata->>'to'='done' and l.metadata->>'scopeChanged'='true')
-      or (l.action='story.merge_observed' and l.metadata->>'mergeOutcome' in ('requires-review','write-failed')
-        and (l.metadata->>'completionVerified' is distinct from 'false' or l.metadata->>'mergeOutcome'='requires-review')
-        and exists (
+    select story,metadata,removed from latest l where l.action<>'story.merge_observed'
+      or exists (
           select from audit_events a join repository_connections r on r.id::text=a.target_id
           where a.workspace_id=${data.workspaceId} and a.action='pull_request.merged_in_tandem'
             and r.deleted_at is null and r.source_generation::text=l.metadata->>'sourceGeneration'
@@ -6344,8 +6361,17 @@ async function recordExternalDelivery(
             and a.metadata->>'pullRequestUrl'=l.metadata->>'pullRequestUrl'
             and a.metadata->>'linkId' is not distinct from l.metadata->>'linkId'
             and a.metadata->>'linkedStoryId'=l.story and a.metadata->>'merged'='true'
-        ))`)
-        ).rows.map((row) => [row.story, row.status] as const)
+        )`)
+        ).rows.map(
+          ({ story, metadata, removed }) =>
+            [
+              story,
+              retainedLegacyStatus(metadata) ??
+                (removed && completed.has(story) && !ongoing.has(story)
+                  ? "done"
+                  : undefined),
+            ] as const,
+        )
       : [],
   );
   const manual = await tx

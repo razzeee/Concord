@@ -355,6 +355,9 @@ import {
   activeImplementationLink,
   activeStoryObservation,
   storyObservationKey,
+  legacyDeliveryEvent,
+  retainedLegacyStatus,
+  removedCompletedDelivery,
   workspaceAvailable,
   webSearchSettings,
   loadEnabledAgentProfiles,
@@ -7675,10 +7678,10 @@ export function registerPlatformExtensionRoutes(
           .for("share");
         if (!current) throw conflict;
       }
-      return story.connectionId;
+      return story;
     };
     return withReviewLease(db, `merge:${workspaceId}`, async (operationId) => {
-      await db.transaction(validate);
+      const story = await db.transaction(validate);
       const detail = unlink
         ? null
         : await forgeProviderFor(repo.forge, options.encryptionKey)
@@ -7708,11 +7711,22 @@ export function registerPlatformExtensionRoutes(
           "Link a pull request from this repository. Werkli cannot track requests from forks or unknown sources on this host.",
         );
       const linkId = unlink ?? crypto.randomUUID();
+      const legacyStatus =
+        detail && story.properties.delivery === undefined
+          ? (
+              await legacyDelivery(
+                workspaceId,
+                ctx.access,
+                { path, stableId: storyId },
+                story,
+              )
+            ).status
+          : undefined;
       await db.transaction(async (tx) => {
         await tx.execute(
           sql`select pg_advisory_xact_lock(hashtext(lower(${workspaceId})))`,
         );
-        const contextId = await validate(tx);
+        const { connectionId: contextId } = await validate(tx);
         const [current] = await tx
           .select({ metadata: auditEvents.metadata })
           .from(auditEvents)
@@ -7790,6 +7804,7 @@ export function registerPlatformExtensionRoutes(
               sourceGeneration,
               pullRequestUrl: url,
               linkId,
+              legacyStatus,
               uncertain: true,
               sourceTimestamp: detail.updatedAt,
             },
@@ -8072,6 +8087,7 @@ export function registerPlatformExtensionRoutes(
     actor,
     mergeOutcome,
     completionVerified = false,
+    reviewFailure = false,
   }: {
     linkId: string | undefined;
     workspaceId: string;
@@ -8086,6 +8102,7 @@ export function registerPlatformExtensionRoutes(
       z.infer<typeof deliveryEventSchema>["mergeOutcome"]
     >;
     completionVerified?: boolean;
+    reviewFailure?: boolean;
   }) {
     const [last] = await db
       .select({ metadata: auditEvents.metadata })
@@ -8106,6 +8123,7 @@ export function registerPlatformExtensionRoutes(
       .limit(1);
     if (
       last?.metadata.mergeOutcome === mergeOutcome &&
+      (last.metadata.reviewFailure === true) === reviewFailure &&
       (!completionVerified || last.metadata.completionVerified === true)
     )
       return;
@@ -8126,6 +8144,7 @@ export function registerPlatformExtensionRoutes(
         cause: "linked-review",
         actor,
         mergeOutcome,
+        ...(reviewFailure && { reviewFailure }),
         completionVerified,
         at: new Date().toISOString(),
         from: status,
@@ -8316,9 +8335,20 @@ export function registerPlatformExtensionRoutes(
             ),
           );
         if (story?.id) {
+          const previous =
+            story.properties.delivery === undefined
+              ? await previousLegacyDelivery(
+                  workspaceId,
+                  true,
+                  story.id,
+                  run.connectionId,
+                )
+              : undefined;
           const status =
             storyDeliverySchema.safeParse(story.properties.delivery).data
-              ?.status ?? "not-started";
+              ?.status ??
+            retainedLegacyStatus(previous) ??
+            "not-started";
           await recordReviewOutcome({
             linkId,
             workspaceId,
@@ -8330,6 +8360,7 @@ export function registerPlatformExtensionRoutes(
             status,
             actor: `Request #${pullRequest.number}`,
             mergeOutcome: "write-failed",
+            reviewFailure: !pullRequest.merged,
           });
         }
       }
@@ -8425,15 +8456,23 @@ export function registerPlatformExtensionRoutes(
         pr.url === pullRequest.url &&
         pr.number === pullRequest.number,
     );
-    if (
-      story.properties.delivery === undefined &&
-      pullRequest.merged &&
-      current
-    )
+    const legacy = story.properties.delivery === undefined;
+    const previous = legacy
+      ? await previousLegacyDelivery(
+          workspaceId,
+          access.capabilities.includes("delivery"),
+          story.stableId,
+          run.connectionId,
+        )
+      : undefined;
+    const retained = retainedLegacyStatus(previous);
+    if (legacy && current)
       before.status =
-        evidence.status === "in-review" || current.readiness === "ready"
+        retained ??
+        (evidence.status === "in-review" ||
+        (pullRequest.merged && current.readiness === "ready")
           ? "in-review"
-          : "in-progress";
+          : "in-progress");
     const scope = and(
       eq(auditEvents.workspaceId, workspaceId),
       eq(auditEvents.targetId, story.stableId),
@@ -8639,7 +8678,11 @@ export function registerPlatformExtensionRoutes(
       return "write_failed";
     if (!current && evidence.incomplete) return "write_failed";
     if ("receipt" in event || !current) return "unchanged";
-    const observe = (sourceTimestamp: string, uncertain: boolean) =>
+    const observe = (
+      sourceTimestamp: string,
+      uncertain: boolean,
+      hold = false,
+    ) =>
       db.insert(auditEvents).values({
         workspaceId,
         actorId: null,
@@ -8656,6 +8699,7 @@ export function registerPlatformExtensionRoutes(
           sourceTimestamp,
           state: current.state,
           readiness: current.readiness,
+          ...(legacy && hold && { legacyStatus: before.status }),
           uncertain,
           ...(uncertain && { receiptId }),
           ...(recheck && { rechecked: true }),
@@ -8727,6 +8771,16 @@ export function registerPlatformExtensionRoutes(
       .limit(1);
     const at = Date.parse(sourceTimestamp);
     const last = prior?.metadata;
+    if (legacy && !retained) {
+      const others = evidence.requests.filter((pr) => pr !== current);
+      before.status =
+        others.some((pr) => pr.state === "open" && pr.readiness === "ready") ||
+        (last?.state === "open" && last.readiness === "ready")
+          ? "in-review"
+          : last || others.length || evidence.activeThreads
+            ? "in-progress"
+            : "not-started";
+    }
     if (last && at < Date.parse(String(last.sourceTimestamp)))
       return "unchanged";
     const unchanged =
@@ -8864,13 +8918,25 @@ export function registerPlatformExtensionRoutes(
       transition === "apply" &&
       target !== before.status
     ) {
-      if (
-        (await publish(target, action, sourceTimestamp, "Linked review")) ===
-        "write_failed"
-      )
+      const result = await publish(
+        target,
+        action,
+        sourceTimestamp,
+        "Linked review",
+      ).catch(async (error) => {
+        if (legacy) await observe(sourceTimestamp, true, true);
+        throw error;
+      });
+      if (result === "write_failed") {
+        if (legacy) await observe(sourceTimestamp, true, true);
         return "write_failed";
+      }
     }
-    await observe(sourceTimestamp, uncertain);
+    await observe(
+      sourceTimestamp,
+      uncertain,
+      !completion && (target !== before.status || !!retained),
+    );
     if (
       mismatch &&
       !tied &&
@@ -8950,6 +9016,9 @@ export function registerPlatformExtensionRoutes(
           indexedAfter: sql<boolean>`case when ${auditEvents.action}='story.delivery_reviewed' then ${reviewMergedAt(sql`${auditEvents.metadata}`, sql`${auditEvents.createdAt}`)} <= ${run.createdAt.toISOString()}::timestamptz end`,
           action: auditEvents.action,
           metadata: auditEvents.metadata,
+          legacyEvent: legacyDeliveryEvent(),
+          removed: removedCompletedDelivery(),
+          eventId: auditEvents.id,
         })
         .from(auditEvents)
         .where(
@@ -9084,7 +9153,15 @@ export function registerPlatformExtensionRoutes(
     const retained = new Map<string, Record<string, unknown>>();
     const changes = new Map<string, Record<string, unknown>>();
     const reviewed = new Map<string, z.infer<typeof deliveryProposalSchema>>();
-    for (const { id, action, metadata, indexedAfter } of events) {
+    for (const {
+      id,
+      action,
+      metadata,
+      indexedAfter,
+      legacyEvent,
+      removed,
+      eventId,
+    } of events) {
       if (
         action === "story.delivery_reviewed" &&
         typeof metadata.mergeRevision === "string"
@@ -9097,22 +9174,14 @@ export function registerPlatformExtensionRoutes(
       }
       updateUncertain(uncertain, id, action, metadata);
       if (
-        action === "story.merge_observed" &&
-        (metadata.mergeOutcome === "requires-review" ||
-          metadata.mergeOutcome === "write-failed") &&
-        access.capabilities.includes("delivery")
+        legacyEvent &&
+        (action === "story.delivery" ||
+          access.capabilities.includes("delivery"))
       )
-        retained.set(id, metadata);
+        retained.set(id, { ...metadata, eventId, removedDelivery: removed });
       if (action === "story.delivery" || action === "story.assignment_ended") {
         changes.set(id, metadata);
         const event = deliveryEventSchema.parse(metadata);
-        if (
-          action === "story.delivery" &&
-          (event.scopeChanged !== undefined || event.from !== event.to)
-        ) {
-          if (event.scopeChanged) retained.set(id, metadata);
-          else retained.delete(id);
-        }
         const removed = ended.get(id) ?? new Set<string>();
         updateEndedAssignments(removed, action, event);
         ended.set(id, removed);
@@ -9450,59 +9519,96 @@ export function registerPlatformExtensionRoutes(
     evidence: ReturnType<typeof evaluateDeliveryEvidence>,
     last?: Record<string, unknown>,
   ) {
-    if (last?.scopeChanged === true) return deliveryEventSchema.parse(last).to;
-    if (evidence.status === "in-review") return evidence.status;
+    const retained = retainedLegacyStatus(last);
     if (
-      (evidence.unpublished || evidence.incomplete) &&
-      last?.mergeOutcome &&
-      (last.from === "in-review" || last.from === "in-progress")
+      retained &&
+      (!last?.mergeOutcome || evidence.unpublished || evidence.incomplete)
     )
-      return last.from;
+      return retained;
     if (evidence.unpublished) return evidence.unpublished;
-    return evidence.completionVerified ? ("done" as const) : evidence.status;
+    return legacyCompletion(evidence, last)
+      ? ("done" as const)
+      : evidence.status;
+  }
+
+  function legacyCompletion(
+    evidence: ReturnType<typeof evaluateDeliveryEvidence>,
+    last?: Record<string, unknown>,
+  ) {
+    if (!evidence.completionVerified) return false;
+    if (
+      last?.to !== "not-started" ||
+      last.removedDelivery === true ||
+      typeof last.eventId !== "number"
+    )
+      return true;
+    const reset = last.eventId;
+    return [...evidence.verifiedMerges].some(
+      (receipt) => receipt.receiptId && receipt.receiptId > reset,
+    );
+  }
+
+  async function previousLegacyDelivery(
+    workspaceId: string,
+    includeObservations: boolean,
+    storyId: string,
+    connectionId: string,
+  ) {
+    const [last] = await db
+      .select({
+        metadata: auditEvents.metadata,
+        eventId: auditEvents.id,
+        removedDelivery: removedCompletedDelivery(),
+      })
+      .from(auditEvents)
+      .where(
+        and(
+          eq(auditEvents.workspaceId, workspaceId),
+          eq(auditEvents.targetId, storyId),
+          sql`${auditEvents.metadata}->>'connectionId'=${connectionId}`,
+          legacyDeliveryEvent(),
+          includeObservations
+            ? activeStoryObservation()
+            : eq(auditEvents.action, "story.delivery"),
+        ),
+      )
+      .orderBy(desc(auditEvents.id))
+      .limit(1);
+    return (
+      last && {
+        ...last.metadata,
+        eventId: last.eventId,
+        removedDelivery: last.removedDelivery,
+      }
+    );
   }
 
   async function legacyDelivery(
     workspaceId: string,
     access: WorkspaceAccess,
-    story: typeof indexedContextArtifacts.$inferSelect,
-    run: typeof contextIndexRuns.$inferSelect,
+    story: Pick<
+      typeof indexedContextArtifacts.$inferSelect,
+      "stableId" | "path"
+    >,
+    run: Pick<
+      typeof contextIndexRuns.$inferSelect,
+      "connectionId" | "revision"
+    >,
   ) {
-    let previous: Record<string, unknown> | undefined;
-    if (story.stableId) {
-      const [last] = await db
-        .select({ metadata: auditEvents.metadata })
-        .from(auditEvents)
-        .where(
-          and(
-            eq(auditEvents.workspaceId, workspaceId),
-            eq(auditEvents.targetId, story.stableId),
-            sql`${auditEvents.metadata}->>'connectionId'=${run.connectionId}`,
-            or(
-              and(
-                eq(auditEvents.action, "story.delivery"),
-                sql`(${auditEvents.metadata} ? 'scopeChanged' or ${auditEvents.metadata}->>'from' <> ${auditEvents.metadata}->>'to')`,
-              ),
-              access.capabilities.includes("delivery")
-                ? and(
-                    eq(auditEvents.action, "story.merge_observed"),
-                    sql`metadata->>'mergeOutcome' in ('requires-review','write-failed')`,
-                    activeStoryObservation(),
-                  )
-                : undefined,
-            ),
-          ),
+    const previous: Record<string, unknown> | undefined = story.stableId
+      ? await previousLegacyDelivery(
+          workspaceId,
+          access.capabilities.includes("delivery"),
+          story.stableId,
+          run.connectionId,
         )
-        .orderBy(desc(auditEvents.id))
-        .limit(1);
-      previous = last?.metadata;
-      if (previous?.scopeChanged === true)
-        return {
-          status: deliveryEventSchema.parse(previous).to,
-          completionVerified: false,
-          uncertain: undefined,
-        };
-    }
+      : undefined;
+    if (previous?.scopeChanged === true)
+      return {
+        status: deliveryEventSchema.parse(previous).to,
+        completionVerified: false,
+        uncertain: undefined,
+      };
     const evidence = await deliveryEvidence(
       workspaceId,
       access,
@@ -9512,7 +9618,7 @@ export function registerPlatformExtensionRoutes(
     );
     return {
       status: legacyStatus(evidence, previous),
-      completionVerified: evidence.completionVerified,
+      completionVerified: legacyCompletion(evidence, previous),
       uncertain: evidence.uncertain,
     };
   }
@@ -9520,8 +9626,11 @@ export function registerPlatformExtensionRoutes(
   async function deliveryEvidence(
     workspaceId: string,
     access: WorkspaceAccess,
-    { path, stableId }: typeof indexedContextArtifacts.$inferSelect,
-    { revision }: typeof contextIndexRuns.$inferSelect,
+    {
+      path,
+      stableId,
+    }: Pick<typeof indexedContextArtifacts.$inferSelect, "stableId" | "path">,
+    { revision }: Pick<typeof contextIndexRuns.$inferSelect, "revision">,
     initializing = false,
     candidate?: MergeReceipt,
   ) {
@@ -9698,6 +9807,7 @@ export function registerPlatformExtensionRoutes(
       verifiedMerges,
       incomplete,
       completionVerified: done,
+      activeThreads: active.length > 0,
       status,
       unpublished,
       openWork: open || active.some((thread) => !mergedThreads.has(thread.id)),
