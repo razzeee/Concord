@@ -6263,6 +6263,17 @@ async function recordExternalDelivery(
     story.id && story.properties.delivery === undefined ? [story.id] : [],
   );
   const ongoing = new Map<string, "in-progress" | "in-review">();
+  const activeObservation = sql`${activeImplementationLink()} and exists (
+    select from repository_connections r where r.workspace_id=${data.workspaceId}
+      and r.id::text=audit_events.metadata->>'repositoryId' and r.deleted_at is null
+      and r.source_generation::text=audit_events.metadata->>'sourceGeneration')
+    and (metadata ? 'linkId' or not exists (
+      select from audit_events removal where removal.workspace_id=audit_events.workspace_id
+        and removal.action='story.implementation_pr_unlinked' and removal.id>audit_events.id
+        and removal.target_id=audit_events.metadata->>'repositoryId'
+        and removal.metadata->>'sourceGeneration'=audit_events.metadata->>'sourceGeneration'
+        and removal.metadata->>'pullRequestUrl'=audit_events.metadata->>'pullRequestUrl'
+        and removal.metadata->>'storyArtifactId'=audit_events.target_id))`;
   if (legacy.length) {
     const active = await tx.execute<{ story: string }>(sql`
       select distinct s.stable_id as story from indexed_context_artifacts s
@@ -6278,12 +6289,14 @@ async function recordExternalDelivery(
             and a.path=s.path and a.stable_id=s.stable_id and a.markdown=s.markdown
             and ${storyScopeProperties(sql`a.properties`)} = ${storyScopeProperties(sql`s.properties`)}))`);
     for (const row of active.rows) ongoing.set(row.story, "in-progress");
+    const requestKey = sql`case when action<>'story.delivery' then jsonb_build_array(
+      metadata->'repositoryId',metadata->'sourceGeneration',metadata->'pullRequestUrl',metadata->'linkId') end`;
     const observations = await tx.execute<{
       story: string;
       metadata: Record<string, unknown>;
     }>(sql`
       with latest as (
-      select distinct on (target_id,metadata->>'pullRequestUrl') target_id as story,metadata,action
+      select distinct on (target_id,${requestKey}) target_id as story,metadata,action
       from audit_events
       where workspace_id=${data.workspaceId} and metadata->>'connectionId'=${data.connectionId}
         and target_id in (${sql.join(
@@ -6291,14 +6304,10 @@ async function recordExternalDelivery(
           sql`, `,
         )})
         and (action='story.delivery' and (metadata ? 'scopeChanged' or metadata->>'from'<>metadata->>'to')
-          or action in ('story.merge_observed','story.review_observed'))
-        and ${activeImplementationLink()}
-      order by target_id,metadata->>'pullRequestUrl',id desc)
+          or action in ('story.merge_observed','story.review_observed') and ${activeObservation})
+      order by target_id,${requestKey},id desc)
       select story,metadata from latest where action='story.delivery'
-        or (action='story.review_observed' and metadata->>'uncertain'='false' and exists(
-          select from repository_connections r where r.id::text=metadata->>'repositoryId'
-            and r.workspace_id=${data.workspaceId} and r.deleted_at is null
-            and r.source_generation::text=metadata->>'sourceGeneration'))
+        or (action='story.review_observed' and metadata->>'uncertain'='false')
       order by action='story.delivery'`);
     for (const { story, metadata } of observations.rows) {
       if (
@@ -6325,7 +6334,8 @@ async function recordExternalDelivery(
           sql`, `,
         )})
         and metadata->>'connectionId'=${data.connectionId}
-        and (action='story.merge_observed' or action='story.delivery' and (metadata ? 'scopeChanged' or metadata->>'from'<>metadata->>'to'))
+        and (action='story.merge_observed' and ${activeObservation}
+          or action='story.delivery' and (metadata ? 'scopeChanged' or metadata->>'from'<>metadata->>'to'))
       order by target_id,id desc
     )
     select story from latest l where
@@ -6338,6 +6348,7 @@ async function recordExternalDelivery(
             and r.deleted_at is null and r.source_generation::text=l.metadata->>'sourceGeneration'
             and a.target_id=l.metadata->>'repositoryId' and a.metadata->>'sourceGeneration'=r.source_generation::text
             and a.metadata->>'pullRequestUrl'=l.metadata->>'pullRequestUrl'
+            and a.metadata->>'linkId' is not distinct from l.metadata->>'linkId'
             and a.metadata->>'linkedStoryId'=l.story and a.metadata->>'merged'='true'
         ))`)
         ).rows.map((row) => row.story)

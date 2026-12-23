@@ -11100,43 +11100,58 @@ export async function createApp(options: AppOptions) {
             story.id,
             context.run.connectionId,
           );
-        for (const observation of observations) {
-          if (typeof observation.receiptId !== "string") {
-            if (typeof observation.linkId === "string")
-              await platformExtensions.retryImplementationLink(
-                workspaceId,
-                story.id,
-                observation.linkId,
-                request.id,
-                user.id,
+        const eligible = observations.filter((observation) =>
+          platformExtensions.canRetryObservation(context.access, observation),
+        );
+        if (observations.length && !eligible.length)
+          throw new HttpError(
+            403,
+            "role_forbidden",
+            "You cannot retry these Story reviews.",
+          );
+        let failure: unknown;
+        for (const observation of eligible) {
+          try {
+            if (typeof observation.receiptId !== "string") {
+              if (typeof observation.linkId === "string")
+                await platformExtensions.retryImplementationLink(
+                  workspaceId,
+                  story.id,
+                  observation.linkId,
+                  request.id,
+                  user.id,
+                );
+              continue;
+            }
+            const [receipt] = await db
+              .select({
+                connectionId: receipts.connectionId,
+                deliveryId: receipts.deliveryId,
+              })
+              .from(receipts)
+              .innerJoin(
+                gitForgeConnections,
+                eq(gitForgeConnections.id, receipts.connectionId),
+              )
+              .where(
+                and(
+                  eq(receipts.id, observation.receiptId),
+                  eq(gitForgeConnections.workspaceId, workspaceId),
+                ),
               );
-            continue;
+            if (receipt)
+              await processReview(receipt.connectionId, receipt.deliveryId, {
+                kind: "manual",
+                actorId: user.id,
+                requestId: request.id,
+                storyId: story.id,
+                path,
+              });
+          } catch (error) {
+            failure ??= error;
           }
-          const [receipt] = await db
-            .select({
-              connectionId: receipts.connectionId,
-              deliveryId: receipts.deliveryId,
-            })
-            .from(receipts)
-            .innerJoin(
-              gitForgeConnections,
-              eq(gitForgeConnections.id, receipts.connectionId),
-            )
-            .where(
-              and(
-                eq(receipts.id, observation.receiptId),
-                eq(gitForgeConnections.workspaceId, workspaceId),
-              ),
-            );
-          if (receipt)
-            await processReview(receipt.connectionId, receipt.deliveryId, {
-              kind: "manual",
-              actorId: user.id,
-              requestId: request.id,
-              storyId: story.id,
-              path,
-            });
         }
+        if (failure) throw failure;
         return reply.code(204).send();
       },
     );

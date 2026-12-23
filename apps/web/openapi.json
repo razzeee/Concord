@@ -76148,6 +76148,9 @@
                         "uncertain": {
                           "type": "boolean"
                         },
+                        "canRetry": {
+                          "type": "boolean"
+                        },
                         "scopeChanged": {
                           "type": "boolean"
                         }

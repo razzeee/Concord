@@ -2127,6 +2127,7 @@ export const artifactDetailSchema = artifactIndexMetadataSchema
     delivery: storyDeliverySchema
       .extend({
         uncertain: z.boolean().optional(),
+        canRetry: z.boolean().optional(),
         scopeChanged: z.boolean().optional(),
       })
       .optional(),

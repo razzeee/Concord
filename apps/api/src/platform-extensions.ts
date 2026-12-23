@@ -7774,6 +7774,7 @@ export function registerPlatformExtensionRoutes(
         storyId,
         linkId,
         request.id,
+        operationId,
       ).catch(() => false);
       return { linkId, deliveryPending: !verified };
     });
@@ -7804,6 +7805,7 @@ export function registerPlatformExtensionRoutes(
     storyId: string,
     linkId: string,
     requestId: string,
+    mergeLease: string,
   ) {
     const [link] = await db
       .select({
@@ -7874,7 +7876,7 @@ export function registerPlatformExtensionRoutes(
         repo,
         snapshot,
         "host",
-        { linkId, leased: true },
+        { linkId, mergeLease },
       );
       return receipt.storyOutcome !== "write_failed";
     }
@@ -7884,7 +7886,7 @@ export function registerPlatformExtensionRoutes(
       repo,
       path,
       { snapshot, storyId },
-      { linkId },
+      { linkId, mergeLease },
     );
     return (
       outcome !== "write_failed" &&
@@ -7900,7 +7902,7 @@ export function registerPlatformExtensionRoutes(
     requestId: string,
     actorId: string,
   ) {
-    await withReviewLease(db, `merge:${workspaceId}`, async () => {
+    await withReviewLease(db, `merge:${workspaceId}`, async (operationId) => {
       if (
         !canLinkImplementation(
           await loadWorkspaceAccess(db, actorId, workspaceId),
@@ -7927,6 +7929,7 @@ export function registerPlatformExtensionRoutes(
           storyId,
           linkId,
           requestId,
+          operationId,
         ).catch(() => false))
       )
         throw new ExtensionHttpError(
@@ -8025,6 +8028,7 @@ export function registerPlatformExtensionRoutes(
   }
 
   async function recordReviewOutcome({
+    linkId,
     workspaceId,
     requestId,
     connectionId,
@@ -8036,6 +8040,7 @@ export function registerPlatformExtensionRoutes(
     mergeOutcome,
     completionVerified = false,
   }: {
+    linkId: string | undefined;
     workspaceId: string;
     requestId: string;
     connectionId: string;
@@ -8057,6 +8062,7 @@ export function registerPlatformExtensionRoutes(
           eq(auditEvents.workspaceId, workspaceId),
           eq(auditEvents.targetId, storyId),
           eq(auditEvents.action, "story.merge_observed"),
+          sql`${auditEvents.metadata}->>'linkId' is not distinct from ${linkId ?? null}`,
           sql`${auditEvents.metadata}->>'connectionId'=${connectionId}`,
           sql`${auditEvents.metadata}->>'pullRequestUrl'=${pullRequestUrl}`,
           sql`${auditEvents.metadata}->>'repositoryId'=${source.connectionId}`,
@@ -8083,6 +8089,7 @@ export function registerPlatformExtensionRoutes(
         repositoryId: source.connectionId,
         sourceGeneration: source.sourceGeneration,
         pullRequestUrl,
+        ...(linkId && { linkId }),
         cause: "linked-review",
         actor,
         mergeOutcome,
@@ -8232,7 +8239,7 @@ export function registerPlatformExtensionRoutes(
           repository,
           current,
           "host",
-          linkId ? { linkId, leased: false } : undefined,
+          { linkId },
         );
         if (receipt.storyOutcome === "write_failed") throw retry;
         return;
@@ -8270,6 +8277,7 @@ export function registerPlatformExtensionRoutes(
             storyDeliverySchema.safeParse(story.properties.delivery).data
               ?.status ?? "not-started";
           await recordReviewOutcome({
+            linkId,
             workspaceId,
             requestId,
             connectionId: run.connectionId,
@@ -8299,10 +8307,12 @@ export function registerPlatformExtensionRoutes(
       receiptId,
       recheck = false,
       linkId,
+      mergeLease,
     }: {
       receiptId?: string;
       recheck?: boolean;
       linkId?: string | undefined;
+      mergeLease?: string | undefined;
     } = {},
   ): Promise<
     | MergeReceipt["storyOutcome"]
@@ -8546,6 +8556,7 @@ export function registerPlatformExtensionRoutes(
       }
       if (mergeOutcome)
         await recordReviewOutcome({
+          linkId,
           workspaceId,
           requestId,
           connectionId: run.connectionId,
@@ -8678,6 +8689,7 @@ export function registerPlatformExtensionRoutes(
       listedAt !== at;
     const uncertain =
       transition === "verify" || (!!tied && !recheck) || mismatch;
+    let completion: MergeReceipt["storyOutcome"] | undefined;
     if (
       !uncertain &&
       transition === "apply" &&
@@ -8713,13 +8725,19 @@ export function registerPlatformExtensionRoutes(
           detail.mergeRevision !== merged.mergeSha
         )
           return "write_failed";
-        return (await recordMerge(ctx, requestId, origin, detail, "host"))
-          .storyOutcome;
+        completion = (
+          await recordMerge(ctx, requestId, origin, detail, "host", {
+            mergeLease,
+          })
+        ).storyOutcome;
+        if (completion === "write_failed" || completion === "story_changed")
+          return completion;
       }
     }
     const target =
       evidence.status === "in-review" ? "in-review" : "in-progress";
     if (
+      !completion &&
       !uncertain &&
       transition === "apply" &&
       target === before.status &&
@@ -8743,7 +8761,12 @@ export function registerPlatformExtensionRoutes(
           ? "write_failed"
           : "awaiting_review";
     }
-    if (!uncertain && transition === "apply" && target !== before.status) {
+    if (
+      !completion &&
+      !uncertain &&
+      transition === "apply" &&
+      target !== before.status
+    ) {
       if (
         (await publish(target, action, sourceTimestamp, "Linked review")) ===
         "write_failed"
@@ -8779,7 +8802,7 @@ export function registerPlatformExtensionRoutes(
       !(listedAt > at)
     )
       return "write_failed";
-    return "unchanged";
+    return completion ?? "unchanged";
   }
 
   async function storyListWork(
@@ -9202,7 +9225,11 @@ export function registerPlatformExtensionRoutes(
     action: string,
     metadata: Record<string, unknown>,
   ) {
-    if (action === "story.delivery" && metadata.cause !== "linked-review")
+    if (
+      action === "story.delivery" &&
+      metadata.cause !== "linked-review" &&
+      ("scopeChanged" in metadata || metadata.from !== metadata.to)
+    )
       pending.delete(id);
     if (action !== "story.review_observed") return;
     const key = JSON.stringify([
@@ -9241,6 +9268,7 @@ export function registerPlatformExtensionRoutes(
             and(
               eq(auditEvents.action, "story.delivery"),
               sql`metadata->>'cause' is distinct from 'linked-review'`,
+              sql`(metadata ? 'scopeChanged' or metadata->>'from' <> metadata->>'to')`,
             ),
           ),
           sql`${auditEvents.metadata}->>'connectionId'=${connectionId}`,
@@ -9251,6 +9279,15 @@ export function registerPlatformExtensionRoutes(
     for (const row of rows.sort((a, b) => a.id - b.id))
       updateUncertain(pending, storyId, row.action, row.metadata);
     return [...(pending.get(storyId)?.values() ?? [])];
+  }
+
+  function canRetryObservation(
+    access: WorkspaceAccess,
+    observation: Record<string, unknown>,
+  ) {
+    return typeof observation.receiptId === "string"
+      ? !!deliveryAction(access) && access.capabilities.includes("delivery")
+      : typeof observation.linkId === "string" && canLinkImplementation(access);
   }
 
   async function storyDelivery(
@@ -9269,11 +9306,19 @@ export function registerPlatformExtensionRoutes(
             run.connectionId,
           )
         : [];
+    const pending = observations.length
+      ? {
+          uncertain: true,
+          canRetry: observations.some((observation) =>
+            canRetryObservation(access, observation),
+          ),
+        }
+      : {};
     if (delivery) {
       return {
         status: delivery.status,
         assignees: await activeAssignees(db, workspaceId, delivery.assignees),
-        ...(observations.length > 0 && { uncertain: true }),
+        ...pending,
       };
     }
     if (!run.current || properties.delivery !== undefined)
@@ -9297,6 +9342,7 @@ export function registerPlatformExtensionRoutes(
         return {
           status: deliveryEventSchema.parse(last.metadata).to,
           assignees: [],
+          ...pending,
         };
     }
     const { status, assignees, uncertain } = await deliveryEvidence(
@@ -9309,7 +9355,8 @@ export function registerPlatformExtensionRoutes(
     return {
       status,
       assignees,
-      uncertain: uncertain || observations.length > 0,
+      uncertain,
+      ...pending,
     };
   }
 
@@ -10921,7 +10968,10 @@ export function registerPlatformExtensionRoutes(
     codeRepo: NonNullable<Awaited<ReturnType<typeof deliveryRepository>>>,
     prDetail: GitForgePullRequestDetail,
     strategy: string,
-    association?: { linkId: string; leased: boolean },
+    {
+      linkId,
+      mergeLease,
+    }: { linkId?: string | undefined; mergeLease?: string | undefined } = {},
   ) {
     const prNumber = prDetail.number;
     const mergeCommitSha = prDetail.mergeRevision;
@@ -10950,10 +11000,7 @@ export function registerPlatformExtensionRoutes(
         db,
       );
       const implementation = previous.stories.get(prDetail.url);
-      if (
-        association &&
-        (matchingThread || implementation?.linkId !== association.linkId)
-      )
+      if (linkId && (matchingThread || implementation?.linkId !== linkId))
         throw new ExtensionHttpError(
           409,
           "implementation_changed",
@@ -11062,6 +11109,8 @@ export function registerPlatformExtensionRoutes(
           outcome: "succeeded",
           metadata: {
             ...receipt,
+            ...(!matchingThread &&
+              implementation?.linkId && { linkId: implementation.linkId }),
             ...(openWork && { partial: true }),
             strategy,
             mergedAt: prDetail.mergedAt,
@@ -11108,7 +11157,7 @@ export function registerPlatformExtensionRoutes(
       });
       return { ...receipt, receiptId: event!.id };
     };
-    const receipt = association?.leased
+    const receipt = mergeLease
       ? await record()
       : await withReviewLease(db, `merge:${ctx.workspaceId}`, record);
 
@@ -22145,6 +22194,7 @@ export function registerPlatformExtensionRoutes(
     notifyThreadUpdated,
     storyDelivery,
     uncertainStoryObservations,
+    canRetryObservation,
     retryImplementationLink,
     inferredDone,
     storyListWork,
