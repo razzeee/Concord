@@ -14003,6 +14003,7 @@ integration("walking-skeleton API", () => {
 
   async function deliveryFixture(
     status: "approved" | "archived" | "proposed" = "approved",
+    neighbors: Record<string, string> = {},
   ) {
     const headers = { origin, cookie: await signIn() };
     const workspaceId = (
@@ -14108,7 +14109,19 @@ Merged in 2024. Tracker: completed.
           },
         ];
       }
-      snapshots.set(revision, structuredClone(repositoryFiles));
+      const checkout = repositoryFiles[0]!;
+      snapshots.set(
+        revision,
+        structuredClone([
+          ...repositoryFiles,
+          ...Object.entries(neighbors).map(([id, column]) => ({
+            path: `context/product/stories/${id}.md`,
+            content: checkout.content
+              .replace("internal-0", id)
+              .replace(/^delivery:.*$/m, `delivery: {status: ${column}}`),
+          })),
+        ]),
+      );
     }
     async function index(
       revision: string,
@@ -14925,6 +14938,131 @@ Merged in 2024. Tracker: completed.
     45000,
   );
 
+  test("a lost push response places a Story once and Undo restores its neighbors", async () => {
+    const { index, headers, base, path } = await deliveryFixture("approved", {
+      alpha: "not-started",
+      delta: "not-started",
+      first: "in-review",
+      last: "in-review",
+    });
+    await index(pinnedRevision, "delivery: {status: not-started}");
+    const other = { origin, cookie: await signIn() };
+    const list = async (actor = headers) => {
+      const response = await app.inject({
+        headers: actor,
+        url: `${base}/artifacts?type=story&storyWork=true`,
+      });
+      return (
+        response.json().artifacts as {
+          id: string;
+          priority: { version: string; position: number };
+        }[]
+      ).sort((a, b) => a.priority.position - b.priority.position);
+    };
+    const initial = await list();
+    const version = (id: string) =>
+      initial.find((row) => row.id === id)!.priority.version;
+    const root = await mkdtemp(join(tmpdir(), "placement-"));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    const git = (...args: string[]) =>
+      execFileSync(
+        "git",
+        ["-c", "user.name=Ada", "-c", "user.email=ada@example.com", ...args],
+        { cwd: root, encoding: "utf8" },
+      ).trim();
+    git("init", "-q", "-b", "main");
+    await mkdir(join(root, "context/product/stories"), { recursive: true });
+    let pushes = 0;
+    publishStory = async (input) => {
+      pushes++;
+      await writeFile(join(root, path), input.files[0]!.content);
+      git("add", path);
+      git("commit", "-qm", input.message);
+      head = git("rev-parse", "HEAD");
+      repositoryFiles = [{ path, content: git("show", `HEAD:${path}`) + "\n" }];
+      throw new Error("Lost response after push");
+    };
+    const change = (undo = false) =>
+      app.inject({
+        method: "POST",
+        headers,
+        url: `${base}/stories/delivery`,
+        payload: {
+          path,
+          baseRevision: undo ? head : pinnedRevision,
+          action: undo ? "undo" : "in-review",
+          ...(!undo && {
+            placement: {
+              version: version("internal-0"),
+              side: "after",
+              anchor: "first",
+              anchorVersion: version("first"),
+            },
+          }),
+        },
+      });
+    const moved = await change();
+    expect(moved.statusCode, moved.body).toBe(200);
+    expect(repositoryFiles[0]!.content).toContain("status: in-review");
+    await index(head, "", true);
+    expect((await change()).statusCode).toBe(409);
+    expect(pushes).toBe(1);
+    expect((await list(other)).map((row) => row.id)).toEqual([
+      "alpha",
+      "delta",
+      "first",
+      "internal-0",
+      "last",
+    ]);
+    const undo = await change(true);
+    expect(undo.statusCode, undo.body).toBe(200);
+    await index(head, "", true);
+    expect(repositoryFiles[0]!.content).toContain("status: not-started");
+    expect((await list()).map((row) => row.id)).toEqual(
+      initial.map((row) => row.id),
+    );
+    const stale = await change();
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json().error.message).toMatch(/Administrator.*number 2/);
+    expect(pushes).toBe(2);
+    const restored = await list(other);
+    const again = await app.inject({
+      method: "POST",
+      headers,
+      url: `${base}/stories/delivery`,
+      payload: {
+        path,
+        action: "in-review",
+        baseRevision: head,
+        placement: {
+          version: restored[1]!.priority.version,
+          side: "before",
+          anchor: "last",
+          anchorVersion: version("last"),
+        },
+      },
+    });
+    expect(again.statusCode, again.body).toBe(200);
+    await index(head, "", true);
+    const reorder = await app.inject({
+      method: "POST",
+      headers: other,
+      url: `${base}/stories/priority`,
+      payload: {
+        id: "internal-0",
+        version: again.json().placementVersion,
+        status: "in-review",
+        side: "after",
+        anchor: "last",
+      },
+    });
+    expect(reorder.statusCode, reorder.body).toBe(200);
+    expect((await change(true)).statusCode).toBe(409);
+    expect(pushes).toBe(3);
+    expect((await list()).at(-1)?.id).toBe("internal-0");
+    expect(git("show", `HEAD:${path}`)).toContain("status: in-review");
+  }, 30000);
+
   test("Undo reverses the actor's latest manual delivery change and refuses intervening edits", async () => {
     const { index, headers, path, base, read, workspaceId } =
       await deliveryFixture();
@@ -15698,15 +15836,20 @@ Merged in 2024. Tracker: completed.
   );
 
   test.each([
-    ["direct", "start"],
-    ["forge_review", "start"],
-    ["forge_review", "assign"],
-    ["forge_review", "reconcile"],
+    ["direct", "start", ""],
+    ["forge_review", "start", "early"],
+    ["forge_review", "start", "late"],
+    ["forge_review", "start", "stale"],
+    ["forge_review", "assign", ""],
+    ["forge_review", "reconcile", ""],
   ] as const)(
-    "delivery respects %s policy and protected branches across sessions for %s",
-    async (mode, action) => {
+    "delivery respects %s policy and protected branches across sessions for %s %s",
+    async (mode, action, timing) => {
       const { index, workspaceId, headers, path, base, read } =
-        await deliveryFixture();
+        await deliveryFixture(
+          "approved",
+          timing ? { alpha: "in-progress", beta: "in-progress" } : {},
+        );
       const assigning = action === "assign";
       const departing = action === "reconcile";
       const nextStatus = action === "start" ? "in-progress" : "not-started";
@@ -15719,6 +15862,27 @@ Merged in 2024. Tracker: completed.
             : "delivery: {status: not-started}",
       );
       const second = { origin, cookie: await signIn() };
+      const positions = async (actor = second) => {
+        const response = await app.inject({
+          headers: actor,
+          url: `${base}/artifacts?type=story&storyWork=true`,
+        });
+        return (
+          response.json().artifacts as {
+            id: string;
+            priority: { version: string; position: number };
+          }[]
+        ).sort((a, b) => a.priority.position - b.priority.position);
+      };
+      const initial = timing ? await positions() : [];
+      const placement = timing
+        ? {
+            version: initial[2]!.priority.version,
+            side: "after",
+            anchor: "alpha",
+            anchorVersion: initial[0]!.priority.version,
+          }
+        : undefined;
       const forge = await connectDeliveryForge(workspaceId);
       await database.db
         .update(workspaces)
@@ -15733,6 +15897,7 @@ Merged in 2024. Tracker: completed.
             path,
             action,
             baseRevision: pinnedRevision,
+            ...(placement && { placement }),
             ...(assigning && { assignees: [] }),
           },
         });
@@ -15954,13 +16119,67 @@ Merged in 2024. Tracker: completed.
       } else {
         merged = true;
         expect((await read()).deliveryReview.state).toBe("merged");
-        await notify(true);
+        if (timing)
+          expect((await positions()).map((row) => row.priority)).toEqual(
+            initial.map((row) => row.priority),
+          );
+        if (timing === "stale") {
+          const reordered = await app.inject({
+            method: "POST",
+            headers: second,
+            url: `${base}/stories/priority`,
+            payload: {
+              id: "alpha",
+              version: placement!.anchorVersion,
+              status: "in-progress",
+              side: "after",
+              anchor: "beta",
+            },
+          });
+          expect(reordered.statusCode, reordered.body).toBe(200);
+        }
+        if (timing !== "late") await notify(true);
         await index(
           acceptedRevision,
           assigning
             ? `delivery: {status: not-started, assignees: []}`
             : `delivery: {status: in-progress, assignees: ["@ada@team.example"]}`,
         );
+        if (timing === "late") await notify(true);
+        if (timing) {
+          const ordered = await positions();
+          expect(ordered.map((row) => row.id)).toEqual(
+            timing === "stale"
+              ? ["internal-0", "beta", "alpha"]
+              : ["alpha", "internal-0", "beta"],
+          );
+          expect(await positions(headers)).toEqual(ordered);
+          if (timing === "stale") {
+            const undo = await app.inject({
+              method: "POST",
+              headers,
+              url: `${base}/stories/delivery`,
+              payload: { path, baseRevision: acceptedRevision, action: "undo" },
+            });
+            expect(undo.statusCode, undo.body).toBe(409);
+            expect(writes).toBe(1);
+          } else {
+            expect(response.json().placementVersion).toBe(
+              ordered[1]!.priority.version,
+            );
+            await database.db
+              .update(workspaces)
+              .set({ contextPublicationMode: "direct" })
+              .where(eq(workspaces.id, workspaceId));
+            protectedBranch = false;
+            publishStory = async (input) => {
+              expect(input.advanceSource).toBe(true);
+              repositoryFiles = input.files;
+              head = "e".repeat(40);
+              return { revision: head, branch: input.branch, filesWritten: 1 };
+            };
+          }
+        }
         for (const client of [read, other]) {
           const accepted = await client();
           expect(accepted.deliveryReview).toBeUndefined();
@@ -15971,6 +16190,20 @@ Merged in 2024. Tracker: completed.
           expect(accepted.deliveryHistory).toMatchObject([
             { cause: action, actor: "Administrator" },
           ]);
+        }
+        if (timing && timing !== "stale") {
+          const undo = await app.inject({
+            method: "POST",
+            headers,
+            url: `${base}/stories/delivery`,
+            payload: { path, baseRevision: acceptedRevision, action: "undo" },
+          });
+          expect(undo.statusCode, undo.body).toBe(200);
+          await index(head, "", true);
+          expect((await positions()).map((row) => row.id)).toEqual(
+            initial.map((row) => row.id),
+          );
+          expect((await other()).delivery.status).toBe("not-started");
         }
       }
     },

@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
 import {
   storyDeliverySchema,
   type ArtifactCollection,
@@ -18,6 +19,8 @@ import { toast } from "@/components/ui/toast";
 import { deliveryLabels } from "./story-board";
 
 type Status = keyof typeof deliveryLabels;
+type Story = ArtifactCollection["artifacts"][number];
+export type Destination = { anchor: Story; side: "before" | "after" };
 
 export function boardTransition(from: Status, to: Status) {
   return {
@@ -31,6 +34,12 @@ export function useBoardMoves(
   collection?: ArtifactCollection,
 ) {
   const client = useQueryClient();
+  const pending = useRef(
+    new Map<
+      string,
+      { version: string; accepted: (revision: string) => void }
+    >(),
+  );
   const revision =
     collection?.sourceStatus === "current" &&
     collection.indexStatus === "current"
@@ -50,7 +59,7 @@ export function useBoardMoves(
           ),
         });
       },
-      onSuccess: ({ revision, reviewUrl }, { data }) => {
+      onSuccess: ({ revision, reviewUrl, placementVersion }, { data }) => {
         const id = `delivery-${workspaceId}-${data.path}`;
         const story = collection?.artifacts.find(
           (item) => item.path === data.path,
@@ -65,36 +74,41 @@ export function useBoardMoves(
                 : "Move submitted for review",
             description,
           });
-          return;
+          if (!placementVersion) return;
         }
-        if (data.action === "undo") {
-          toast({ id, title: "Move undone" });
-          return;
-        }
-        if (revision === data.baseRevision) return;
-        const target = storyDeliverySchema.shape.status.parse(
-          data.action === "reopen" ? "in-progress" : data.action,
-        );
-        toast({
-          id,
-          title: `Moved to ${deliveryLabels[target]}`,
-          description,
-          duration: 12000,
-          action: {
-            label: "Undo",
-            onAction: () => {
-              toast.dismiss(id);
-              move.mutate({
-                workspaceId,
-                data: {
-                  path: data.path,
-                  baseRevision: revision,
-                  action: "undo",
-                },
-              });
+        function accepted(revision: string) {
+          if (data.action === "undo") {
+            toast({ id, title: "Move undone" });
+            return;
+          }
+          if (revision === data.baseRevision) return;
+          const target = storyDeliverySchema.shape.status.parse(
+            data.action === "reopen" ? "in-progress" : data.action,
+          );
+          toast({
+            id,
+            title: `Moved to ${deliveryLabels[target]}`,
+            description,
+            duration: 12000,
+            action: {
+              label: "Undo",
+              onAction: () => {
+                toast.dismiss(id);
+                move.mutate({
+                  workspaceId,
+                  data: {
+                    path: data.path,
+                    baseRevision: revision,
+                    action: "undo",
+                  },
+                });
+              },
             },
-          },
-        });
+          });
+        }
+        if (placementVersion)
+          pending.current.set(id, { version: placementVersion, accepted });
+        else accepted(revision);
       },
       onError: async (error, { data }) => {
         if (error.code !== "delivery_conflict" && error.code !== "stale_base")
@@ -121,12 +135,23 @@ export function useBoardMoves(
       },
     },
   });
+  useEffect(() => {
+    if (!revision) return;
+    for (const story of collection?.artifacts ?? []) {
+      const id = `delivery-${workspaceId}-${story.path}`;
+      const submitted = pending.current.get(id);
+      if (submitted && submitted.version === story.priority?.version) {
+        pending.current.delete(id);
+        submitted.accepted(revision);
+      }
+    }
+  }, [collection, revision, workspaceId]);
   const warning = move.error?.code === "open_work";
   const retry = move.error?.status === 503;
   return {
     submit:
       revision && !move.isPending
-        ? (story: ArtifactCollection["artifacts"][number], to: Status) => {
+        ? (story: Story, to: Status, destination?: Destination) => {
             if (!story.delivery || story.delivery.status === to) return;
             move.mutate({
               workspaceId,
@@ -134,6 +159,17 @@ export function useBoardMoves(
                 path: story.path,
                 baseRevision: revision,
                 ...boardTransition(story.delivery.status, to),
+                ...(story.priority && {
+                  placement: {
+                    version: story.priority.version,
+                    ...(destination?.anchor.priority &&
+                      destination.anchor.id && {
+                        side: destination.side,
+                        anchor: destination.anchor.id,
+                        anchorVersion: destination.anchor.priority.version,
+                      }),
+                  },
+                }),
               },
             });
           }

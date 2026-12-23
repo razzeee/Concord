@@ -138,6 +138,7 @@ import {
   type RepositorySynchronizationJob,
   type WorkspaceJob,
   deliveryEventSchema,
+  deliveryProposalSchema,
   storyDeliverySchema,
 } from "@werkli/contracts";
 import {
@@ -3449,6 +3450,16 @@ async function processForgejoReviewWebhookDelivery(
         )
         .limit(1);
       if (request?.metadata.delivery) {
+        const proposal = deliveryProposalSchema.parse(
+          request.metadata.delivery,
+        );
+        const mergeRevision = pullRequest.merged
+          ? pullRequest.mergeRevision
+          : null;
+        if (proposal.placement && mergeRevision)
+          await tx.execute(
+            sql`select id from repository_connections where id=${repository.id} for update`,
+          );
         await recordAudit(tx, {
           workspaceId: connection.workspaceId,
           actorId: null,
@@ -3461,12 +3472,17 @@ async function processForgejoReviewWebhookDelivery(
             operationId,
             decision: event.action,
             sourceTimestamp: event.sourceTimestamp,
-            mergeRevision: pullRequest.merged
-              ? pullRequest.mergeRevision
-              : null,
+            mergeRevision,
             delivery: request.metadata.delivery,
           },
         });
+        if (proposal.placement && mergeRevision) {
+          const current = await tx.execute(sql`select id from context_index_runs
+            where connection_id=${repository.id} and current and revision=${mergeRevision} for update`);
+          if (current.rowCount)
+            await tx.execute(sql`select apply_story_placement(${repository.id},${proposal.storyId},
+              ${proposal.event.to},${proposal.actorId},${JSON.stringify(proposal.placement)}::jsonb)`);
+        }
         await tx
           .update(gitForgeWebhookDeliveries)
           .set({

@@ -91,13 +91,13 @@ export function useStoryPriority(workspaceId: string, editable: boolean) {
       </>
     );
   }
-  function drag(story: Story, source?: Story) {
+  function drag(story: Story, source?: Story, place?: (side: Side) => void) {
     if (!editable || !story.priority || change.isPending) return;
     const side = (event: DragEvent<HTMLLIElement>) => {
       if (
         !source?.priority ||
         source.id === story.id ||
-        source.delivery?.status !== story.delivery?.status
+        (!place && source.delivery?.status !== story.delivery?.status)
       )
         return;
       const bounds = event.currentTarget.getBoundingClientRect();
@@ -121,7 +121,8 @@ export function useStoryPriority(workspaceId: string, editable: boolean) {
         if (!target || !source) return;
         event.preventDefault();
         event.stopPropagation();
-        move(source, story, target);
+        if (place) place(target);
+        else move(source, story, target);
       },
     };
   }

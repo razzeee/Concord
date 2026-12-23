@@ -915,7 +915,9 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "PUT /stories/view": response(200, c.storyViewSchema, c.storyViewSchema),
   "POST /stories/delivery": response(
     200,
-    c.bulkStoryResultSchema,
+    c.bulkStoryResultSchema.extend({
+      placementVersion: c.storyPrioritySchema.shape.version.optional(),
+    }),
     c.changeStoryDeliverySchema,
   ),
   "POST /stories/bulk-edit": response(

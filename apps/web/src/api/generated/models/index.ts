@@ -1985,6 +1985,8 @@ export * from './postApiWorkspacesWorkspaceIdStoriesDeleteBody';
 export * from './postApiWorkspacesWorkspaceIdStoriesDelivery200';
 export * from './postApiWorkspacesWorkspaceIdStoriesDeliveryBody';
 export * from './postApiWorkspacesWorkspaceIdStoriesDeliveryBodyAction';
+export * from './postApiWorkspacesWorkspaceIdStoriesDeliveryBodyPlacement';
+export * from './postApiWorkspacesWorkspaceIdStoriesDeliveryBodyPlacementSide';
 export * from './postApiWorkspacesWorkspaceIdStoriesDrafts201';
 export * from './postApiWorkspacesWorkspaceIdStoriesDrafts201Artifact';
 export * from './postApiWorkspacesWorkspaceIdStoriesDrafts201ArtifactCapabilitiesItem';

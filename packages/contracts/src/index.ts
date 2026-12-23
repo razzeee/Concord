@@ -2078,7 +2078,18 @@ export const deliveryEventSchema = z.object({
   added: z.array(z.string()),
   removed: z.array(z.string()),
 });
+const boardPlacementSchema = z.strictObject({
+  version: idSchema,
+  side: z.enum(["before", "after"]).optional(),
+  anchor: reorderStorySchema.shape.anchor,
+  anchorVersion: idSchema.optional(),
+});
+export const acceptedPlacementSchema = boardPlacementSchema.extend({
+  acceptedVersion: idSchema,
+  restore: boardPlacementSchema.omit({ version: true }),
+});
 export const deliveryProposalSchema = z.object({
+  placement: acceptedPlacementSchema.optional(),
   storyId: z.string(),
   actorId: idSchema.optional(),
   threadId: z.string().optional(),
@@ -2228,6 +2239,7 @@ export const bulkStoryEditSchema = z
 export type BulkStoryEdit = z.infer<typeof bulkStoryEditSchema>;
 export const changeStoryDeliverySchema = z
   .object({
+    placement: boardPlacementSchema.optional(),
     baseRevision: runnerCheckoutSchema.shape.revision,
     path: contextDraftPathSchema,
     action: z.enum([...deliveryActionSchema.options, "reconcile"]),

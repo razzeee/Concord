@@ -722,6 +722,13 @@
       "when": 1797349333255,
       "tag": "0102_story_priorities",
       "breakpoints": true
+    },
+    {
+      "idx": 103,
+      "version": "7",
+      "when": 1797349333256,
+      "tag": "0103_story_placements",
+      "breakpoints": true
     }
   ]
 }

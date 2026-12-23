@@ -137,6 +137,11 @@ test("filtered Board moves and Undo update Priority in another List", async ({
     "Check balances",
     "Send statements",
   ];
+  if (isMobile) {
+    await actions.tap();
+    await page.getByRole("menuitem", { name: "Choose position" }).tap();
+    await page.getByRole("button", { name: "Cancel" }).tap();
+  }
   await expect(list.locator("h2")).toHaveText(changed, { timeout: 8000 });
   await page.getByRole("button", { name: "Clear", exact: true }).click();
   await expect(board.locator("h3")).toHaveText(changed);

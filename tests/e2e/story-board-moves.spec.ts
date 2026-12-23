@@ -30,11 +30,21 @@ async function boards(page: Page, browser: Browser) {
   }));
   const refund = stories[0]!;
   const receipts = stories[1]!;
-  const state = { offline: false, review: false, pause: false };
+  const state = {
+    offline: false,
+    review: false,
+    pause: false,
+    placementVersion: crypto.randomUUID(),
+  };
   const initial = structuredClone(stories);
   const history = new Map<
     string,
-    { actor: string; revision: string; before: typeof refund.delivery }
+    {
+      actor: string;
+      revision: string;
+      before: typeof refund.delivery;
+      position: number;
+    }
   >();
   await Promise.all(
     [page, peer].map(async (client) => {
@@ -93,6 +103,7 @@ async function boards(page: Page, browser: Browser) {
                 json: {
                   revision: "b".repeat(40),
                   reviewUrl: "https://git.example/reviews/1",
+                  placementVersion: state.placementVersion,
                 },
               });
             }
@@ -111,10 +122,33 @@ async function boards(page: Page, browser: Browser) {
                         ? [`@${actor.toLowerCase()}@team.example`]
                         : before.assignees,
                   };
+            const position = story.priority.position;
+            const anchor = stories.find(
+              (item) => item.id === body.placement?.anchor,
+            );
+            if (anchor || body.action === "undo") {
+              story.priority.position = anchor
+                ? body.placement.side === "before"
+                  ? 1
+                  : 2
+                : last!.position;
+              stories.find((item) => item !== story)!.priority.position =
+                3 - story.priority.position;
+            }
+            story.priority.version = crypto.randomUUID();
             version++;
-            history.set(body.path, { actor, revision: revision(), before });
+            history.set(body.path, {
+              actor,
+              revision: revision(),
+              before,
+              position,
+            });
             return route.fulfill({
-              json: { revision: revision(), reviewUrl: null },
+              json: {
+                revision: revision(),
+                reviewUrl: null,
+                placementVersion: body.placement && story.priority.version,
+              },
             });
           }
           const story = stories.find(
@@ -192,8 +226,115 @@ async function boards(page: Page, browser: Browser) {
     client.getByRole("button", { name: `Actions for ${title}` });
   const move = (client: Page, target: string) =>
     client.getByRole("menuitem", { name: `Move to ${target}` });
-  return { peer, column, menu, move, refund, receipts, state };
+  function acceptReview() {
+    state.review = false;
+    const before = { ...refund.delivery, pending: false };
+    refund.delivery = { ...before, status: "in-review" };
+    refund.priority.version = state.placementVersion;
+    version++;
+    history.set(refund.path, {
+      actor: "Sam",
+      before,
+      revision: revision(),
+      position: refund.priority.position,
+    });
+  }
+  return { peer, column, menu, move, refund, receipts, state, acceptReview };
 }
+
+test("offer Undo when the reviewed position reaches both boards", async ({
+  page,
+  browser,
+}) => {
+  const { peer, column, menu, move, refund, state, acceptReview } =
+    await boards(page, browser);
+  state.review = true;
+  await menu(page, refund.title).click();
+  await move(page, "In review").click();
+  await expect(
+    column(peer, "Not started").getByText("Pending delivery review"),
+  ).toBeVisible();
+  const undo = page.getByRole("button", { name: "Undo", exact: true });
+  await expect(undo).toHaveCount(0);
+  acceptReview();
+  await expect(column(peer, "In review").getByText(refund.title)).toBeVisible();
+  await undo.click();
+  await expect(
+    column(peer, "Not started").getByText(refund.title),
+  ).toBeVisible();
+  await peer.close();
+});
+
+test("choose a destination neighbor from the board menu", async ({
+  page,
+  browser,
+}) => {
+  const { peer, menu, move, refund, receipts } = await boards(page, browser);
+  await menu(page, receipts.title).click();
+  await move(page, "In review").click();
+  await expect(
+    page.getByRole("region", { name: "In review" }).getByText(receipts.title),
+  ).toBeVisible();
+  await menu(page, refund.title).press("Enter");
+  const choose = page.getByRole("menuitem", { name: "Choose position" });
+  await expect(choose).toBeVisible();
+  await choose.press("Enter");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Column", { exact: true }).selectOption("in-review");
+  await dialog
+    .getByLabel("Position")
+    .selectOption({ label: `After ${receipts.title}` });
+  const request = page.waitForRequest((req) =>
+    req.url().endsWith("/stories/delivery"),
+  );
+  const version = refund.priority.version;
+  await dialog
+    .getByRole("button", { name: "Move", exact: true })
+    .press("Enter");
+  expect((await request).postDataJSON()).toMatchObject({
+    action: "in-review",
+    placement: {
+      version,
+      side: "after",
+      anchor: receipts.id,
+      anchorVersion: receipts.priority.version,
+    },
+  });
+  const column = peer.getByRole("region", { name: "In review" });
+  await expect(column.locator("h3")).toHaveText([receipts.title, refund.title]);
+  await page
+    .locator('[data-slot="toast-content"]')
+    .filter({ hasText: refund.title })
+    .getByRole("button", { name: "Undo" })
+    .click();
+  await expect(column.locator("h3")).toHaveText([receipts.title]);
+  if (test.info().project.name === "desktop") {
+    const board = page.getByRole("region", { name: "Story board" });
+    const source = board
+      .getByRole("listitem")
+      .filter({ hasText: refund.title });
+    const target = board
+      .getByRole("listitem")
+      .filter({ hasText: receipts.title });
+    const drop = page.waitForRequest((req) =>
+      req.url().endsWith("/stories/delivery"),
+    );
+    await source.dragTo(target, { targetPosition: { x: 10, y: 10 } });
+    expect((await drop).postDataJSON().placement).toMatchObject({
+      side: "before",
+      anchor: receipts.id,
+    });
+    await expect(column.locator("h3")).toHaveText([
+      refund.title,
+      receipts.title,
+    ]);
+    await page.reload();
+    await expect(
+      page.getByRole("region", { name: "In review" }).locator("h3"),
+    ).toHaveText([refund.title, receipts.title]);
+  }
+  await peer.close();
+});
 
 test("move a Story, coordinate assigned work and undo across two boards", async ({
   page,

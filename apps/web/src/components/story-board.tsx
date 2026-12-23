@@ -6,6 +6,16 @@ import {
   type HTMLAttributes,
 } from "react";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import { storyTitle } from "@/story-order";
+import type { Destination } from "./board-moves";
 import type { useStoryPriority } from "./story-priority";
 import {
   storyDeliverySchema,
@@ -55,7 +65,8 @@ export function StoryBoard<T extends Story>({
   expanded: boolean;
   toggleDone: (() => void) | undefined;
   positionKey: string;
-  move: ((story: T, target: Status) => void) | undefined;
+  move:
+    ((story: T, target: Status, destination?: Destination) => void) | undefined;
   priority: ReturnType<typeof useStoryPriority>;
   renderCard: (
     story: T,
@@ -70,6 +81,21 @@ export function StoryBoard<T extends Story>({
     move: typeof move;
   }>();
   const [over, setOver] = useState<Status>();
+  const [choice, setChoice] = useState<{
+    story: T;
+    target: Status;
+    destination?: Destination;
+    cards: T[];
+  }>();
+  const destinations =
+    choice?.cards
+      .filter(
+        (card) =>
+          card.delivery?.status === choice.target && card.priority && card.id,
+      )
+      .flatMap((anchor) =>
+        (["before", "after"] as const).map((side) => ({ anchor, side })),
+      ) ?? [];
   function clearDrag() {
     setDragging(undefined);
     setOver(undefined);
@@ -92,6 +118,90 @@ export function StoryBoard<T extends Story>({
   }, [positionKey, filter]);
   return (
     <>
+      {choice && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setChoice(undefined);
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Move story</DialogTitle>
+              <DialogDescription>{storyTitle(choice.story)}</DialogDescription>
+            </DialogHeader>
+            <label className="grid gap-2 text-sm font-medium">
+              Column
+              <NativeSelect
+                aria-label="Column"
+                className="w-full"
+                value={choice.target}
+                onChange={(event) =>
+                  setChoice({
+                    story: choice.story,
+                    cards: choice.cards,
+                    target: storyDeliverySchema.shape.status.parse(
+                      event.currentTarget.value,
+                    ),
+                  })
+                }
+              >
+                {statuses
+                  .filter((status) => status !== choice.story.delivery?.status)
+                  .map((status) => (
+                    <NativeSelectOption key={status} value={status}>
+                      {deliveryLabels[status]}
+                    </NativeSelectOption>
+                  ))}
+              </NativeSelect>
+            </label>
+            <label className="grid min-w-0 gap-2 text-sm font-medium">
+              Position
+              <NativeSelect
+                aria-label="Position"
+                className="w-full min-w-0"
+                key={choice.target}
+                onChange={(event) => {
+                  const { story, cards, target } = choice;
+                  const destination =
+                    destinations[event.currentTarget.selectedIndex - 1];
+                  setChoice({
+                    story,
+                    cards,
+                    target,
+                    ...(destination && { destination }),
+                  });
+                }}
+              >
+                <NativeSelectOption value="">Top of column</NativeSelectOption>
+                {destinations.map(({ anchor, side }) => (
+                  <NativeSelectOption
+                    key={`${anchor.id}-${side}`}
+                    value={`${side}:${anchor.id}`}
+                  >
+                    {side === "before" ? "Before" : "After"}{" "}
+                    {storyTitle(anchor)}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+            </label>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setChoice(undefined)}>
+                Cancel
+              </Button>
+              <Button
+                disabled={!move}
+                onClick={() => {
+                  move?.(choice.story, choice.target, choice.destination);
+                  setChoice(undefined);
+                }}
+              >
+                Move
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
       <div className="sm:hidden">
         <NativeSelect
           aria-label="Board column"
@@ -164,7 +274,17 @@ export function StoryBoard<T extends Story>({
               onDrop={(event) => {
                 if (!dragging?.move || !move) return;
                 event.preventDefault();
-                dragging.move(dragging.story, status);
+                const items =
+                  event.currentTarget.querySelectorAll(":scope > ul > li");
+                const previous = cards.findLast((_, i) => {
+                  const bounds = items[i]?.getBoundingClientRect();
+                  return bounds && event.clientY >= bounds.bottom;
+                });
+                dragging.move(
+                  dragging.story,
+                  status,
+                  previous ? { anchor: previous, side: "after" } : undefined,
+                );
                 clearDrag();
               }}
               data-target={over === status || undefined}
@@ -191,7 +311,21 @@ export function StoryBoard<T extends Story>({
               </div>
               <ul className="grid gap-2 pt-2">
                 {cards.map((story, index) => {
-                  const reorder = priority.drag(story, dragging?.story);
+                  const reorder = priority.drag(
+                    story,
+                    dragging?.story,
+                    dragging?.move &&
+                      move &&
+                      dragging.story.delivery?.status !== status
+                      ? (side) => {
+                          dragging.move?.(dragging.story, status, {
+                            anchor: story,
+                            side,
+                          });
+                          clearDrag();
+                        }
+                      : undefined,
+                  );
                   const enabled =
                     !!move &&
                     !story.delivery?.pending &&
@@ -228,6 +362,21 @@ export function StoryBoard<T extends Story>({
                             ),
                         )}
                       {priority.menu(story, cards[index - 1], cards[index + 1])}
+                      {enabled && story.priority && (
+                        <DropdownMenuItem
+                          onSelect={() =>
+                            setChoice({
+                              story,
+                              target: statuses.find(
+                                (target) => target !== status,
+                              )!,
+                              cards: stories,
+                            })
+                          }
+                        >
+                          Choose position
+                        </DropdownMenuItem>
+                      )}
                     </>,
                   );
                 })}
