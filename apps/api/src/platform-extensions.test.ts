@@ -931,7 +931,7 @@ describe.skipIf(!url)(
           merged: true,
           mergeCommitSha,
           linkedStoryPath: storyPath,
-          storyOutcome: "requires_review",
+          storyOutcome: "write_failed",
         });
         const readDelivery = async (sourceGeneration = 1) => {
           const response = await app.inject({

@@ -1,4 +1,4 @@
-import { matchesReviewedChange } from "./delivery-review.js";
+import { matchesReviewedChange, withReviewLease } from "./delivery-review.js";
 import { checkPriority, priorityRows } from "./story-priority.js";
 import { registerAccountPreferenceRoutes } from "./account-preferences.js";
 import { approveStoryPost } from "./approve-story-post.js";
@@ -3368,23 +3368,42 @@ export async function createApp(options: AppOptions) {
         });
       });
       if (review) {
-        await db.transaction(async (tx) => {
-          const [claimed] = await tx
-            .update(gitForgeWebhookDeliveries)
-            .set({ linkedReviewPending: false })
-            .where(
-              and(
-                eq(gitForgeWebhookDeliveries.connectionId, connection.id),
-                eq(gitForgeWebhookDeliveries.deliveryId, deliveryId),
-                eq(gitForgeWebhookDeliveries.checksum, checksum),
-                eq(gitForgeWebhookDeliveries.event, event),
-                eq(gitForgeWebhookDeliveries.linkedReviewPending, true),
-              ),
-            )
-            .returning({ id: gitForgeWebhookDeliveries.id });
-          if (!claimed) return;
-          await platformExtensions.applyLinkedReview(connection, review, reply);
-        });
+        const operation = `delivery:${connection.id}:${deliveryId}`;
+        await withReviewLease(
+          db,
+          operation,
+          async (owner) => {
+            const [claimed] = await db
+              .select({ id: gitForgeWebhookDeliveries.id })
+              .from(gitForgeWebhookDeliveries)
+              .where(
+                and(
+                  eq(gitForgeWebhookDeliveries.connectionId, connection.id),
+                  eq(gitForgeWebhookDeliveries.deliveryId, deliveryId),
+                  eq(gitForgeWebhookDeliveries.checksum, checksum),
+                  eq(gitForgeWebhookDeliveries.event, event),
+                  eq(gitForgeWebhookDeliveries.linkedReviewPending, true),
+                ),
+              )
+              .limit(1);
+            if (!claimed) return;
+            await platformExtensions.applyLinkedReview(
+              connection,
+              review,
+              reply,
+            );
+            await db
+              .update(gitForgeWebhookDeliveries)
+              .set({ linkedReviewPending: false })
+              .where(
+                and(
+                  eq(gitForgeWebhookDeliveries.id, claimed.id),
+                  sql`exists(select from linked_review_leases where operation=${operation} and owner=${owner})`,
+                ),
+              );
+          },
+          () => undefined,
+        );
       }
       return reply.code(202).send({ accepted: true });
     });

@@ -743,6 +743,13 @@
       "when": 1797349333258,
       "tag": "0105_linked_review_receipts",
       "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1797349333259,
+      "tag": "0106_linked_review_leases",
+      "breakpoints": true
     }
   ]
 }

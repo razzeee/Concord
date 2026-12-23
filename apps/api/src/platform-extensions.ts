@@ -1,4 +1,4 @@
-import { matchesReviewedChange } from "./delivery-review.js";
+import { matchesReviewedChange, withReviewLease } from "./delivery-review.js";
 import { checkPriority, priorityRows } from "./story-priority.js";
 import { configuredWorktreeRoot } from "./worktree-root.js";
 import {
@@ -313,6 +313,7 @@ import {
   indexedContextArtifacts,
   indexedContextRelationships,
   interactiveThreads,
+  workbenchForgeRequests,
   workbenchPrStacks as stacks,
   workbenchMessageRequests,
   workbenchWatches,
@@ -7461,7 +7462,34 @@ export function registerPlatformExtensionRoutes(
     if (!source) return;
     const repository = await deliveryRepository(workspaceId, source);
     if (!repository || repository.forge.id !== connection.id) return;
-    const link = await linkedReviewStory(workspaceId, repository, pullRequest);
+    const retry = new ExtensionHttpError(
+      503,
+      "delivery_unavailable",
+      "Retry the delivery update.",
+    );
+    let link = await linkedReviewStory(workspaceId, repository, pullRequest);
+    if (!link?.path) {
+      const [opening] = await db
+        .select({ id: workbenchForgeRequests.id })
+        .from(workbenchForgeRequests)
+        .innerJoin(
+          interactiveThreads,
+          eq(interactiveThreads.id, workbenchForgeRequests.threadId),
+        )
+        .where(
+          and(
+            eq(interactiveThreads.workspaceId, workspaceId),
+            threadReviewSource(repository),
+            eq(interactiveThreads.reviewHandoff, false),
+            eq(interactiveThreads.branch, pullRequest.head.ref),
+            isNull(workbenchForgeRequests.receipt),
+            sql`${workbenchForgeRequests.createdAt} > now() - interval '1 hour'`,
+          ),
+        )
+        .limit(1);
+      if (opening) throw retry;
+      link = await linkedReviewStory(workspaceId, repository, pullRequest);
+    }
     if (!link?.path || !link.userId) return;
     const access = await loadWorkspaceAccess(db, link.userId, workspaceId);
     if (!access?.capabilities.includes("delivery") || !deliveryAction(access))
@@ -7472,11 +7500,6 @@ export function registerPlatformExtensionRoutes(
       .where(and(eq(users.id, link.userId), isNull(users.deactivatedAt)));
     if (!user) return;
     const ctx = { workspaceId, user, access };
-    const retry = new ExtensionHttpError(
-      503,
-      "delivery_unavailable",
-      "Retry the delivery update.",
-    );
     if (pullRequest.merged) {
       const current = await forgeProviderFor(connection, options.encryptionKey)
         .getPullRequest(repository.fullName, pullRequest.number)
@@ -7536,7 +7559,7 @@ export function registerPlatformExtensionRoutes(
       row.repo.status !== "current" ||
       row.repo.pendingUrl
     )
-      return row?.mode === "forge_review" ? "requires_review" : "write_failed";
+      return "write_failed";
     const [story] = await db
       .select()
       .from(indexedContextArtifacts)
@@ -9823,105 +9846,114 @@ export function registerPlatformExtensionRoutes(
       )
       .orderBy(desc(interactiveThreads.updatedAt))
       .limit(1);
-    const receipt = await db.transaction(async (tx) => {
-      await tx.execute(
-        sql`select pg_advisory_xact_lock(hashtextextended(${`${codeRepo.id}:${codeRepo.pin.sourceGeneration}:${prDetail.url}`},0))`,
-      );
-      const previous = await loadPullRequestStoriesAndReceipts(
-        ctx.workspaceId,
-        codeRepo.id,
-        codeRepo.pin.sourceGeneration,
-        [prDetail.url],
-        undefined,
-        undefined,
-        tx,
-      );
-      const recorded = previous.receipts.get(prDetail.url);
-      if (
-        recorded &&
-        (recorded.reviewedHead !== prDetail.headSha ||
-          recorded.mergeCommitSha !== mergeCommitSha ||
-          recorded.pullRequestNumber !== prNumber ||
-          recorded.repositoryFullName !== codeRepo.fullName ||
-          recorded.sourceGeneration !== codeRepo.pin.sourceGeneration ||
-          recorded.connectionId !== codeRepo.id)
-      )
-        throw new ExtensionHttpError(
-          409,
-          "receipt_source_unverified",
-          "The earlier receipt does not match this merge.",
+    const receipt = await withReviewLease(
+      db,
+      `merge:${ctx.workspaceId}`,
+      async () => {
+        const previous = await loadPullRequestStoriesAndReceipts(
+          ctx.workspaceId,
+          codeRepo.id,
+          codeRepo.pin.sourceGeneration,
+          [prDetail.url],
+          undefined,
+          undefined,
+          db,
         );
-      if (
-        recorded &&
-        recorded.storyOutcome !== "write_failed" &&
-        recorded.storyOutcome !== "unchanged"
-      )
-        return recorded;
-      if (strategy === "host" && previous.unverifiedReceipts.has(prDetail.url))
-        throw new ExtensionHttpError(
-          409,
-          "receipt_source_unverified",
-          "An earlier receipt has no verified repository version.",
-        );
-      const linkedStory = matchingThread ?? previous.stories.get(prDetail.url);
-      const linkedStoryPath = linkedStory?.storyPath;
-      const receipt: MergeReceipt = {
-        merged: true,
-        connectionId: codeRepo.id,
-        sourceGeneration: codeRepo.pin.sourceGeneration,
-        repositoryFullName: codeRepo.fullName,
-        pullRequestUrl: prDetail.url,
-        reviewedHead: prDetail.headSha!,
-        pullRequestNumber: prNumber,
-        mergeCommitSha,
-        contextUpdated: false,
-        updatedStoryPath: null,
-        linkedStoryPath: linkedStoryPath ?? null,
-        ...(linkedStory?.storyArtifactId && {
-          linkedStoryId: linkedStory.storyArtifactId,
-        }),
-        storyOutcome: linkedStoryPath ? "unchanged" : "not_linked",
-      };
-      if (linkedStory && !receipt.linkedStoryId && followUpStoryPath(receipt)) {
-        const id = await pinnedStoryId(tx, ctx.workspaceId, linkedStory);
-        if (id) receipt.linkedStoryId = id;
-      }
+        const recorded = previous.receipts.get(prDetail.url);
+        if (
+          recorded &&
+          (recorded.reviewedHead !== prDetail.headSha ||
+            recorded.mergeCommitSha !== mergeCommitSha ||
+            recorded.pullRequestNumber !== prNumber ||
+            recorded.repositoryFullName !== codeRepo.fullName ||
+            recorded.sourceGeneration !== codeRepo.pin.sourceGeneration ||
+            recorded.connectionId !== codeRepo.id)
+        )
+          throw new ExtensionHttpError(
+            409,
+            "receipt_source_unverified",
+            "The earlier receipt does not match this merge.",
+          );
+        if (
+          recorded &&
+          recorded.storyOutcome !== "write_failed" &&
+          recorded.storyOutcome !== "unchanged"
+        )
+          return recorded;
+        if (
+          strategy === "host" &&
+          previous.unverifiedReceipts.has(prDetail.url)
+        )
+          throw new ExtensionHttpError(
+            409,
+            "receipt_source_unverified",
+            "An earlier receipt has no verified repository version.",
+          );
+        const linkedStory =
+          matchingThread ?? previous.stories.get(prDetail.url);
+        const linkedStoryPath = linkedStory?.storyPath;
+        const receipt: MergeReceipt = {
+          merged: true,
+          connectionId: codeRepo.id,
+          sourceGeneration: codeRepo.pin.sourceGeneration,
+          repositoryFullName: codeRepo.fullName,
+          pullRequestUrl: prDetail.url,
+          reviewedHead: prDetail.headSha!,
+          pullRequestNumber: prNumber,
+          mergeCommitSha,
+          contextUpdated: false,
+          updatedStoryPath: null,
+          linkedStoryPath: linkedStoryPath ?? null,
+          ...(linkedStory?.storyArtifactId && {
+            linkedStoryId: linkedStory.storyArtifactId,
+          }),
+          storyOutcome: linkedStoryPath ? "unchanged" : "not_linked",
+        };
+        if (
+          linkedStory &&
+          !receipt.linkedStoryId &&
+          followUpStoryPath(receipt)
+        ) {
+          const id = await pinnedStoryId(db, ctx.workspaceId, linkedStory);
+          if (id) receipt.linkedStoryId = id;
+        }
 
-      if (linkedStoryPath && deliveryAction(ctx.access)) {
-        await tx.execute(
-          sql`select pg_advisory_xact_lock(hashtextextended(${`${ctx.workspaceId}:${linkedStoryPath}`},0))`,
-        );
-        receipt.storyOutcome = await applyStoryReview(
-          ctx,
-          reply,
-          codeRepo,
-          linkedStoryPath,
-          { receipt, detail: prDetail },
-        ).catch(() => "write_failed" as const);
-        receipt.contextUpdated = receipt.storyOutcome === "updated";
-        receipt.updatedStoryPath = receipt.contextUpdated
-          ? linkedStoryPath
-          : null;
-      }
-      receipt.storyUpdateRequiresReview =
-        receipt.storyOutcome === "requires_review";
-      if (recorded?.storyOutcome === receipt.storyOutcome) return recorded;
-      const [event] = await recordAudit(tx, {
-        workspaceId: ctx.workspaceId,
-        actorId: ctx.user.id,
-        action: "pull_request.merged_in_tandem",
-        targetType: "repository_connection",
-        targetId: codeRepo.id,
-        requestId: reply.request.id,
-        outcome: "succeeded",
-        metadata: {
-          ...receipt,
-          strategy,
-          mergedAt: prDetail.mergedAt,
-        },
-      }).returning({ id: auditEvents.id });
-      return { ...receipt, receiptId: event!.id };
-    });
+        if (linkedStoryPath && deliveryAction(ctx.access)) {
+          receipt.storyOutcome = await applyStoryReview(
+            ctx,
+            reply,
+            codeRepo,
+            linkedStoryPath,
+            { receipt, detail: prDetail },
+          ).catch(() => "write_failed" as const);
+          receipt.contextUpdated = receipt.storyOutcome === "updated";
+          receipt.updatedStoryPath = receipt.contextUpdated
+            ? linkedStoryPath
+            : null;
+        }
+        receipt.storyUpdateRequiresReview =
+          receipt.storyOutcome === "requires_review";
+        if (recorded?.storyOutcome === receipt.storyOutcome) return recorded;
+        const event = await db.transaction(async (tx) => {
+          const [created] = await recordAudit(tx, {
+            workspaceId: ctx.workspaceId,
+            actorId: ctx.user.id,
+            action: "pull_request.merged_in_tandem",
+            targetType: "repository_connection",
+            targetId: codeRepo.id,
+            requestId: reply.request.id,
+            outcome: "succeeded",
+            metadata: {
+              ...receipt,
+              strategy,
+              mergedAt: prDetail.mergedAt,
+            },
+          }).returning({ id: auditEvents.id });
+          return created;
+        });
+        return { ...receipt, receiptId: event!.id };
+      },
+    );
 
     if (
       strategy !== "host" &&

@@ -88,6 +88,7 @@ import {
   indexedApplicationFiles,
   indexedApplicationSymbols,
   interactiveThreads,
+  workbenchForgeRequests,
   migrateDatabase,
   penpotConnections,
   penpotSources,
@@ -14200,6 +14201,7 @@ Merged in 2024. Tracker: completed.
 
   async function linkedReviewFixture(
     provider: "github" | "forgejo" | "gitlab",
+    draftOnly = false,
   ) {
     const { index, read, workspaceId, adminId, path, base, headers } =
       await deliveryFixture();
@@ -14391,8 +14393,10 @@ Merged in 2024. Tracker: completed.
         : provider === "forgejo"
           ? "edited"
           : "update";
-    await send(ready, 1);
-    await accepted("in-review");
+    if (!draftOnly) {
+      await send(ready, 1);
+      await accepted("in-review");
+    }
     return {
       read,
       index,
@@ -14658,6 +14662,10 @@ Merged in 2024. Tracker: completed.
       throw new Error("offline");
     };
     await send("closed", 3, pr, id, 503);
+    await database.db
+      .execute(sql`insert into linked_review_leases(operation,owner,expires_at)
+      select 'delivery:' || connection_id || ':' || delivery_id, gen_random_uuid(), now() - interval '1 minute'
+      from git_forge_webhook_deliveries where delivery_id=${id}`);
     publishStory = publish;
     await send("closed", 3, pr, id);
     await send("closed", 3, pr, id);
@@ -14665,9 +14673,47 @@ Merged in 2024. Tracker: completed.
     expect(writes()).toBe(3);
   }, 60000);
 
+  test("concurrent merge deliveries share one available pool connection", async () => {
+    const connect = vi.spyOn(
+      Object.getPrototypeOf(database.pool) as typeof database.pool,
+      "connect",
+    );
+    const { send, pr, created, writes } = await linkedReviewFixture("github");
+    const pool = connect.mock.contexts.find(
+      (client) => client !== database.pool,
+    ) as typeof database.pool;
+    connect.mockRestore();
+    pr.merged = true;
+    pr.merge_commit_sha = "b".repeat(40);
+    pr.merged_at = new Date(Date.parse(created) + 2000).toISOString();
+    const before = writes();
+    const held = await Promise.all(
+      Array.from({ length: (pool.options.max ?? 10) - 1 }, () =>
+        pool.connect(),
+      ),
+    );
+    const id = crypto.randomUUID();
+    const requests = Promise.all([
+      send("closed", 2, pr, id),
+      send("closed", 2, pr, id),
+    ]);
+    try {
+      await Promise.race([
+        requests,
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error("Pool exhausted")), 4000).unref(),
+        ),
+      ]);
+    } finally {
+      for (const client of held) client.release();
+      await requests;
+    }
+    expect(writes()).toBe(before + 1);
+  }, 60000);
+
   test("an external merge preserves unpublished Workbench files", async () => {
-    const { workspaceId, adminId, path, pr, send, created } =
-      await linkedReviewFixture("github");
+    const { workspaceId, adminId, path, pr, send, created, accepted } =
+      await linkedReviewFixture("github", true);
     const worktreePath = await mkdtemp(join(tmpdir(), "implementation-"));
     onTestFinished(() => rm(worktreePath, { recursive: true, force: true }));
     const file = join(worktreePath, "unpublished.txt");
@@ -14683,23 +14729,47 @@ Merged in 2024. Tracker: completed.
         model: "fixture",
       })
       .returning();
-    await database.db.insert(interactiveThreads).values({
-      workspaceId,
-      createdByUserId: adminId,
-      agentProfileId: profile!.id,
-      title: "Implementation",
-      branch: "topic",
-      storyPath: path,
-      storyRevision: pinnedRevision,
-      storagePath: "unused",
-      worktreePath,
-      pullRequestNumber: pr.number,
-      pullRequestUrl: pr.url,
+    const [thread] = await database.db
+      .insert(interactiveThreads)
+      .values({
+        workspaceId,
+        createdByUserId: adminId,
+        agentProfileId: profile!.id,
+        title: "Implementation",
+        branch: "topic",
+        storyPath: path,
+        storyRevision: pinnedRevision,
+        storagePath: "unused",
+        worktreePath,
+      })
+      .returning();
+    await database.db
+      .delete(auditEvents)
+      .where(
+        and(
+          eq(auditEvents.workspaceId, workspaceId),
+          eq(auditEvents.action, "story.implementation_pr_opened"),
+        ),
+      );
+    await database.db.insert(workbenchForgeRequests).values({
+      id: crypto.randomUUID(),
+      threadId: thread!.id,
+      actorId: adminId,
+      digest: "pending",
     });
+    const early = crypto.randomUUID();
+    await send("ready_for_review", 3, pr, early, 503);
+    await send("opened", 2, { ...pr, head: { ...pr.head, ref: "other" } });
+    await database.db
+      .update(interactiveThreads)
+      .set({ pullRequestNumber: pr.number, pullRequestUrl: pr.url })
+      .where(eq(interactiveThreads.id, thread!.id));
+    await send("ready_for_review", 3, pr, early);
+    await accepted("in-review");
     pr.merged = true;
     pr.merge_commit_sha = "b".repeat(40);
-    pr.merged_at = new Date(Date.parse(created) + 2000).toISOString();
-    await send("closed", 2);
+    pr.merged_at = new Date(Date.parse(created) + 4000).toISOString();
+    await send("closed", 4);
     expect(await readFile(file, "utf8")).toBe("local edit");
   }, 60000);
 
@@ -14707,6 +14777,10 @@ Merged in 2024. Tracker: completed.
     const { workspaceId, read, pr, send, created, mock } =
       await linkedReviewFixture("github");
     await connectDeliveryForge(workspaceId);
+    await database.db
+      .update(workspaces)
+      .set({ contextPublicationMode: "forge_review" })
+      .where(eq(workspaces.id, workspaceId));
     const revision = "d".repeat(40);
     const url = "https://git.example/team/context/pulls/1";
     let submissions = 0;
@@ -14750,6 +14824,22 @@ Merged in 2024. Tracker: completed.
     pr.merged = true;
     pr.merge_commit_sha = "b".repeat(40);
     pr.merged_at = new Date(Date.parse(created) + 2000).toISOString();
+    const id = crypto.randomUUID();
+    const context = and(
+      eq(repositoryConnections.workspaceId, workspaceId),
+      eq(repositoryConnections.kind, "context"),
+    );
+    await database.db
+      .update(repositoryConnections)
+      .set({ currentRevision: "f".repeat(40) })
+      .where(context);
+    await send("closed", 2, pr, id, 503);
+    expect(submissions).toBe(0);
+    await database.db
+      .update(repositoryConnections)
+      .set({ currentRevision: head })
+      .where(context);
+    await send("closed", 2, pr, id);
     await send("closed", 2);
     await send("closed", 2);
     expect(await read()).toMatchObject({
