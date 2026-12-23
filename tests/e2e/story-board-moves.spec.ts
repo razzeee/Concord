@@ -144,7 +144,9 @@ async function boards(page: Page, browser: Browser, done = false) {
                 ? body.placement.side === "before"
                   ? 1
                   : 2
-                : last!.position;
+                : body.placement
+                  ? last!.position
+                  : 1;
               stories.find((item) => item !== story)!.priority.position =
                 3 - story.priority.position;
             }
@@ -228,6 +230,7 @@ async function boards(page: Page, browser: Browser, done = false) {
               historical: false,
               sourceRevision: revision(),
               artifact: story,
+              priorityVersion: story.priority.version,
               delivery: story.delivery,
               deliveryHistory: history.has(story.path)
                 ? [
@@ -305,6 +308,7 @@ async function boards(page: Page, browser: Browser, done = false) {
     move,
     refund,
     receipts,
+    stories,
     state,
     acceptReview,
     editCriteria,
@@ -702,26 +706,101 @@ test("move a Story, coordinate assigned work and undo across two boards", async 
   await peer.close();
 });
 
+test("Manage delivery keeps the original position and revision through Done confirmation", async ({
+  page,
+  browser,
+}) => {
+  const { peer, menu, refund, editCriteria, revision } = await boards(
+    page,
+    browser,
+  );
+  await menu(page, refund.title).click();
+  await page.getByRole("menuitem", { name: "Manage delivery" }).click();
+  const dialog = page.getByRole("dialog");
+  const original = {
+    baseRevision: revision(),
+    placement: { version: refund.priority.version },
+  };
+  await dialog
+    .getByLabel("Delivery status", { exact: true })
+    .selectOption("done");
+  const confirm = dialog.getByRole("button", { name: "Mark Done anyway" });
+  await expect(confirm).toBeVisible();
+  editCriteria();
+  refund.priority.version = crypto.randomUUID();
+  await page.waitForResponse(
+    (res) => res.url().includes("/artifact?") && res.status() === 200,
+  );
+  const request = page.waitForRequest((req) =>
+    req.url().endsWith("/stories/delivery"),
+  );
+  await confirm.click();
+  expect((await request).postDataJSON()).toMatchObject({
+    ...original,
+    action: "done",
+    confirmOpenWork: true,
+  });
+  await expect(dialog.getByText("Delivery changed.")).toBeVisible();
+  expect(refund.delivery.status).toBe("not-started");
+  await peer.close();
+});
+
 test("the delivery dialog follows the same assignment rule and Undo removes the mover", async ({
   page,
   browser,
 }) => {
-  const { peer, column, menu, refund } = await boards(page, browser);
+  const { peer, column, menu, refund, receipts, stories } = await boards(
+    page,
+    browser,
+  );
+  receipts.priority.position = 1;
+  refund.priority.position = 2;
+  stories.push({
+    ...receipts,
+    id: "story-2",
+    path: "context/product/stories/story-2.md",
+    title: "View balance",
+    priority: { position: 3, version: crypto.randomUUID() },
+  });
+  const ordered = (client: Page) =>
+    expect(column(client, "Not started").getByRole("listitem")).toContainText([
+      receipts.title,
+      refund.title,
+      "View balance",
+    ]);
+  await page.reload();
+  await ordered(page);
   await menu(page, refund.title).click();
   await page.getByRole("menuitem", { name: "Manage delivery" }).click();
+  const original = refund.priority.version;
+  const submitted = page.waitForRequest((req) =>
+    req.url().endsWith("/stories/delivery"),
+  );
   await page
     .getByRole("dialog")
     .getByLabel("Delivery status", { exact: true })
     .selectOption("in-progress");
+  expect((await submitted).postDataJSON().placement).toEqual({
+    version: original,
+  });
   await expect(
     column(peer, "In progress").getByLabel("Assignee: @sam@team.example"),
   ).toBeVisible();
   await page.keyboard.press("Escape");
+  const accepted = refund.priority.version;
+  const undone = page.waitForRequest((req) =>
+    req.url().endsWith("/stories/delivery"),
+  );
   await page.getByRole("button", { name: "Undo", exact: true }).click();
+  expect((await undone).postDataJSON().placement).toEqual({
+    version: accepted,
+  });
+  await ordered(peer);
   await expect(
     column(peer, "Not started").getByText("Unassigned"),
   ).toBeVisible();
   await page.reload();
+  await ordered(page);
   await expect(
     column(page, "Not started").getByText("Unassigned"),
   ).toBeVisible();

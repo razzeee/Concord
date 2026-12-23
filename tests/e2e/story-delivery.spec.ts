@@ -89,6 +89,7 @@ async function trackWork(
     });
   }
   let revision = "a".repeat(40);
+  let priorityVersion = crypto.randomUUID();
   let teamRevision = revision;
   let delivery = { status: "not-started", assignees: ["@ada@team.example"] };
   let history: object[] = [];
@@ -198,6 +199,18 @@ async function trackWork(
           const body = request.postDataJSON();
           if (collaborate === "undo" && body.action === "undo")
             undos.push(body);
+          if (body.action !== "undo") {
+            const target = ["reopen", "start"].includes(body.action)
+              ? "in-progress"
+              : body.action;
+            if (
+              ["assign", "reconcile"].includes(body.action) ||
+              target === delivery.status
+            )
+              expect(body.placement).toBeUndefined();
+            else if (!collaborate || collaborate === "undo")
+              expect(body.placement).toEqual({ version: priorityVersion });
+          }
           const independent =
             collaborate &&
             body.action === "assign" &&
@@ -327,9 +340,16 @@ async function trackWork(
             ...history,
           ];
           delivery = { status, assignees: next };
+          if (body.placement) priorityVersion = crypto.randomUUID();
           revision = (history.length + "").repeat(40);
           if (added.length || removed.length) teamRevision = revision;
-          return route.fulfill({ json: { revision, reviewUrl: null } });
+          return route.fulfill({
+            json: {
+              revision,
+              reviewUrl: null,
+              placementVersion: body.placement && priorityVersion,
+            },
+          });
         }
         const story = {
           id: "refunds",
@@ -405,6 +425,7 @@ async function trackWork(
           },
           [`${base}/artifact`]: {
             artifact: story,
+            priorityVersion,
             delivery: {
               ...delivery,
               scopeChanged,
@@ -421,6 +442,11 @@ async function trackWork(
                 : undefined,
             deliveryHistory: history,
             reviewedUndoUntil,
+            reviewedUndoRevision: reviewedUndoUntil && revision,
+            reviewedUndoPlacementVersion:
+              reviewedUndoUntil && collaborate === "undo"
+                ? priorityVersion
+                : undefined,
             indexedRevision: revision,
             sourceRevision: revision,
             indexStatus: "current",
@@ -497,7 +523,12 @@ async function trackWork(
     if (list) await expect(button("Manage delivery")).toHaveCount(0);
     else await expect(status).toHaveValue("in-progress");
     const undo = button(reviewed ? "Undo delivery change" : "Undo");
-    const original = { path, baseRevision: revision, action: "undo" };
+    const original = {
+      path,
+      baseRevision: revision,
+      action: "undo",
+      placement: { version: priorityVersion },
+    };
     await expect(undo).toBeVisible();
     await undo.click();
     const confirm = button("Mark Done anyway");

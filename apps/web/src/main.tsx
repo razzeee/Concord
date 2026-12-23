@@ -4762,7 +4762,7 @@ function StoryDelivery({
       selection.some((handle) => !assignees.includes(handle)));
   const update = werkli.usePostApiWorkspacesWorkspaceIdStoriesDelivery({
     mutation: {
-      onSuccess: ({ revision, reviewUrl }, { data }) => {
+      onSuccess: ({ revision, reviewUrl, placementVersion }, { data }) => {
         setSelection(null);
         refresh();
         if (
@@ -4786,7 +4786,14 @@ function StoryDelivery({
               if (!confirmation.canUndo()) return;
               undo.mutate({
                 workspaceId,
-                data: { path, baseRevision: revision, action: "undo" },
+                data: {
+                  path,
+                  baseRevision: revision,
+                  action: "undo",
+                  ...(placementVersion && {
+                    placement: { version: placementVersion },
+                  }),
+                },
               });
             },
           },
@@ -4816,15 +4823,27 @@ function StoryDelivery({
     action: PostApiWorkspacesWorkspaceIdStoriesDeliveryBodyAction,
     confirmOpenWork = false,
   ) {
+    if (confirmOpenWork) {
+      const original = update.variables!;
+      update.mutate({
+        ...original,
+        data: { ...original.data, confirmOpenWork: true },
+      });
+      return;
+    }
+    const target =
+      action === "start" || action === "reopen" ? "in-progress" : action;
     update.mutate({
       workspaceId,
       data: {
         path: detail.artifact.path,
-        baseRevision: selection
-          ? editingRevision
-          : confirmOpenWork
-            ? update.variables!.data.baseRevision
-            : detail.indexedRevision,
+        baseRevision: selection ? editingRevision : detail.indexedRevision,
+        ...(detail.priorityVersion &&
+          target !== status &&
+          action !== "assign" &&
+          action !== "reconcile" && {
+            placement: { version: detail.priorityVersion },
+          }),
         ...(board && (action === "in-progress" || action === "reopen")
           ? boardTransition(status, "in-progress")
           : { action }),
@@ -4871,7 +4890,11 @@ function StoryDelivery({
                 workspaceId,
                 data: {
                   path,
-                  baseRevision: detail.indexedRevision,
+                  baseRevision:
+                    detail.reviewedUndoRevision ?? detail.indexedRevision,
+                  ...(detail.reviewedUndoPlacementVersion && {
+                    placement: { version: detail.reviewedUndoPlacementVersion },
+                  }),
                   action: "undo",
                 },
               })
