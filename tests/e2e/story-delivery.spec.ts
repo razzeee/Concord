@@ -290,6 +290,23 @@ async function trackWork(page: Page, browser: Browser, mode: string) {
   ).toHaveCount(0);
   await reader.getByText("Delivery history", { exact: true }).click();
   await expect(reader.getByText(/Sam reopened/)).toBeVisible();
+  history.unshift({
+    cause: "linked-review",
+    actor: "Merged request #8",
+    at: "2026-12-01T10:05:00Z",
+    from: "in-progress",
+    to: "in-progress",
+    added: [],
+    removed: [],
+    mergeOutcome: "open-work",
+  });
+  await reader.reload();
+  await reader.getByText("Delivery history", { exact: true }).click();
+  await expect(
+    reader.getByText(
+      "Merged request #8: Other implementation work is still open.",
+    ),
+  ).toBeVisible();
   await status.selectOption("not-started");
   await expect(status).toHaveValue("not-started");
   await expect(page.getByRole("button", { name: "Start work" })).toBeEnabled();

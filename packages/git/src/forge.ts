@@ -111,6 +111,7 @@ export function reviewReadiness(draft: unknown): ReviewReadiness {
 }
 
 export interface GitForgePullRequestDetail {
+  mergedAt?: string;
   readiness?: ReviewReadiness;
   number: number;
   mergeBlockReason?: string;

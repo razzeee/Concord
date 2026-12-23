@@ -218,6 +218,7 @@ import {
   bulkStoryEditSchema,
   changeStoryDeliverySchema,
   deliveryProposalSchema,
+  type deliveryEventSchema,
   type ContextPublicationMode,
   workbenchStorySelectionSchema,
   storyDeliverySchema,
@@ -497,8 +498,6 @@ import {
 } from "@werkli/policy";
 import {
   createContextTargetResolver,
-  editableArtifact,
-  recordStoryDelivery,
   storyCriterionPassages,
   parseContextSnapshot,
   renderStoryDelivery,
@@ -7090,6 +7089,7 @@ export function registerPlatformExtensionRoutes(
                     ? pr.mergeRevision
                     : null,
               }),
+              ...(verifyMerges && { mergedAt: pr.mergedAt }),
               createdAt: pr.createdAt,
               updatedAt: pr.updatedAt,
             };
@@ -7160,8 +7160,8 @@ export function registerPlatformExtensionRoutes(
     reply: FastifyReply,
   ) {
     const { workspaceId } = connection;
-    const { pullRequest, sourceTimestamp, action } = event;
-    if (pullRequest.merged || connection.status !== "current") return;
+    const { pullRequest } = event;
+    if (connection.status !== "current") return;
     const [source] = await db
       .select({
         connectionId: repositoryConnections.id,
@@ -7197,6 +7197,39 @@ export function registerPlatformExtensionRoutes(
       .where(and(eq(users.id, link.userId), isNull(users.deactivatedAt)));
     if (!user) return;
     const ctx = { workspaceId, user, access };
+    if (pullRequest.merged) {
+      const current = await forgeProviderFor(connection, options.encryptionKey)
+        .getPullRequest(repository.fullName, pullRequest.number)
+        .catch(() => null);
+      if (
+        !current?.merged ||
+        current.number !== pullRequest.number ||
+        current.url !== pullRequest.url ||
+        current.headSha !== pullRequest.head.revision ||
+        !current.mergeRevision ||
+        current.mergeRevision !== pullRequest.mergeRevision
+      ) {
+        await applyStoryReview(ctx, reply, repository, link.path, event);
+        return;
+      }
+      await recordMerge(ctx, reply, repository, current, "host");
+      return;
+    }
+    await applyStoryReview(ctx, reply, repository, link.path, event);
+  }
+
+  async function applyStoryReview(
+    ctx: WorkspaceActorContext,
+    reply: FastifyReply,
+    repository: NonNullable<Awaited<ReturnType<typeof deliveryRepository>>>,
+    path: string,
+    event:
+      | GitForgePullRequestEvent
+      | { receipt: MergeReceipt; detail: GitForgePullRequestDetail },
+  ): Promise<MergeReceipt["storyOutcome"]> {
+    const { workspaceId, access } = ctx;
+    const source = repository.pin;
+    const pullRequest = "receipt" in event ? event.detail : event.pullRequest;
     const row = await contextRepository(ctx);
     const run = await latestContextRun(workspaceId);
     if (
@@ -7207,14 +7240,14 @@ export function registerPlatformExtensionRoutes(
       row.repo.status !== "current" ||
       row.repo.pendingUrl
     )
-      return;
+      return row?.mode === "forge_review" ? "requires_review" : "unchanged";
     const [story] = await db
       .select()
       .from(indexedContextArtifacts)
       .where(
         and(
           eq(indexedContextArtifacts.runId, run.id),
-          eq(indexedContextArtifacts.path, link.path),
+          eq(indexedContextArtifacts.path, path),
           eq(indexedContextArtifacts.type, "story"),
           eq(indexedContextArtifacts.authoritative, true),
           arrayContained(
@@ -7223,19 +7256,25 @@ export function registerPlatformExtensionRoutes(
           ),
         ),
       );
-    if (!story?.stableId) return;
+    if (!story?.stableId) return "story_changed";
     const before = storyDeliverySchema.safeParse(
       story.properties.delivery ?? { status: "not-started" },
     ).data;
-    if (!before) return;
-    const evidence = await deliveryEvidence(workspaceId, access, story, run);
+    if (!before) return "unchanged";
+    const evidence = await deliveryEvidence(
+      workspaceId,
+      access,
+      story,
+      run,
+      false,
+      "receipt" in event ? event.receipt : undefined,
+    );
     const current = evidence.requests.find(
       (pr) =>
         pr.connectionId === source.connectionId &&
         pr.url === pullRequest.url &&
         pr.number === pullRequest.number,
     );
-    if (!current || current.state === "merged") return;
     const scope = and(
       eq(auditEvents.workspaceId, workspaceId),
       eq(auditEvents.targetId, story.stableId),
@@ -7254,6 +7293,140 @@ export function registerPlatformExtensionRoutes(
       )
       .orderBy(desc(auditEvents.id))
       .limit(1);
+    const url = row.repo.url;
+    const storyId = story.stableId;
+    const publish = async (
+      target: "in-review" | "in-progress" | "done",
+      action: string,
+      sourceTimestamp: string,
+      actor: string,
+    ): Promise<MergeReceipt["storyOutcome"]> => {
+      const { repo, mode } = row;
+      const auth = repositoryAuth(repo);
+      const ref = repo.ref || repo.defaultBranch || "main";
+      const snapshot = await options.repositorySnapshotReader?.({
+        url,
+        revision: run.revision,
+        ...auth,
+      });
+      const file = snapshot?.files.find((item) => item.path === story.path);
+      if (!file || snapshot?.revision !== run.revision) return "write_failed";
+      const result = await publishContextBatch(ctx, reply, repo, {
+        subject: "stories",
+        mode,
+        url,
+        ref,
+        auth,
+        revision: run.revision,
+        message: `Set Story delivery to ${target}`,
+        files: [
+          {
+            path: story.path,
+            content: renderStoryDelivery(file.content, target),
+          },
+        ],
+        delivery: {
+          storyId,
+          proposal: { status: target, assignees: before.assignees },
+          review: {
+            sourceTimestamp,
+            pullRequestUrl: pullRequest.url,
+            action,
+            pin: repository.pin,
+          },
+          event: {
+            cause: "linked-review",
+            actor,
+            from: before.status,
+            to: target,
+            added: [],
+            removed: [],
+          },
+        },
+      });
+      return result.reviewUrl ? "requires_review" : "updated";
+    };
+    if (pullRequest.merged) {
+      if (before.status === "done") return "unchanged";
+      const mergedAt = "receipt" in event ? event.detail.mergedAt : undefined;
+      if (
+        mergedAt &&
+        decision &&
+        Date.parse(mergedAt) < decision.createdAt.getTime()
+      )
+        return "unchanged";
+      const actor =
+        "receipt" in event
+          ? `Merged request #${pullRequest.number}`
+          : `Request #${pullRequest.number}`;
+      let outcome: MergeReceipt["storyOutcome"] = "unchanged";
+      let mergeOutcome: z.infer<typeof deliveryEventSchema>["mergeOutcome"];
+      if (!current && !evidence.incomplete) {
+        outcome = "story_changed";
+        mergeOutcome = "unverified";
+      } else if (
+        evidence.uncertain ||
+        current?.state !== "merged" ||
+        !mergedAt ||
+        !Number.isFinite(Date.parse(mergedAt)) ||
+        Date.parse(mergedAt) === decision?.createdAt.getTime()
+      ) {
+        mergeOutcome = "unverified";
+      } else if (evidence.openWork) {
+        mergeOutcome = "open-work";
+      } else if (evidence.status === "done") {
+        outcome = await publish("done", "merged", mergedAt, actor).catch(
+          () => "write_failed" as const,
+        );
+        if (outcome === "updated") return outcome;
+        mergeOutcome =
+          outcome === "requires_review" ? "requires-review" : "write-failed";
+      }
+      if (mergeOutcome) {
+        const [last] = await db
+          .select({ metadata: auditEvents.metadata })
+          .from(auditEvents)
+          .where(
+            and(
+              scope,
+              eq(auditEvents.action, "story.merge_observed"),
+              sql`${auditEvents.metadata}->>'pullRequestUrl'=${pullRequest.url}`,
+              sql`${auditEvents.metadata}->>'repositoryId'=${source.connectionId}`,
+              sql`${auditEvents.metadata}->>'sourceGeneration'=${String(source.sourceGeneration)}`,
+            ),
+          )
+          .orderBy(desc(auditEvents.id))
+          .limit(1);
+        if (last?.metadata.mergeOutcome !== mergeOutcome)
+          await db.insert(auditEvents).values({
+            workspaceId,
+            actorId: null,
+            requestId: reply.request.id,
+            action: "story.merge_observed",
+            targetType: "story",
+            targetId: storyId,
+            outcome: "succeeded",
+            metadata: {
+              connectionId: run.connectionId,
+              repositoryId: source.connectionId,
+              sourceGeneration: source.sourceGeneration,
+              pullRequestUrl: pullRequest.url,
+              cause: "linked-review",
+              actor,
+              mergeOutcome,
+              at: new Date().toISOString(),
+              from: before.status,
+              to: before.status,
+              added: [],
+              removed: [],
+            },
+          });
+      }
+      return outcome;
+    }
+    if ("receipt" in event || !current || current.state === "merged")
+      return "unchanged";
+    const { sourceTimestamp, action } = event;
     const [prior] = await db
       .select()
       .from(auditEvents)
@@ -7271,11 +7444,12 @@ export function registerPlatformExtensionRoutes(
       .limit(1);
     const at = Date.parse(sourceTimestamp);
     const last = prior?.metadata;
-    if (last && at < Date.parse(String(last.sourceTimestamp))) return;
+    if (last && at < Date.parse(String(last.sourceTimestamp)))
+      return "unchanged";
     const unchanged =
       last?.readiness === current.readiness && last.state === current.state;
     const tied = last && at === Date.parse(String(last.sourceTimestamp));
-    if (tied && unchanged) return;
+    if (tied && unchanged) return "unchanged";
     const manual =
       decision?.createdAt.getTime() ??
       (before.status === "done" ? run.createdAt.getTime() : null);
@@ -7291,58 +7465,50 @@ export function registerPlatformExtensionRoutes(
       transition === "verify" ||
       !!tied ||
       (evidence.status !== "in-review" && evidence.incomplete) ||
-      current.headSha !== pullRequest.head.revision ||
+      current.headSha !== event.pullRequest.head.revision ||
       current.state !== pullRequest.state ||
       Date.parse(current.updatedAt) !== at;
-    if (!uncertain && manual !== null && at < manual) return;
+    if (!uncertain && manual !== null && at < manual) return "unchanged";
+    if (
+      !uncertain &&
+      transition === "apply" &&
+      action === "closed" &&
+      evidence.status === "done"
+    ) {
+      const merged = evidence.requests.find(
+        (pr) =>
+          pr.state === "merged" &&
+          pr.mergedAt &&
+          Date.parse(pr.mergedAt) <= at &&
+          (manual === null || Date.parse(pr.mergedAt) > manual),
+      );
+      if (merged?.mergeReceipt?.sourceGeneration) {
+        const origin = await deliveryRepository(workspaceId, {
+          connectionId: merged.connectionId,
+          sourceGeneration: merged.mergeReceipt.sourceGeneration,
+        });
+        if (!origin) return "unchanged";
+        const detail = await forgeProviderFor(
+          origin.forge,
+          options.encryptionKey,
+        )
+          .getPullRequest(origin.fullName, merged.number)
+          .catch(() => null);
+        if (
+          !detail?.merged ||
+          detail.url !== merged.url ||
+          detail.headSha !== merged.headSha ||
+          detail.mergeRevision !== merged.mergeSha
+        )
+          return "unchanged";
+        return (await recordMerge(ctx, reply, origin, detail, "host"))
+          .storyOutcome;
+      }
+    }
     const target =
       evidence.status === "in-review" ? "in-review" : "in-progress";
-    const review = {
-      sourceTimestamp,
-      pullRequestUrl: pullRequest.url,
-      action,
-      pin: repository.pin,
-    };
     if (!uncertain && transition === "apply" && target !== before.status) {
-      const { repo, mode } = row;
-      const url = row.repo.url;
-      const auth = repositoryAuth(repo);
-      const ref = repo.ref || repo.defaultBranch || "main";
-      const snapshot = await options.repositorySnapshotReader?.({
-        url,
-        revision: run.revision,
-        ...auth,
-      });
-      const file = snapshot?.files.find((item) => item.path === story.path);
-      if (!file || snapshot?.revision !== run.revision) return;
-      await publishContextBatch(ctx, reply, repo, {
-        subject: "stories",
-        mode,
-        url,
-        ref,
-        auth,
-        revision: run.revision,
-        message: `Set Story delivery to ${target}`,
-        files: [
-          {
-            path: story.path,
-            content: renderStoryDelivery(file.content, target),
-          },
-        ],
-        delivery: {
-          storyId: story.stableId,
-          proposal: { status: target, assignees: before.assignees },
-          review,
-          event: {
-            cause: "linked-review",
-            actor: "Linked review",
-            from: before.status,
-            to: target,
-            added: [],
-            removed: [],
-          },
-        },
-      });
+      await publish(target, action, sourceTimestamp, "Linked review");
     }
     await db.insert(auditEvents).values({
       workspaceId,
@@ -7363,6 +7529,7 @@ export function registerPlatformExtensionRoutes(
         uncertain,
       },
     });
+    return "unchanged";
   }
 
   async function storyDelivery(
@@ -7419,6 +7586,7 @@ export function registerPlatformExtensionRoutes(
     { path, stableId }: typeof indexedContextArtifacts.$inferSelect,
     { revision }: typeof contextIndexRuns.$inferSelect,
     initializing = false,
+    candidate?: MergeReceipt,
   ) {
     const threads = await db
       .select({
@@ -7520,7 +7688,11 @@ export function registerPlatformExtensionRoutes(
         else requests.push({ ...pr, connectionId: source.connectionId });
         if (pr.state === "open") open = true;
         if (pr.state !== "merged") continue;
-        const receipt = pr.mergeReceipt;
+        const receipt =
+          candidate?.connectionId === source.connectionId &&
+          candidate?.pullRequestUrl === pr.url
+            ? candidate
+            : pr.mergeReceipt;
         if (
           !receipt?.merged ||
           !pr.mergeSha ||
@@ -8966,6 +9138,7 @@ export function registerPlatformExtensionRoutes(
         .catch(() => null);
       if (
         !mergedPrDetail?.merged ||
+        mergedPrDetail.number !== prNumber ||
         mergedPrDetail.url !== body.expectedPullRequestUrl ||
         mergedPrDetail.headSha !== body.expectedHeadRevision
       )
@@ -8974,327 +9147,158 @@ export function registerPlatformExtensionRoutes(
           "merge_unconfirmed",
           "The Git host did not confirm the merge at the reviewed commit. Check the pull request there.",
         );
-      const mergeCommitSha =
-        mergedPrDetail.mergeRevision ?? prDetail.mergeRevision ?? null;
-
-      const [matchingThread] = await db
-        .select()
-        .from(interactiveThreads)
-        .where(
-          and(
-            eq(interactiveThreads.workspaceId, ctx.workspaceId),
-            eq(interactiveThreads.pullRequestNumber, prNumber),
-            eq(interactiveThreads.pullRequestUrl, prDetail.url),
-            eq(interactiveThreads.reviewHandoff, false),
-            threadReviewSource(codeRepo),
-          ),
-        )
-        .orderBy(desc(interactiveThreads.updatedAt))
-        .limit(1);
-      const linkedStory =
-        matchingThread ??
-        (
-          await loadPullRequestStoriesAndReceipts(
-            ctx.workspaceId,
-            codeRepo.id,
-            codeRepo.pin.sourceGeneration,
-            [prDetail.url],
-          )
-        ).stories.get(prDetail.url);
-      const linkedStoryPath = linkedStory?.storyPath;
-      const storyRevision = linkedStory?.storyRevision;
-
-      let deliveredStoryFingerprint: string | undefined;
-      const receipt = await db.transaction(async (tx) => {
-        await tx.execute(
-          sql`select pg_advisory_xact_lock(hashtextextended(${`${codeRepo.id}:${codeRepo.pin.sourceGeneration}:${prDetail.url}`},0))`,
-        );
-        if (body.recordHostMerge || !prDetail.merged) {
-          const previous = await loadPullRequestStoriesAndReceipts(
-            ctx.workspaceId,
-            codeRepo.id,
-            codeRepo.pin.sourceGeneration,
-            [prDetail.url],
-            undefined,
-            undefined,
-            tx,
-          );
-          const recorded = previous.receipts.get(prDetail.url);
-          if (recorded) return recorded;
-          if (
-            body.recordHostMerge &&
-            previous.unverifiedReceipts.has(prDetail.url)
-          )
-            throw new ExtensionHttpError(
-              409,
-              "receipt_source_unverified",
-              "An earlier receipt has no verified repository version.",
-            );
-        }
-        const recordStoryOutcome = async (): Promise<
-          MergeReceipt["storyOutcome"]
-        > => {
-          const access = await loadWorkspaceAccess(
-            tx,
-            ctx.user.id,
-            ctx.workspaceId,
-            { forUpdate: true },
-          );
-          const canRecordDelivery = (
-            ["reviews.manage", "engineering.use"] as const
-          ).some(
-            (action) =>
-              decideWorkspaceAction(
-                access?.roles ?? null,
-                access?.capabilities ?? [],
-                action,
-                access?.archived,
-              ).outcome === "allow",
-          );
-          const [workspace] = await tx
-            .select({ publicationMode: workspaces.contextPublicationMode })
-            .from(workspaces)
-            .where(eq(workspaces.id, ctx.workspaceId))
-            .limit(1)
-            .for("update");
-          if (!linkedStoryPath) return "not_linked";
-          if (workspace?.publicationMode === "forge_review")
-            return "requires_review";
-          if (
-            workspace?.publicationMode === "direct" &&
-            canRecordDelivery &&
-            access?.capabilities.includes("product") &&
-            storyRevision &&
-            linkedStoryPath?.startsWith("context/")
-          ) {
-            const [contextRepo] = await tx
-              .select()
-              .from(repositoryConnections)
-              .where(
-                and(
-                  eq(repositoryConnections.workspaceId, ctx.workspaceId),
-                  eq(repositoryConnections.kind, "context"),
-                  isNull(repositoryConnections.deletedAt),
-                ),
-              )
-              .limit(1);
-            if (contextRepo?.gitForgeConnectionId && contextRepo.fullName) {
-              const [ctxForgejo] = await tx
-                .select()
-                .from(gitForgeConnections)
-                .where(
-                  and(
-                    eq(
-                      gitForgeConnections.id,
-                      contextRepo.gitForgeConnectionId,
-                    ),
-                    eq(gitForgeConnections.workspaceId, ctx.workspaceId),
-                  ),
-                )
-                .limit(1)
-                .for("update");
-              const [source] = await tx
-                .select({ id: repositoryConnections.id })
-                .from(repositoryConnections)
-                .where(
-                  and(
-                    eq(repositoryConnections.id, contextRepo.id),
-                    eq(
-                      repositoryConnections.generation,
-                      contextRepo.generation,
-                    ),
-                    eq(
-                      repositoryConnections.gitForgeConnectionId,
-                      contextRepo.gitForgeConnectionId,
-                    ),
-                    isNull(repositoryConnections.deletedAt),
-                  ),
-                )
-                .limit(1)
-                .for("update");
-              if (ctxForgejo && source) {
-                let ctxProvider;
-                try {
-                  ctxProvider = forgeProviderFor(
-                    ctxForgejo,
-                    options.encryptionKey,
-                  );
-                } catch {
-                  return "unchanged";
-                }
-                const ctxBranch =
-                  contextRepo.ref || contextRepo.defaultBranch || "main";
-                const requiresReview = await ctxProvider
-                  .requiresReview(
-                    contextRepo.fullName,
-                    ctxBranch.replace(/^refs\/heads\//, ""),
-                  )
-                  .catch(() => null);
-                if (requiresReview === null) return "write_failed";
-                if (requiresReview) return "requires_review";
-                const fileInfo = await ctxProvider
-                  .getFileContent(
-                    contextRepo.fullName,
-                    linkedStoryPath,
-                    ctxBranch,
-                  )
-                  .catch(() => null);
-                const pinnedFile = fileInfo?.sha
-                  ? await ctxProvider
-                      .getFileContent(
-                        contextRepo.fullName,
-                        linkedStoryPath,
-                        storyRevision,
-                      )
-                      .catch(() => null)
-                  : null;
-                if (fileInfo?.sha && fileInfo.content && pinnedFile?.sha) {
-                  const original = fileInfo.content;
-                  const changed = pinnedFile.sha !== fileInfo.sha;
-                  let editable;
-                  try {
-                    editable = editableArtifact(
-                      linkedStoryPath,
-                      original,
-                      ctx.access.capabilities,
-                    );
-                  } catch {
-                    return changed ? "story_changed" : "unchanged";
-                  }
-                  if (!editable || editable.type !== "story")
-                    return changed ? "story_changed" : "unchanged";
-                  const delivery = recordStoryDelivery(
-                    editable.markdown,
-                    {
-                      number: prNumber,
-                      url: prDetail.url,
-                      revision: mergeCommitSha,
-                    },
-                    new Date().toISOString().slice(0, 10),
-                  );
-                  if (delivery.outcome === "already_recorded")
-                    return "already_recorded";
-                  if (changed) return "story_changed";
-                  if (delivery.outcome === "unchanged") return "unchanged";
-                  if (ctxProvider.type === "gitlab" && !fileInfo.lastCommitId)
-                    return "unchanged";
-                  const updated = renderContextArtifact(original, {
-                    ...editable,
-                    markdown: delivery.markdown,
-                    status:
-                      editable.status === "proposed"
-                        ? "active"
-                        : editable.status,
-                  });
-                  const [artifact] = parseContextSnapshot(
-                    [{ path: linkedStoryPath, content: updated }],
-                    ctx.access.capabilities,
-                  ).artifacts;
-                  if (
-                    artifact?.id === editable.id &&
-                    artifact.errors.length === 0
-                  ) {
-                    const written = await ctxProvider
-                      .writeFileContent(contextRepo.fullName, {
-                        path: linkedStoryPath,
-                        branch: ctxBranch,
-                        sha: fileInfo.sha,
-                        ...(fileInfo.lastCommitId !== undefined
-                          ? { lastCommitId: fileInfo.lastCommitId }
-                          : {}),
-                        content: updated,
-                        message: `Mark story active after merging PR #${prNumber}`,
-                      })
-                      .then(
-                        () => true,
-                        () => false,
-                      );
-                    if (written) {
-                      const {
-                        rows: [row],
-                      } = await tx.execute<{ fingerprint: string }>(
-                        sql`select ${storyFingerprint(sql`${JSON.stringify(artifact.properties)}::jsonb`, sql`${artifact.markdown}::text`)} as fingerprint`,
-                      );
-                      deliveredStoryFingerprint = row?.fingerprint;
-                      return "updated";
-                    }
-                    return "write_failed";
-                  }
-                }
-              }
-            }
-          }
-          return "unchanged";
-        };
-        const storyOutcome = await recordStoryOutcome();
-        const contextUpdated = storyOutcome === "updated";
-        const updatedStoryPath = contextUpdated ? linkedStoryPath : null;
-        const receipt: MergeReceipt = {
-          merged: true,
-          connectionId: codeRepo.id,
-          sourceGeneration: codeRepo.pin.sourceGeneration,
-          repositoryFullName: codeRepo.fullName,
-          pullRequestUrl: prDetail.url,
-          reviewedHead: body.expectedHeadRevision,
-          pullRequestNumber: prNumber,
-          mergeCommitSha,
-          contextUpdated,
-          updatedStoryPath: updatedStoryPath ?? null,
-          linkedStoryPath: linkedStoryPath ?? null,
-          ...(linkedStory?.storyArtifactId && {
-            linkedStoryId: linkedStory.storyArtifactId,
-          }),
-          storyOutcome,
-          storyUpdateRequiresReview: storyOutcome === "requires_review",
-        };
-        if (
-          linkedStory &&
-          !receipt.linkedStoryId &&
-          followUpStoryPath(receipt)
-        ) {
-          const id = await pinnedStoryId(tx, ctx.workspaceId, linkedStory);
-          if (id) receipt.linkedStoryId = id;
-        }
-
-        const [event] = await recordAudit(tx, {
-          workspaceId: ctx.workspaceId,
-          actorId: ctx.user.id,
-          action: "pull_request.merged_in_tandem",
-          targetType: "repository_connection",
-          targetId: codeRepo.id,
-          requestId: request.id,
-          outcome: "succeeded",
-          metadata: {
-            ...receipt,
-            strategy,
-            pullRequestUrl: prDetail.url,
-            ...(deliveredStoryFingerprint ? { deliveredStoryFingerprint } : {}),
-          },
-        }).returning({ id: auditEvents.id });
-        return { ...receipt, receiptId: event!.id };
-      });
-
-      if (matchingThread) {
-        await closeInteractiveSession(matchingThread.id);
-        await removeSessionWorktree(
-          ctx.workspaceId,
-          matchingThread.worktreePath,
-        ).catch(() => {});
-        await db
-          .update(interactiveThreads)
-          .set({
-            status: "merged",
-            mergeRevision: commitShaSchema.safeParse(mergeCommitSha).data,
-            pullRequestClosed: false,
-            updatedAt: new Date(),
-            deliveredStoryFingerprint,
-          })
-          .where(eq(interactiveThreads.id, matchingThread.id));
-      }
-
-      return receipt;
+      return recordMerge(
+        ctx,
+        reply,
+        codeRepo,
+        mergedPrDetail,
+        body.recordHostMerge ? "host" : strategy,
+      );
     },
   );
+
+  async function recordMerge(
+    ctx: WorkspaceActorContext,
+    reply: FastifyReply,
+    codeRepo: NonNullable<Awaited<ReturnType<typeof deliveryRepository>>>,
+    prDetail: GitForgePullRequestDetail,
+    strategy: string,
+  ) {
+    const prNumber = prDetail.number;
+    const mergeCommitSha = prDetail.mergeRevision;
+    const [matchingThread] = await db
+      .select()
+      .from(interactiveThreads)
+      .where(
+        and(
+          eq(interactiveThreads.workspaceId, ctx.workspaceId),
+          eq(interactiveThreads.pullRequestNumber, prNumber),
+          eq(interactiveThreads.pullRequestUrl, prDetail.url),
+          eq(interactiveThreads.reviewHandoff, false),
+          threadReviewSource(codeRepo),
+        ),
+      )
+      .orderBy(desc(interactiveThreads.updatedAt))
+      .limit(1);
+    const receipt = await db.transaction(async (tx) => {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${`${codeRepo.id}:${codeRepo.pin.sourceGeneration}:${prDetail.url}`},0))`,
+      );
+      const previous = await loadPullRequestStoriesAndReceipts(
+        ctx.workspaceId,
+        codeRepo.id,
+        codeRepo.pin.sourceGeneration,
+        [prDetail.url],
+        undefined,
+        undefined,
+        tx,
+      );
+      const recorded = previous.receipts.get(prDetail.url);
+      if (
+        recorded &&
+        (recorded.reviewedHead !== prDetail.headSha ||
+          recorded.mergeCommitSha !== mergeCommitSha ||
+          recorded.pullRequestNumber !== prNumber ||
+          recorded.repositoryFullName !== codeRepo.fullName ||
+          recorded.sourceGeneration !== codeRepo.pin.sourceGeneration ||
+          recorded.connectionId !== codeRepo.id)
+      )
+        throw new ExtensionHttpError(
+          409,
+          "receipt_source_unverified",
+          "The earlier receipt does not match this merge.",
+        );
+      if (
+        recorded &&
+        recorded.storyOutcome !== "write_failed" &&
+        recorded.storyOutcome !== "unchanged"
+      )
+        return recorded;
+      if (strategy === "host" && previous.unverifiedReceipts.has(prDetail.url))
+        throw new ExtensionHttpError(
+          409,
+          "receipt_source_unverified",
+          "An earlier receipt has no verified repository version.",
+        );
+      const linkedStory = matchingThread ?? previous.stories.get(prDetail.url);
+      const linkedStoryPath = linkedStory?.storyPath;
+      const receipt: MergeReceipt = {
+        merged: true,
+        connectionId: codeRepo.id,
+        sourceGeneration: codeRepo.pin.sourceGeneration,
+        repositoryFullName: codeRepo.fullName,
+        pullRequestUrl: prDetail.url,
+        reviewedHead: prDetail.headSha!,
+        pullRequestNumber: prNumber,
+        mergeCommitSha,
+        contextUpdated: false,
+        updatedStoryPath: null,
+        linkedStoryPath: linkedStoryPath ?? null,
+        ...(linkedStory?.storyArtifactId && {
+          linkedStoryId: linkedStory.storyArtifactId,
+        }),
+        storyOutcome: linkedStoryPath ? "unchanged" : "not_linked",
+      };
+      if (linkedStory && !receipt.linkedStoryId && followUpStoryPath(receipt)) {
+        const id = await pinnedStoryId(tx, ctx.workspaceId, linkedStory);
+        if (id) receipt.linkedStoryId = id;
+      }
+
+      if (linkedStoryPath && deliveryAction(ctx.access)) {
+        await tx.execute(
+          sql`select pg_advisory_xact_lock(hashtextextended(${`${ctx.workspaceId}:${linkedStoryPath}`},0))`,
+        );
+        receipt.storyOutcome = await applyStoryReview(
+          ctx,
+          reply,
+          codeRepo,
+          linkedStoryPath,
+          { receipt, detail: prDetail },
+        ).catch(() => "write_failed" as const);
+        receipt.contextUpdated = receipt.storyOutcome === "updated";
+        receipt.updatedStoryPath = receipt.contextUpdated
+          ? linkedStoryPath
+          : null;
+      }
+      receipt.storyUpdateRequiresReview =
+        receipt.storyOutcome === "requires_review";
+      if (recorded?.storyOutcome === receipt.storyOutcome) return recorded;
+      const [event] = await recordAudit(tx, {
+        workspaceId: ctx.workspaceId,
+        actorId: ctx.user.id,
+        action: "pull_request.merged_in_tandem",
+        targetType: "repository_connection",
+        targetId: codeRepo.id,
+        requestId: reply.request.id,
+        outcome: "succeeded",
+        metadata: {
+          ...receipt,
+          strategy,
+          mergedAt: prDetail.mergedAt,
+        },
+      }).returning({ id: auditEvents.id });
+      return { ...receipt, receiptId: event!.id };
+    });
+
+    if (matchingThread && matchingThread.status !== "merged") {
+      await closeInteractiveSession(matchingThread.id);
+      await removeSessionWorktree(
+        ctx.workspaceId,
+        matchingThread.worktreePath,
+      ).catch(() => {});
+      await db
+        .update(interactiveThreads)
+        .set({
+          status: "merged",
+          mergeRevision: commitShaSchema.safeParse(mergeCommitSha).data,
+          pullRequestClosed: false,
+          updatedAt: new Date(),
+        })
+        .where(eq(interactiveThreads.id, matchingThread.id));
+    }
+
+    return receipt;
+  }
 
   // ==================== 2H. INTERACTIVE PI DURABLE WORKBENCH (WORKTREES + LIVE STREAMING + STEERING) ====================
 

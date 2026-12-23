@@ -635,7 +635,7 @@ describe.skipIf(!url)(
           status: "in-progress",
           uncertain: true,
         });
-        await database.db.insert(auditEvents).values({
+        const receipt = {
           ...record(1),
           action: "pull_request.merged_in_tandem",
           metadata: {
@@ -653,7 +653,30 @@ describe.skipIf(!url)(
             linkedStoryId: "checkout",
             storyOutcome: "requires_review",
           },
+        };
+        await database.db.insert(auditEvents).values({
+          ...receipt,
+          metadata: { ...receipt.metadata, reviewedHead: oldRevision },
         });
+        expect(await delivery()).toMatchObject({
+          status: "in-progress",
+          uncertain: true,
+        });
+        await database.db.insert(auditEvents).values(receipt);
+        expect(await delivery()).toEqual({ status: "done", assignees: [] });
+        await database.db
+          .update(interactiveThreads)
+          .set({
+            reviewHandoff: false,
+            pullRequestNumber: 1,
+            pullRequestUrl: makePr(1).html_url,
+          })
+          .where(
+            and(
+              eq(interactiveThreads.workspaceId, workspaceId),
+              eq(interactiveThreads.pullRequestNumber, 7),
+            ),
+          );
         expect(await delivery()).toEqual({ status: "done", assignees: [] });
         await database.db
           .update(interactiveThreads)
@@ -686,18 +709,12 @@ describe.skipIf(!url)(
       let mergeStatus: string | undefined;
       let rejectMerge = true;
       let merged = false;
-      let currentBlob = "changed";
-      let protectedBranch = true;
-      let rejectWrite = false;
-      let story =
-        "---\nid: story-checkout\ntype: story\ntitle: Checkout\nstatus: proposed\nowners: [Product]\ncapabilities: [product]\n---\n\n## Description\nPay at checkout.\n\n## Acceptance criteria\nCheckout records the payment.\n";
-      story += "\n## Delivery";
-      const original = story;
+      const contextWrites: string[] = [];
       const forge = createServer(async (req, res) => {
         res.setHeader("content-type", "application/json");
         if (req.url?.endsWith("/branches/main"))
           return void res.end(
-            JSON.stringify({ name: "main", protected: protectedBranch }),
+            JSON.stringify({ name: "main", protected: true }),
           );
         if (req.url?.endsWith("/merge_requests/7/merge")) {
           res.statusCode = 405;
@@ -754,22 +771,9 @@ describe.skipIf(!url)(
             merge_commit_sha: merged ? mergeCommitSha : null,
           };
           res.end(JSON.stringify(req.url.endsWith("/pulls/7") ? pr : [pr]));
-        } else if (req.method === "PUT") {
-          if (rejectWrite) res.statusCode = 409;
-          else {
-            let body = "";
-            for await (const chunk of req) body += chunk;
-            story = Buffer.from(JSON.parse(body).content, "base64").toString();
-          }
-          res.end("{}");
         } else {
-          res.end(
-            JSON.stringify({
-              sha: req.url?.endsWith("ref=main") ? currentBlob : "original",
-              content: Buffer.from(story).toString("base64"),
-              encoding: "base64",
-            }),
-          );
+          if (req.method === "PUT") contextWrites.push(req.url!);
+          res.end("{}");
         }
       });
       await new Promise<void>((resolve) =>
@@ -951,102 +955,9 @@ describe.skipIf(!url)(
         mergeOnHost = true;
         expect(await merge()).toEqual(reviewReceipt);
         mergeOnHost = false;
-        expect(story).toBe(original);
-        await database.db
-          .update(workspaces)
-          .set({ contextPublicationMode: "direct" })
-          .where(eq(workspaces.id, workspaceId));
-        expect((await merge()).storyOutcome).toBe("requires_review");
-        expect(story).toBe(original);
-        protectedBranch = false;
-        const changedReceipt = await merge();
-        expect(changedReceipt.receiptId).not.toBe(reviewReceipt.receiptId);
-        expect(changedReceipt).toMatchObject({
-          merged: true,
-          storyOutcome: "story_changed",
-        });
-        expect(await readDelivery()).toMatchObject([
-          { number: 7, mergeReceipt: changedReceipt },
-        ]);
-        expect(story).toBe(original);
-        story = "---\nid: *missing_anchor\n---\n";
-        expect(await merge()).toMatchObject({
-          merged: true,
-          storyOutcome: "story_changed",
-        });
-        expect(story).toContain("*missing_anchor");
-        story = original;
-        rejectWrite = true;
-        currentBlob = "original";
-        expect(await merge()).toMatchObject({
-          merged: true,
-          storyOutcome: "write_failed",
-        });
-        expect(story).toBe(original);
-        rejectWrite = false;
-        story =
-          original.slice(0, original.lastIndexOf("## Delivery")) +
-          "<!-- internal notes";
-        const hidden = story;
-        expect((await merge()).storyOutcome).toBe("unchanged");
-        expect(story).toBe(hidden);
-        story = original;
-        expect(await merge()).toMatchObject({
-          merged: true,
-          storyOutcome: "updated",
-          updatedStoryPath: storyPath,
-        });
-        expect((await merge(200, true)).storyOutcome).toBe("updated");
-        expect(story).toContain("status: active");
-        expect(story).toContain("Merged PR #7");
-        expect(story).toContain(pullRequestUrl);
-        expect(story).toContain(mergeCommitSha);
-        currentBlob = "recorded";
-        const recorded = story;
-        expect(await merge()).toMatchObject({
-          merged: true,
-          storyOutcome: "already_recorded",
-        });
-        expect(story).toBe(recorded);
-        story = recorded.replace(`(\`${mergeCommitSha}\`) `, "");
-        expect((await merge(200, true)).storyOutcome).toBe("already_recorded");
-        story = recorded.replace(
-          pullRequestUrl,
-          "https://forge.test/old/app/pulls/7",
-        );
-        currentBlob = "original";
-        expect((await merge()).storyOutcome).toBe("updated");
-        currentBlob = "recorded";
-        story = original + "\n- Merged PR #7 (`cccccccc`) on 2026-01-01\n";
-        expect(await merge()).toMatchObject({
-          merged: true,
-          storyOutcome: "story_changed",
-        });
-        const [brokenContextForge] = await database.db
-          .insert(gitForgeConnections)
-          .values({
-            workspaceId,
-            managed: true,
-            baseUrl: "https://context.example.test",
-            accountId: 8,
-            accountUsername: "context",
-            apiTokenEncrypted: "invalid",
-            webhookSecretEncrypted: encrypted,
-          })
-          .returning();
-        await database.db
-          .update(repositoryConnections)
-          .set({ gitForgeConnectionId: brokenContextForge!.id })
-          .where(
-            and(
-              eq(repositoryConnections.workspaceId, workspaceId),
-              eq(repositoryConnections.kind, "context"),
-            ),
-          );
-        expect(await merge()).toMatchObject({
-          merged: true,
-          storyOutcome: "unchanged",
-        });
+        expect(await merge(200, true)).toEqual(reviewReceipt);
+        expect(await merge()).toEqual(reviewReceipt);
+        expect(contextWrites).toEqual([]);
         await database.db
           .update(repositoryConnections)
           .set({ sourceGeneration: 2 })

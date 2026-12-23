@@ -27,6 +27,7 @@ export async function recordStoryDepartures(
     .select({
       id: repositoryConnections.id,
       revision: repositoryConnections.currentRevision,
+      sourceGeneration: repositoryConnections.sourceGeneration,
     })
     .from(repositoryConnections)
     .where(
@@ -57,7 +58,13 @@ export async function recordStoryDepartures(
       targetType: "repository",
       targetId: repo.id,
       outcome: "succeeded",
-      metadata: { revision: repo.revision, handle, actor: actor.name, at },
+      metadata: {
+        revision: repo.revision,
+        sourceGeneration: repo.sourceGeneration,
+        handle,
+        actor: actor.name,
+        at,
+      },
     });
   if (!run) return [];
   const stories = await tx

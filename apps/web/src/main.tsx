@@ -4590,6 +4590,13 @@ function ContextEvidencePage() {
   );
 }
 
+const mergeOutcomes = {
+  "open-work": "Other implementation work is still open.",
+  unverified: "Werkli could not verify completion for this Story revision.",
+  "requires-review": "The delivery update needs review.",
+  "write-failed": "Werkli could not confirm the delivery update.",
+};
+
 const deliveryLabels = {
   "not-started": "Not started",
   "in-progress": "In progress",
@@ -4920,19 +4927,25 @@ function StoryDelivery({
             {detail.deliveryHistory.map((event) => (
               <li className="wrap-anywhere py-2" key={event.at}>
                 <p>
-                  {event.actor ?? "Git"}{" "}
-                  {event.cause === "coding"
-                    ? "started coding"
-                    : event.cause === "start"
-                      ? "started work"
-                      : event.cause === "departure"
-                        ? "removed a workspace member"
-                        : event.cause === "reopen"
-                          ? "reopened the Story"
-                          : event.from === event.to
-                            ? "changed Assignees"
-                            : `changed ${deliveryLabels[event.from]} to ${deliveryLabels[event.to]}`}
-                  .
+                  {event.mergeOutcome ? (
+                    `${event.actor}: ${mergeOutcomes[event.mergeOutcome]}`
+                  ) : (
+                    <>
+                      {event.actor ?? "Git"}{" "}
+                      {event.cause === "coding"
+                        ? "started coding"
+                        : event.cause === "start"
+                          ? "started work"
+                          : event.cause === "departure"
+                            ? "removed a workspace member"
+                            : event.cause === "reopen"
+                              ? "reopened the Story"
+                              : event.from === event.to
+                                ? "changed Assignees"
+                                : `changed ${deliveryLabels[event.from]} to ${deliveryLabels[event.to]}`}
+                      .
+                    </>
+                  )}
                 </p>
                 {!!event.added.length && (
                   <p>Assigned: {event.added.join(", ")}</p>

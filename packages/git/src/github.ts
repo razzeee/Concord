@@ -85,6 +85,7 @@ function pullDetail(row: z.infer<typeof detail>) {
     url: pr.url,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    ...(row.merged_at && { mergedAt: row.merged_at }),
   };
 }
 const pullAction = z.enum(["opened", "reopened", "synchronize", "closed"]);

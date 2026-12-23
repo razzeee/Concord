@@ -6,9 +6,11 @@
  */
 import type { GetApiWorkspacesWorkspaceIdArtifact200DeliveryHistoryItemCause } from './getApiWorkspacesWorkspaceIdArtifact200DeliveryHistoryItemCause';
 import type { GetApiWorkspacesWorkspaceIdArtifact200DeliveryHistoryItemFrom } from './getApiWorkspacesWorkspaceIdArtifact200DeliveryHistoryItemFrom';
+import type { GetApiWorkspacesWorkspaceIdArtifact200DeliveryHistoryItemMergeOutcome } from './getApiWorkspacesWorkspaceIdArtifact200DeliveryHistoryItemMergeOutcome';
 import type { GetApiWorkspacesWorkspaceIdArtifact200DeliveryHistoryItemTo } from './getApiWorkspacesWorkspaceIdArtifact200DeliveryHistoryItemTo';
 
 export type GetApiWorkspacesWorkspaceIdArtifact200DeliveryHistoryItem = {
+  mergeOutcome?: GetApiWorkspacesWorkspaceIdArtifact200DeliveryHistoryItemMergeOutcome;
   cause: GetApiWorkspacesWorkspaceIdArtifact200DeliveryHistoryItemCause;
   /** @nullable */
   actor: string | null;

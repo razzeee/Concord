@@ -356,6 +356,10 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
               diff: `diff --git a/src/checkout.ts b/src/checkout.ts\n@@ -1 +1 @@\n-total = subtotal\n+total = subtotal + tax`,
             },
             [`${base}/pull-requests/7/merge`]: mergeReceipt,
+            [`${base}/stories/${story.id}/browser-checks`]: {
+              criteria: [],
+              attempts: [],
+            },
             [`${base}/pull-requests/8/diff`]: {
               headSha: head,
               changedFiles: [],

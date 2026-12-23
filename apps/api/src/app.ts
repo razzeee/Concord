@@ -11008,6 +11008,7 @@ export async function createApp(options: AppOptions) {
                       inArray(auditEvents.action, [
                         "story.delivery",
                         "story.assignment_ended",
+                        "story.merge_observed",
                       ]),
                       eq(auditEvents.targetId, artifact.stableId),
                       sql`${auditEvents.metadata}->>'connectionId' = ${context.run.connectionId}`,
@@ -11034,6 +11035,7 @@ export async function createApp(options: AppOptions) {
         .reverse()
         .flatMap(({ metadata, actorId, action }) => {
           const event = deliveryEventSchema.parse(metadata);
+          if (action === "story.merge_observed") return { event, actorId };
           if (action === "story.assignment_ended") {
             for (const handle of event.removed) ended.add(handle);
           } else {

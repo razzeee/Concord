@@ -137,6 +137,7 @@ import {
   type GitForgeWebhookJob,
   type RepositorySynchronizationJob,
   type WorkspaceJob,
+  deliveryEventSchema,
   storyDeliverySchema,
 } from "@werkli/contracts";
 import { parseContextSnapshot, validateContextDraft } from "@werkli/context";
@@ -6132,11 +6133,44 @@ async function authorizeIndex(
     throw new Error("Repository access unavailable");
 }
 
+function pendingDepartures(
+  tx: Transaction,
+  data: ContextReindexJob,
+  sourceGeneration: number,
+) {
+  return tx
+    .select({
+      actorId: auditEvents.actorId,
+      requestId: auditEvents.requestId,
+      metadata: auditEvents.metadata,
+    })
+    .from(auditEvents)
+    .where(
+      and(
+        eq(auditEvents.workspaceId, data.workspaceId),
+        eq(auditEvents.targetId, data.connectionId),
+        eq(auditEvents.action, "story.departure_pending_index"),
+        sql`${auditEvents.metadata}->>'sourceGeneration' = ${String(sourceGeneration)}`,
+        sql`${auditEvents.id} > coalesce((
+          select max(id) from audit_events
+          where workspace_id=${data.workspaceId} and target_id=${data.connectionId}
+            and action='story.departures_indexed'
+            and metadata->>'sourceGeneration'=${String(sourceGeneration)}
+        ),0)`,
+      ),
+    )
+    .orderBy(asc(auditEvents.id));
+}
+
+type DepartureSnapshots = Map<string, Map<string, Set<string>>>;
+
 async function recordExternalDelivery(
   tx: Transaction,
   data: ContextReindexJob,
   runId: string,
   jobId: string,
+  sourceGeneration: number,
+  snapshots: DepartureSnapshots,
 ) {
   const [previous] = await tx
     .select({ id: contextIndexRuns.id })
@@ -6148,22 +6182,18 @@ async function recordExternalDelivery(
       ),
     );
   if (previous?.id === runId) return;
-  const departures = await tx
-    .select({
-      actorId: auditEvents.actorId,
-      requestId: auditEvents.requestId,
-      metadata: auditEvents.metadata,
-    })
-    .from(auditEvents)
-    .where(
-      and(
-        eq(auditEvents.workspaceId, data.workspaceId),
-        eq(auditEvents.action, "story.departure_pending_index"),
-        eq(auditEvents.targetId, data.connectionId),
-        sql`${auditEvents.metadata}->>'revision' = ${data.revision}`,
-      ),
-    )
-    .orderBy(asc(auditEvents.id));
+  const departures = await pendingDepartures(tx, data, sourceGeneration);
+  if (departures.length)
+    await recordAudit(tx, {
+      workspaceId: data.workspaceId,
+      actorId: null,
+      requestId: jobId,
+      action: "story.departures_indexed",
+      targetType: "repository",
+      targetId: data.connectionId,
+      outcome: "succeeded",
+      metadata: { revision: data.revision, sourceGeneration },
+    });
   if (!previous && !departures.length) return;
   const stories = await tx
     .select({
@@ -6188,13 +6218,16 @@ async function recordExternalDelivery(
       .map((row) => [row.id, row.properties]),
   );
   const manual = await tx
-    .select({ id: auditEvents.targetId })
+    .select({ id: auditEvents.targetId, metadata: auditEvents.metadata })
     .from(auditEvents)
     .where(
       and(
         eq(auditEvents.workspaceId, data.workspaceId),
         eq(auditEvents.action, "story.delivery"),
-        sql`${auditEvents.metadata}->>'revision' = ${data.revision}`,
+        inArray(sql`${auditEvents.metadata}->>'revision'`, [
+          data.revision,
+          ...departures.map(({ metadata }) => String(metadata.revision)),
+        ]),
         sql`${auditEvents.metadata}->>'connectionId' = ${data.connectionId}`,
         sql`${auditEvents.metadata}->>'cause' <> 'git'`,
       ),
@@ -6205,17 +6238,20 @@ async function recordExternalDelivery(
     ).data;
   }
   for (const story of stories) {
-    if (
-      story.run !== runId ||
-      !story.id ||
-      manual.some((row) => row.id === story.id)
-    )
-      continue;
+    if (story.run !== runId || !story.id) continue;
+    const recorded = manual.filter((row) => row.id === story.id);
+    const published = recorded.some(
+      (row) => row.metadata.revision === data.revision,
+    );
+    if (published && !departures.length) continue;
     const old = prior.get(story.id);
     const before = read(old?.delivery);
     const after = read(story.properties.delivery);
     if (!before || !after) continue;
     const original = new Set(before.assignees.map((ref) => ref.toLowerCase()));
+    for (const { metadata } of recorded)
+      for (const ref of deliveryEventSchema.parse(metadata).added)
+        original.add(ref.toLowerCase());
     const current = new Set(after.assignees.map((ref) => ref.toLowerCase()));
     const added = after.assignees.filter(
       (ref) => !original.has(ref.toLowerCase()),
@@ -6225,7 +6261,7 @@ async function recordExternalDelivery(
     );
     if (before.status === after.status && !added.length && !removed.length)
       continue;
-    if (old)
+    if (old && !published)
       await recordAudit(tx, {
         workspaceId: data.workspaceId,
         actorId: null,
@@ -6248,8 +6284,14 @@ async function recordExternalDelivery(
       });
     const newlyAssigned = new Set(added.map((ref) => ref.toLowerCase()));
     for (const { actorId, requestId, metadata } of departures) {
-      const { handle, at, actor } = metadata;
-      if (typeof handle !== "string" || !newlyAssigned.delete(handle)) continue;
+      const { handle, at, actor, revision } = metadata;
+      if (typeof handle !== "string" || !newlyAssigned.has(handle)) continue;
+      if (revision !== data.revision) {
+        const previousTeam = snapshots.get(`${sourceGeneration}:${revision}`);
+        if (!previousTeam) throw new Error("context_index_superseded");
+        if (!previousTeam.get(story.id)?.has(handle)) continue;
+      }
+      newlyAssigned.delete(handle);
       await recordAudit(tx, {
         workspaceId: data.workspaceId,
         actorId,
@@ -6283,6 +6325,7 @@ export async function processContextIndex(
 ) {
   const data = contextReindexJobSchema.parse(input);
   const runLock = `context-index:${data.connectionId}:${data.revision}`;
+  const snapshots: DepartureSnapshots = new Map();
   async function hasPublishedReceipt(tx: Transaction) {
     const [receipt] = await tx
       .select({ id: contextDrafts.id })
@@ -6297,7 +6340,7 @@ export async function processContextIndex(
       .limit(1);
     return Boolean(receipt);
   }
-  const prepared = await db.transaction(async (tx) => {
+  const prepare = async (tx: Transaction) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${runLock}))`);
     const [latestRun] = await tx
       .select()
@@ -6352,9 +6395,40 @@ export async function processContextIndex(
       connection?.currentRevision === data.revision &&
       connection.generation === data.generation;
     await authorizeIndex(tx, data, encryptionKey, revision?.url);
+    if (
+      current &&
+      workspace &&
+      connection.kind === "context" &&
+      revision &&
+      !latestRun?.current
+    ) {
+      const departures = await pendingDepartures(
+        tx,
+        data,
+        connection.sourceGeneration,
+      );
+      const missing = new Set<string>();
+      for (const { metadata } of departures) {
+        const sha = metadata.revision;
+        if (
+          typeof sha === "string" &&
+          sha !== data.revision &&
+          !snapshots.has(`${connection.sourceGeneration}:${sha}`)
+        )
+          missing.add(sha);
+      }
+      if (missing.size) return { missing, workspace, connection, revision };
+    }
     if (latestRun?.status === "completed") {
       if (current && revision && !latestRun.current) {
-        await recordExternalDelivery(tx, data, latestRun.id, jobId);
+        await recordExternalDelivery(
+          tx,
+          data,
+          latestRun.id,
+          jobId,
+          connection.sourceGeneration,
+          snapshots,
+        );
         await tx
           .update(contextIndexRuns)
           .set({ current: false })
@@ -6431,7 +6505,41 @@ export async function processContextIndex(
       .returning();
     if (!run) throw new Error("Context index run was not prepared");
     return { run, workspace, connection, revision };
-  });
+  };
+  let prepared = await db.transaction(prepare);
+  while (prepared?.missing) {
+    const { connection, workspace, revision, missing } = prepared;
+    const credential = connection.credentialEncrypted
+      ? decryptRepositoryCredential(
+          connection.credentialEncrypted,
+          encryptionKey,
+        )
+      : undefined;
+    for (const sha of missing) {
+      const snapshot = await reader(
+        omitUndefined({ url: revision.url, revision: sha, credential }),
+      );
+      if (snapshot.revision !== sha) throw new Error("revision_mismatch");
+      const teams = new Map<string, Set<string>>();
+      for (const story of parseContextSnapshot(
+        snapshot.files,
+        workspace.capabilities as Capability[],
+      ).artifacts) {
+        if (!story.authoritative || story.type !== "story" || !story.id)
+          continue;
+        const delivery = storyDeliverySchema.safeParse(
+          story.properties.delivery,
+        ).data;
+        if (delivery)
+          teams.set(
+            story.id,
+            new Set(delivery.assignees.map((ref) => ref.toLowerCase())),
+          );
+      }
+      snapshots.set(`${connection.sourceGeneration}:${sha}`, teams);
+    }
+    prepared = await db.transaction(prepare);
+  }
   if (!prepared) return;
 
   try {
@@ -6598,7 +6706,15 @@ export async function processContextIndex(
           })),
         );
       const completedAt = new Date();
-      if (current) await recordExternalDelivery(tx, data, run.id, jobId);
+      if (current)
+        await recordExternalDelivery(
+          tx,
+          data,
+          run.id,
+          jobId,
+          connection.sourceGeneration,
+          snapshots,
+        );
       if (current)
         await tx
           .update(contextIndexRuns)
