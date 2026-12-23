@@ -57,7 +57,7 @@ import {
 import { decideWorkspaceAction } from "@werkli/policy";
 import { fetchGitHubIssues, normalizeGitHubApiBase } from "./imports/github.js";
 import { fetchJiraIssues } from "./imports/jira.js";
-import { fetchGitLabIssues, normalizeGitLabApiBase } from "./imports/gitlab.js";
+import { fetchGitLabIssues, gitLabAccountApi } from "./imports/gitlab.js";
 import { mapExternalIssuesToContextBatch } from "./imports/mapper.js";
 import {
   StoryImportProviderError,
@@ -837,10 +837,9 @@ async function verifiedImportAccounts(
   const verified = new Map<number, string>();
   if (!ids.size || (row.provider !== "github" && row.provider !== "gitlab"))
     return verified;
-  const apiBase =
-    row.provider === "github"
-      ? normalizeGitHubApiBase
-      : (base?: string) => normalizeGitLabApiBase(base).apiBase;
+  const apiBase = { github: normalizeGitHubApiBase, gitlab: gitLabAccountApi }[
+    row.provider
+  ];
   const api = apiBase(row.sourceConfig.baseUrl);
   const query = db
     .select({

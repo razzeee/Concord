@@ -43,6 +43,10 @@ export function normalizeGitLabApiBase(baseUrl?: string): {
   return { apiBase: `${trimmed}/api/v4`, webBase: trimmed };
 }
 
+export function gitLabAccountApi(baseUrl?: string) {
+  return normalizeGitLabApiBase(baseUrl).apiBase;
+}
+
 export async function fetchGitLabIssues(
   input: GitLabImportInput,
   options: ProviderFetchOptions = {},
