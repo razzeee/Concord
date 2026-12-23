@@ -2021,7 +2021,12 @@ const deliveryActionSchema = z.enum([
   ...storyDeliverySchema.shape.status.options,
 ]);
 export const deliveryEventSchema = z.object({
-  cause: z.enum(["git", "coding", ...deliveryActionSchema.options]),
+  cause: z.enum([
+    "git",
+    "coding",
+    "linked-review",
+    ...deliveryActionSchema.options,
+  ]),
   actor: z.string().nullable(),
   at: z.string().datetime(),
   from: storyDeliverySchema.shape.status,

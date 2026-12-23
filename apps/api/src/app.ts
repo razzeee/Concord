@@ -3273,7 +3273,7 @@ export async function createApp(options: AppOptions) {
         );
       }
       const eventKind = webhookAdapter.classifyEvent(event, request.body);
-      await db.transaction(async (tx) => {
+      const received = await db.transaction(async (tx) => {
         const [delivery] = await tx
           .insert(gitForgeWebhookDeliveries)
           .values({
@@ -3296,7 +3296,18 @@ export async function createApp(options: AppOptions) {
           queue: "git-forge-webhook",
           payload: { connectionId: connection.id, deliveryId },
         });
+        return delivery;
       });
+      if (received) {
+        let review;
+        try {
+          review = webhookAdapter.implementationEvent(event, request.body);
+        } catch {
+          review = null;
+        }
+        if (review)
+          await platformExtensions.applyLinkedReview(connection, review, reply);
+      }
       return reply.code(202).send({ accepted: true });
     });
 

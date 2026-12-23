@@ -17040,6 +17040,14 @@
                           "state": {
                             "type": "string"
                           },
+                          "readiness": {
+                            "type": "string",
+                            "enum": [
+                              "ready",
+                              "draft",
+                              "unknown"
+                            ]
+                          },
                           "headRef": {
                             "type": "string"
                           },
@@ -74739,6 +74747,7 @@
                             "enum": [
                               "git",
                               "coding",
+                              "linked-review",
                               "start",
                               "reopen",
                               "not-started",

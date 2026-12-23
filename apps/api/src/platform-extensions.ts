@@ -475,6 +475,7 @@ import {
   GitForgePullRequestRejectedError,
   GitForgePreflightError,
   type GitForgePullRequestDetail,
+  type GitForgePullRequestEvent,
   type RepositorySnapshotReader,
   type RepositoryBatchPublisher,
   type RepositoryResolver,
@@ -518,7 +519,7 @@ import {
   storePendingWorkbenchAttachment,
   WorkbenchAttachmentError,
 } from "./workbench-attachments.js";
-import { DeliveryError, forgeDelivery } from "./delivery.js";
+import { DeliveryError, forgeDelivery, reviewTransition } from "./delivery.js";
 import { activeAssignees } from "./document-owners.js";
 import {
   createWorkspaceContextLookup,
@@ -1738,7 +1739,14 @@ export function registerPlatformExtensionRoutes(
       message: string;
       files: { path: string; content: string }[];
       removeSkills?: string[];
-      delivery?: z.infer<typeof deliveryProposalSchema>;
+      delivery?: z.infer<typeof deliveryProposalSchema> & {
+        review?: {
+          sourceTimestamp: string;
+          pullRequestUrl: string;
+          action: string;
+          pin: NonNullable<typeof codeReviews.$inferSelect.repositoryPin>;
+        };
+      };
     },
   ) {
     const publishBatch = options.skillPublisher;
@@ -1819,6 +1827,8 @@ export function registerPlatformExtensionRoutes(
           skills ? "skill_repository_changed" : "stale_base",
           `Workspace publication settings changed. Reload the ${subject} and retry.`,
         );
+      if (delivery?.review)
+        await lockReviewSource(tx, ctx.workspaceId, delivery.review.pin);
       const access = await repositoryWriteAccess(
         tx,
         ctx.user.id,
@@ -1884,7 +1894,9 @@ export function registerPlatformExtensionRoutes(
           : null;
       let published: { revision: string };
       try {
-        const author = werkliCommitAuthor(ctx.user.name);
+        const author = werkliCommitAuthor(
+          delivery?.review ? "Werkli" : ctx.user.name,
+        );
         published = await publishBatch({
           url,
           ref,
@@ -2048,7 +2060,7 @@ export function registerPlatformExtensionRoutes(
         if (delivery)
           await recordAudit(tx, {
             workspaceId: ctx.workspaceId,
-            actorId: ctx.user.id,
+            actorId: delivery.review ? null : ctx.user.id,
             action: "story.delivery",
             targetType: "story",
             targetId: delivery.storyId,
@@ -2057,6 +2069,7 @@ export function registerPlatformExtensionRoutes(
             metadata: {
               ...delivery.event,
               ...(delivery.threadId && { threadId: delivery.threadId }),
+              ...(delivery.review && { review: delivery.review }),
               at: now.toISOString(),
               revision: published.revision,
               connectionId: repo.id,
@@ -6861,6 +6874,7 @@ export function registerPlatformExtensionRoutes(
               title: pr.title,
               body: pr.body,
               state: pr.merged ? "merged" : pr.state,
+              readiness: pr.readiness ?? "unknown",
               headRef: pr.headRef,
               headSha: pr.headSha,
               baseRef: pr.baseRef,
@@ -6907,6 +6921,263 @@ export function registerPlatformExtensionRoutes(
     }
   }
 
+  async function linkedReviewStory(
+    workspaceId: string,
+    repository: NonNullable<Awaited<ReturnType<typeof deliveryRepository>>>,
+    request: GitForgePullRequestEvent["pullRequest"],
+  ) {
+    const [thread] = await db
+      .select({
+        path: interactiveThreads.storyPath,
+        userId: interactiveThreads.createdByUserId,
+      })
+      .from(interactiveThreads)
+      .where(
+        and(
+          eq(interactiveThreads.workspaceId, workspaceId),
+          threadReviewSource(repository),
+          eq(interactiveThreads.reviewHandoff, false),
+          eq(interactiveThreads.pullRequestNumber, request.number),
+          eq(interactiveThreads.pullRequestUrl, request.url),
+        ),
+      )
+      .orderBy(desc(interactiveThreads.updatedAt))
+      .limit(1);
+    if (thread?.path) return thread;
+    const [link] = await db
+      .select({
+        userId: auditEvents.actorId,
+        path: sql<string>`${auditEvents.metadata}->>'storyPath'`,
+      })
+      .from(auditEvents)
+      .where(
+        and(
+          eq(auditEvents.workspaceId, workspaceId),
+          eq(auditEvents.targetId, repository.id),
+          eq(auditEvents.action, "story.implementation_pr_opened"),
+          eq(
+            auditRepositoryGeneration(
+              repository.id,
+              repository.pin.sourceGeneration,
+            ),
+            String(repository.pin.sourceGeneration),
+          ),
+          sql`${auditEvents.metadata}->>'pullRequestUrl'=${request.url}`,
+        ),
+      )
+      .orderBy(desc(auditEvents.id))
+      .limit(1);
+    return link;
+  }
+
+  async function applyLinkedReview(
+    connection: typeof gitForgeConnections.$inferSelect,
+    event: GitForgePullRequestEvent,
+    reply: FastifyReply,
+  ) {
+    const { workspaceId } = connection;
+    const { pullRequest, sourceTimestamp, action } = event;
+    if (pullRequest.merged || connection.status !== "current") return;
+    const [source] = await db
+      .select({
+        connectionId: repositoryConnections.id,
+        sourceGeneration: repositoryConnections.sourceGeneration,
+      })
+      .from(repositoryConnections)
+      .where(
+        and(
+          eq(repositoryConnections.workspaceId, workspaceId),
+          eq(repositoryConnections.gitForgeConnectionId, connection.id),
+          eq(repositoryConnections.externalRepositoryId, event.repositoryId),
+          inArray(repositoryConnections.kind, [
+            "application",
+            "primary_application",
+          ]),
+          eq(repositoryConnections.status, "current"),
+          isNull(repositoryConnections.pendingUrl),
+          isNull(repositoryConnections.deletedAt),
+        ),
+      )
+      .limit(1);
+    if (!source) return;
+    const repository = await deliveryRepository(workspaceId, source);
+    if (!repository || repository.forge.id !== connection.id) return;
+    const link = await linkedReviewStory(workspaceId, repository, pullRequest);
+    if (!link?.path || !link.userId) return;
+    const access = await loadWorkspaceAccess(db, link.userId, workspaceId);
+    if (!access?.capabilities.includes("delivery") || !deliveryAction(access))
+      return;
+    const [user] = await db
+      .select({ id: users.id, name: users.name, email: users.email })
+      .from(users)
+      .where(and(eq(users.id, link.userId), isNull(users.deactivatedAt)));
+    if (!user) return;
+    const ctx = { workspaceId, user, access };
+    const row = await contextRepository(ctx);
+    const run = await latestContextRun(workspaceId);
+    if (
+      !run?.current ||
+      !row?.repo.url ||
+      row.repo.id !== run.connectionId ||
+      row.repo.currentRevision !== run.revision ||
+      row.repo.status !== "current" ||
+      row.repo.pendingUrl
+    )
+      return;
+    const [story] = await db
+      .select()
+      .from(indexedContextArtifacts)
+      .where(
+        and(
+          eq(indexedContextArtifacts.runId, run.id),
+          eq(indexedContextArtifacts.path, link.path),
+          eq(indexedContextArtifacts.type, "story"),
+          eq(indexedContextArtifacts.authoritative, true),
+          arrayContained(
+            indexedContextArtifacts.capabilities,
+            access.capabilities,
+          ),
+        ),
+      );
+    if (!story?.stableId) return;
+    const before = storyDeliverySchema.safeParse(
+      story.properties.delivery ?? { status: "not-started" },
+    ).data;
+    if (!before) return;
+    const evidence = await deliveryEvidence(workspaceId, access, story, run);
+    const current = evidence.requests.find(
+      (pr) =>
+        pr.connectionId === source.connectionId &&
+        pr.url === pullRequest.url &&
+        pr.number === pullRequest.number,
+    );
+    if (!current || current.state === "merged") return;
+    const scope = and(
+      eq(auditEvents.workspaceId, workspaceId),
+      eq(auditEvents.targetId, story.stableId),
+      sql`${auditEvents.metadata}->>'connectionId'=${run.connectionId}`,
+    );
+    const [decision] = await db
+      .select()
+      .from(auditEvents)
+      .where(
+        and(
+          scope,
+          eq(auditEvents.action, "story.delivery"),
+          sql`${auditEvents.metadata}->>'cause' <> 'linked-review'`,
+          sql`${auditEvents.metadata}->>'from' <> ${auditEvents.metadata}->>'to'`,
+        ),
+      )
+      .orderBy(desc(auditEvents.id))
+      .limit(1);
+    const [prior] = await db
+      .select()
+      .from(auditEvents)
+      .where(
+        and(
+          scope,
+          eq(auditEvents.action, "story.review_observed"),
+          sql`${auditEvents.metadata}->>'pullRequestUrl'=${pullRequest.url}`,
+          sql`${auditEvents.metadata}->>'repositoryId'=${source.connectionId}`,
+          sql`${auditEvents.metadata}->>'sourceGeneration'=${String(source.sourceGeneration)}`,
+        ),
+      )
+      .orderBy(desc(auditEvents.id))
+      .limit(1);
+    const at = Date.parse(sourceTimestamp);
+    const last = prior?.metadata;
+    if (last && at < Date.parse(String(last.sourceTimestamp))) return;
+    const unchanged =
+      last?.readiness === current.readiness && last.state === current.state;
+    const tied = last && at === Date.parse(String(last.sourceTimestamp));
+    if (tied && unchanged) return;
+    const transition = reviewTransition({
+      at,
+      action,
+      status: before.status,
+      previous: last ? String(last.state) : null,
+      manual:
+        decision?.createdAt.getTime() ??
+        (before.status === "done" ? run.createdAt.getTime() : null),
+      readinessChanged: !unchanged,
+    });
+    const uncertain =
+      transition === "verify" ||
+      !!tied ||
+      (evidence.status !== "in-review" && evidence.incomplete) ||
+      current.headSha !== pullRequest.head.revision ||
+      current.state !== pullRequest.state ||
+      Date.parse(current.updatedAt) !== at;
+    const target =
+      evidence.status === "in-review" ? "in-review" : "in-progress";
+    const review = {
+      sourceTimestamp,
+      pullRequestUrl: pullRequest.url,
+      action,
+      pin: repository.pin,
+    };
+    if (!uncertain && transition === "apply" && target !== before.status) {
+      const { repo, mode } = row;
+      const url = row.repo.url;
+      const auth = repositoryAuth(repo);
+      const ref = repo.ref || repo.defaultBranch || "main";
+      const snapshot = await options.repositorySnapshotReader?.({
+        url,
+        revision: run.revision,
+        ...auth,
+      });
+      const file = snapshot?.files.find((item) => item.path === story.path);
+      if (!file || snapshot?.revision !== run.revision) return;
+      await publishContextBatch(ctx, reply, repo, {
+        subject: "stories",
+        mode,
+        url,
+        ref,
+        auth,
+        revision: run.revision,
+        message: `Set Story delivery to ${target}`,
+        files: [
+          {
+            path: story.path,
+            content: renderStoryDelivery(file.content, target),
+          },
+        ],
+        delivery: {
+          storyId: story.stableId,
+          proposal: { status: target, assignees: before.assignees },
+          review,
+          event: {
+            cause: "linked-review",
+            actor: "Linked review",
+            from: before.status,
+            to: target,
+            added: [],
+            removed: [],
+          },
+        },
+      });
+    }
+    await db.insert(auditEvents).values({
+      workspaceId,
+      actorId: null,
+      action: "story.review_observed",
+      targetType: "story",
+      targetId: story.stableId,
+      requestId: reply.request.id,
+      outcome: "succeeded",
+      metadata: {
+        connectionId: run.connectionId,
+        repositoryId: source.connectionId,
+        sourceGeneration: source.sourceGeneration,
+        pullRequestUrl: pullRequest.url,
+        sourceTimestamp,
+        state: current.state,
+        readiness: current.readiness,
+        uncertain,
+      },
+    });
+  }
+
   async function storyDelivery(
     workspaceId: string,
     access: WorkspaceAccess,
@@ -6915,11 +7186,34 @@ export function registerPlatformExtensionRoutes(
   ) {
     const { properties } = story;
     const delivery = storyDeliverySchema.safeParse(properties.delivery).data;
-    if (delivery)
+    if (delivery) {
+      const [observation] =
+        run.current &&
+        story.stableId &&
+        access.capabilities.includes("delivery")
+          ? await db
+              .select({ metadata: auditEvents.metadata })
+              .from(auditEvents)
+              .where(
+                and(
+                  eq(auditEvents.workspaceId, workspaceId),
+                  eq(auditEvents.targetId, story.stableId),
+                  inArray(auditEvents.action, [
+                    "story.review_observed",
+                    "story.delivery",
+                  ]),
+                  sql`${auditEvents.metadata}->>'connectionId'=${run.connectionId}`,
+                ),
+              )
+              .orderBy(desc(auditEvents.id))
+              .limit(1)
+          : [];
       return {
         status: delivery.status,
         assignees: await activeAssignees(db, workspaceId, delivery.assignees),
+        ...(observation?.metadata.uncertain === true && { uncertain: true }),
       };
+    }
     if (!run.current || properties.delivery !== undefined)
       return { status: "not-started" as const, assignees: [], uncertain: true };
     const { status, assignees, uncertain } = await deliveryEvidence(
@@ -7009,9 +7303,11 @@ export function registerPlatformExtensionRoutes(
       ),
     );
     let uncertain = active.some((thread) => !thread.storyRevision);
+    let incomplete = false;
     let started = active.length > 0;
     let verified = false;
     let open = false;
+    const requests = [];
     const mergedThreads = new Set<string>();
     for (const result of sources) {
       if (
@@ -7019,6 +7315,7 @@ export function registerPlatformExtensionRoutes(
         result.value.delivery?.unavailable ||
         !result.value.repositoryFullName
       ) {
+        incomplete = true;
         uncertain = true;
         continue;
       }
@@ -7033,6 +7330,7 @@ export function registerPlatformExtensionRoutes(
           continue;
         started = true;
         if (!pr.storyRevision) uncertain = true;
+        else requests.push({ ...pr, connectionId: source.connectionId });
         if (pr.state === "open") open = true;
         if (pr.state !== "merged") continue;
         const receipt = pr.mergeReceipt;
@@ -7065,11 +7363,17 @@ export function registerPlatformExtensionRoutes(
       !uncertain &&
       active.every((thread) => mergedThreads.has(thread.id));
     return {
-      status: done
-        ? ("done" as const)
-        : started
-          ? ("in-progress" as const)
-          : ("not-started" as const),
+      requests,
+      incomplete,
+      status: requests.some(
+        (pr) => pr.state === "open" && pr.readiness === "ready",
+      )
+        ? ("in-review" as const)
+        : done
+          ? ("done" as const)
+          : started
+            ? ("in-progress" as const)
+            : ("not-started" as const),
       openWork: open || active.some((thread) => !mergedThreads.has(thread.id)),
       assignees: [] as string[],
       uncertain: uncertain || undefined,
@@ -17531,7 +17835,7 @@ export function registerPlatformExtensionRoutes(
     properties: Parameters<typeof sql.join>[0][number],
     markdown: Parameters<typeof sql.join>[0][number],
   ) {
-    return sql<string>`encode(sha256(convert_to(jsonb_build_array(${properties}, ${markdown})::text, 'UTF8')), 'hex')`;
+    return sql<string>`encode(sha256(convert_to(jsonb_build_array(${properties} - 'delivery' - 'owners' - 'status', ${markdown})::text, 'UTF8')), 'hex')`;
   }
 
   async function latestContextRun(workspaceId: string) {
@@ -19780,6 +20084,7 @@ export function registerPlatformExtensionRoutes(
     notifyThreadUpdated,
     storyDelivery,
     deliveryReview,
+    applyLinkedReview,
   };
 }
 import { readPage } from "./workbench-text.js";

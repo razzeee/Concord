@@ -2,6 +2,7 @@ import type {
   CommitStatus,
   GitForgeErrorCode as ContractGitForgeErrorCode,
   GitForgeProviderType,
+  ReviewReadiness,
 } from "@werkli/contracts";
 
 export type { GitForgeProviderType };
@@ -105,7 +106,12 @@ export interface GitForgePullRequest {
   mergeRevision: string | null;
 }
 
+export function reviewReadiness(draft: unknown): ReviewReadiness {
+  return draft === true ? "draft" : draft === false ? "ready" : "unknown";
+}
+
 export interface GitForgePullRequestDetail {
+  readiness?: ReviewReadiness;
   number: number;
   mergeBlockReason?: string;
   title: string;
@@ -471,6 +477,10 @@ export interface GitForgeWebhookAdapter {
   normalizePushEvent(payload: unknown): GitForgePushEvent;
   normalizeBranchEvent(payload: unknown, deleted: boolean): GitForgePushEvent;
   normalizePullRequestEvent(payload: unknown): GitForgePullRequestEvent;
+  implementationEvent(
+    rawEvent: string,
+    payload: unknown,
+  ): GitForgePullRequestEvent | null;
   normalizePullRequestReviewEvent(
     payload: unknown,
     rawEvent: string,

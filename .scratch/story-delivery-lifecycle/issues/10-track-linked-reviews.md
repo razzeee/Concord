@@ -8,9 +8,9 @@
 
 **Classification:** local-acceptance
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] Distinguish ready, draft and unknown readiness through existing forge providers and contracts. Use current Story links and revision checks. Ignore unrelated and stale work.
-- [ ] Show In review if any current request is ready. Draft or unknown readiness alone signals In progress. Closing the last request without merging returns work to In progress.
-- [ ] A new or genuinely reopened request reopens completed work according to readiness. Refreshes, duplicates and delayed events cannot undo later manual decisions. Surface uncertain ordering for verification.
-- [ ] Verify event sequences for each supported provider with controlled responses. Check accepted or pending changes, delivery history and visible status, including manual review without a request.
+- [x] Distinguish ready, draft and unknown readiness through existing forge providers and contracts. Use current Story links and revision checks. Ignore unrelated and stale work.
+- [x] Show In review if any current request is ready. Draft or unknown readiness alone signals In progress. Closing the last request without merging returns work to In progress.
+- [x] A new or genuinely reopened request reopens completed work according to readiness. Refreshes, duplicates and delayed events cannot undo later manual decisions. Surface uncertain ordering for verification.
+- [x] Verify event sequences for each supported provider with controlled responses. Check accepted or pending changes, delivery history and visible status, including manual review without a request.

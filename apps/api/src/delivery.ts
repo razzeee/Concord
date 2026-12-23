@@ -1,9 +1,40 @@
-import { repositoryFullNameSchema, type CommitStatus } from "@werkli/contracts";
+import {
+  repositoryFullNameSchema,
+  type CommitStatus,
+  type storyDeliverySchema,
+} from "@werkli/contracts";
 import {
   createGitForgeProvider,
   GitForgeRequestError,
   parseGitForgeType,
+  type GitForgePullRequestEvent,
 } from "@werkli/git";
+
+export function reviewTransition({
+  action,
+  status,
+  previous,
+  at,
+  manual,
+  readinessChanged,
+}: {
+  action: GitForgePullRequestEvent["action"];
+  status: ReturnType<typeof storyDeliverySchema.parse>["status"];
+  previous: string | null;
+  at: number;
+  manual: number | null;
+  readinessChanged: boolean;
+}) {
+  if (manual !== null && at < manual) return "ignore";
+  if (!Number.isFinite(at) || at === manual) return "verify";
+  if (action === "opened") return previous === null ? "apply" : "ignore";
+  if (action === "reopened") return previous === "open" ? "ignore" : "apply";
+  if (status === "done") return "ignore";
+  if (action === "closed") return previous === "closed" ? "ignore" : "apply";
+  if (previous === "closed") return "verify";
+  if (!previous && manual !== null) return "verify";
+  return readinessChanged ? "apply" : "ignore";
+}
 
 export class DeliveryError extends Error {
   constructor(

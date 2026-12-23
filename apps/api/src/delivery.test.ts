@@ -1,5 +1,35 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { forgeDelivery, forgejoDelivery } from "./delivery.js";
+import {
+  forgeDelivery,
+  forgejoDelivery,
+  reviewTransition,
+} from "./delivery.js";
+
+test.each([
+  ["opened", "done", null, 10, 5, "apply"],
+  ["reopened", "done", "closed", 10, 5, "apply"],
+  ["reopened", "done", "open", 10, 5, "ignore"],
+  ["synchronized", "done", "open", 10, 5, "ignore"],
+  ["closed", "done", "open", 10, 5, "ignore"],
+  ["reopened", "done", "closed", 5, 10, "ignore"],
+  ["opened", "done", null, 5, 5, "verify"],
+  ["synchronized", "in-progress", "open", 10, 5, "apply"],
+  ["closed", "in-review", "open", 10, 5, "apply"],
+] as const)(
+  "%s after %s with prior state %s at %i vs %i",
+  (action, status, previous, at, manual, expected) => {
+    expect(
+      reviewTransition({
+        action,
+        status,
+        previous,
+        at,
+        manual,
+        readinessChanged: true,
+      }),
+    ).toBe(expected);
+  },
+);
 
 const head = "b".repeat(40);
 const forge = forgejoDelivery(
