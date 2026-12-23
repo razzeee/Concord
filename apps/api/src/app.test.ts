@@ -14553,7 +14553,7 @@ Merged in 2024. Tracker: completed.
     expect(result.statusCode, result.body).toBe(200);
   }, 60000);
 
-  test.each(["close", "retry", "draft"])(
+  test.each(["close", "retry", "draft", "offline", "stale"])(
     "a partial merge waits for the other request: %s",
     async (action) => {
       const {
@@ -14637,6 +14637,27 @@ Merged in 2024. Tracker: completed.
         mergeOutcome: "open-work",
       });
       other.state = "closed";
+      if (action === "offline" || action === "stale") {
+        let failed = false;
+        mock.mockImplementation(async (input) => {
+          if (!String(input).endsWith("/pulls/3"))
+            return Response.json([pr, other]);
+          if (failed) return Response.json(pr);
+          failed = true;
+          if (action === "offline") throw new Error("offline");
+          return Response.json({
+            ...pr,
+            head: { ...pr.head, sha: "c".repeat(40) },
+          });
+        });
+        await send("closed", 65, other, undefined, 503);
+        expect(repositoryFiles[0]!.content).not.toContain("status: done");
+        await vi.waitFor(
+          () => expect(repositoryFiles[0]!.content).toContain("status: done"),
+          { timeout: 15000 },
+        );
+        return;
+      }
       if (action === "close") {
         await send("closed", 65, other);
         expect(repositoryFiles[0]!.content).toContain("status: done");
@@ -14736,6 +14757,35 @@ Merged in 2024. Tracker: completed.
       );
       expect(writes()).toBe(3);
       expect(repositoryFiles[0]!.content).toContain("status: done");
+    },
+    60000,
+  );
+
+  test.each(["timestamp", "head", "state"])(
+    "signed readiness recovers after listing lag: %s",
+    async (lag) => {
+      const { pr, send, ready, mock, read, index, writes } =
+        await linkedReviewFixture("github", true);
+      mock.mockImplementationOnce(async () =>
+        Response.json([
+          {
+            ...pr,
+            ...(lag === "timestamp" && { updated_at: pr.created_at }),
+            ...(lag === "head" && {
+              head: { ...pr.head, sha: "c".repeat(40) },
+            }),
+            ...(lag === "state" && { state: "closed" }),
+          },
+        ]),
+      );
+      await send(ready, 3, pr, undefined, 503);
+      expect((await read()).delivery.uncertain).toBe(true);
+      await vi.waitFor(() => expect(writes()).toBe(2), { timeout: 15000 });
+      await index(head, "", true);
+      expect((await read()).delivery.uncertain).toBeUndefined();
+      expect((await read()).delivery.status).toBe("in-review");
+      await send("closed", 2);
+      expect(writes()).toBe(2);
     },
     60000,
   );
@@ -15369,6 +15419,8 @@ Merged in 2024. Tracker: completed.
         "in-progress",
       );
       if (scenario === "scope") {
+        await index("b".repeat(40), "werkli_version: 1\nrelationships: []");
+        expect((await read()).delivery.status).toBe("in-progress");
         await index("c".repeat(40), "", false, "Refunded");
         expect((await read()).delivery).toMatchObject({
           scopeChanged: true,

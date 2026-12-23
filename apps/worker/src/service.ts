@@ -180,6 +180,7 @@ import {
   workspaceProvisioning,
   workspaceImports,
   workspaces,
+  storyScopeProperties,
   workspaceAvailable,
 } from "@werkli/database";
 import {
@@ -6274,7 +6275,7 @@ async function recordExternalDelivery(
           select from context_index_runs r join indexed_context_artifacts a on a.run_id=r.id
           where r.connection_id=${data.connectionId} and r.revision=t.story_revision and r.status='completed'
             and a.path=s.path and a.stable_id=s.stable_id and a.markdown=s.markdown
-            and a.properties - array['delivery','status','owners'] = s.properties - array['delivery','status','owners']))`);
+            and ${storyScopeProperties(sql`a.properties`)} = ${storyScopeProperties(sql`s.properties`)}))`);
     for (const row of active.rows) ongoing.set(row.story, "in-progress");
     const observations = await tx.execute<{
       story: string;

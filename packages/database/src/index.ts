@@ -3,6 +3,10 @@ import { Pool } from "pg";
 import * as schema from "./schema.js";
 import { and, isNull, sql, type SQLWrapper } from "drizzle-orm";
 
+export function storyScopeProperties(properties: SQLWrapper) {
+  return sql`((jsonb_build_object('werkli_version', 1, 'relationships', '[]'::jsonb) || ${properties}) - array['delivery','status','owners'])`;
+}
+
 export function workspaceAvailable(id: SQLWrapper) {
   return sql`not exists (select from blocked_workspaces b where b.workspace_id=${id})`;
 }

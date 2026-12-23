@@ -344,6 +344,7 @@ import {
   workspaceSchedules,
   workspaceScheduleRuns,
   workspaces,
+  storyScopeProperties,
   workspaceAvailable,
   webSearchSettings,
   loadEnabledAgentProfiles,
@@ -7934,13 +7935,12 @@ export function registerPlatformExtensionRoutes(
       manual,
       readinessChanged: !unchanged,
     });
-    const uncertain =
-      transition === "verify" ||
-      !!tied ||
+    const mismatch =
       (evidence.status !== "in-review" && evidence.incomplete) ||
       current.headSha !== event.pullRequest.head.revision ||
       current.state !== pullRequest.state ||
       Date.parse(current.updatedAt) !== at;
+    const uncertain = transition === "verify" || !!tied || mismatch;
     if (!uncertain && manual !== null && at < manual) return "unchanged";
     if (
       !uncertain &&
@@ -7969,11 +7969,14 @@ export function registerPlatformExtensionRoutes(
           .catch(() => null);
         if (
           !detail?.merged ||
+          detail.number !== merged.number ||
           detail.url !== merged.url ||
           detail.headSha !== merged.headSha ||
+          !detail.mergedAt ||
+          Date.parse(detail.mergedAt) !== Date.parse(merged.mergedAt!) ||
           detail.mergeRevision !== merged.mergeSha
         )
-          return "unchanged";
+          return "write_failed";
         return (await recordMerge(ctx, requestId, origin, detail, "host"))
           .storyOutcome;
       }
@@ -8006,6 +8009,13 @@ export function registerPlatformExtensionRoutes(
         uncertain,
       },
     });
+    if (
+      mismatch &&
+      !tied &&
+      (manual === null || at > manual) &&
+      !(Date.parse(current.updatedAt) > at)
+    )
+      return "write_failed";
     return "unchanged";
   }
 
@@ -18943,11 +18953,11 @@ export function registerPlatformExtensionRoutes(
         runId: indexedContextArtifacts.runId,
         path: indexedContextArtifacts.path,
         scope: storyFingerprint(
-          sql`(jsonb_build_object('werkli_version', 1, 'relationships', '[]'::jsonb) || ${indexedContextArtifacts.properties})`,
+          storyScopeProperties(indexedContextArtifacts.properties),
           indexedContextArtifacts.markdown,
         ),
         fingerprint: storyFingerprint(
-          indexedContextArtifacts.properties,
+          sql`${indexedContextArtifacts.properties} - 'delivery' - 'owners' - 'status'`,
           indexedContextArtifacts.markdown,
         ),
       })
@@ -18987,7 +18997,7 @@ export function registerPlatformExtensionRoutes(
     properties: Parameters<typeof sql.join>[0][number],
     markdown: Parameters<typeof sql.join>[0][number],
   ) {
-    return sql<string>`encode(sha256(convert_to(jsonb_build_array(${properties} - 'delivery' - 'owners' - 'status', ${markdown})::text, 'UTF8')), 'hex')`;
+    return sql<string>`encode(sha256(convert_to(jsonb_build_array(${properties}, ${markdown})::text, 'UTF8')), 'hex')`;
   }
 
   async function latestContextRun(workspaceId: string) {
