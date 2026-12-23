@@ -14741,7 +14741,8 @@ Merged in 2024. Tracker: completed.
   );
 
   test("retrying the same review delivery after a failed push applies it once", async () => {
-    const { send, pr, accepted, writes } = await linkedReviewFixture("github");
+    const { send, pr, read, index, writes } =
+      await linkedReviewFixture("github");
     const id = crypto.randomUUID();
     const publish = publishStory;
     publishStory = async () => {
@@ -14755,8 +14756,16 @@ Merged in 2024. Tracker: completed.
     publishStory = publish;
     await send("closed", 3, pr, id);
     await send("closed", 3, pr, id);
-    await accepted("in-progress");
     expect(writes()).toBe(3);
+    await index(head, "", true);
+    const detail = await read();
+    expect(detail.delivery.status).toBe("in-progress");
+    expect(detail.deliveryHistory).toMatchObject([
+      { cause: "linked-review", to: "in-progress" },
+      { mergeOutcome: "write-failed" },
+      { cause: "linked-review", to: "in-review" },
+      { cause: "linked-review", to: "in-progress" },
+    ]);
   }, 60000);
 
   test("concurrent merge deliveries share one available pool connection", async () => {
@@ -16440,16 +16449,14 @@ Merged in 2024. Tracker: completed.
         await database.db
           .insert(workspaceMemberships)
           .values({ workspaceId, userId: peer!.id, roles: ["engineer"] });
-        await database.db
-          .insert(federationHandles)
-          .values({
-            handle: "sam",
-            userId: peer!.id,
-            personalActorId: crypto.randomUUID(),
-            origin: "https://team.example",
-            enabled: false,
-            signingKeyEncrypted: "",
-          });
+        await database.db.insert(federationHandles).values({
+          handle: "sam",
+          userId: peer!.id,
+          personalActorId: crypto.randomUUID(),
+          origin: "https://team.example",
+          enabled: false,
+          signingKeyEncrypted: "",
+        });
       }
       const departing = action === "reconcile";
       const nextStatus = action === "start" ? "in-progress" : "not-started";

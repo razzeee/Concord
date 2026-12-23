@@ -3374,23 +3374,6 @@ export async function createApp(options: AppOptions) {
           app.log.warn("Linked review update failed"),
         );
     }
-    let recovering: Promise<void> | undefined;
-    let timer: NodeJS.Timeout;
-    app.addHook("onReady", async () => {
-      timer = setInterval(() => {
-        recovering ??= recoverReviews()
-          .catch(() => app.log.warn("Could not load pending reviews"))
-          .finally(() => {
-            recovering = undefined;
-          });
-      }, 2000).unref();
-    });
-    app.addHook("onClose", async () => {
-      clearInterval(timer);
-      await recovering;
-      await pool.end();
-    });
-
     app.post("/api/webhooks/git-forge/:webhookId", async (request, reply) => {
       const { webhookId } = request.params as { webhookId: string };
       if (!idSchema.safeParse(webhookId).success)
@@ -17011,6 +16994,28 @@ export async function createApp(options: AppOptions) {
       );
     });
 
+    let recovering: Promise<void> | undefined;
+    let timer: NodeJS.Timeout;
+    app.addHook("onReady", async () => {
+      timer = setInterval(() => {
+        recovering ??= withRepositoryVerification(
+          {
+            encryptionKey: options.repositoryEncryptionKey,
+            provider: gitForgeProviderFactory,
+          },
+          recoverReviews,
+        )
+          .catch(() => app.log.warn("Could not load pending reviews"))
+          .finally(() => {
+            recovering = undefined;
+          });
+      }, 2000).unref();
+    });
+    app.addHook("onClose", async () => {
+      clearInterval(timer);
+      await recovering;
+      await pool.end();
+    });
     if ("registrationMode" in options) {
       app.addHook("onReady", async () => {
         try {
