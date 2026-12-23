@@ -12763,6 +12763,7 @@ function ProductStories({
           {moves.feedback}
           {board && stories.data ? (
             <StoryBoard
+              key={workspaceId}
               move={canManageDelivery(workspace) ? moves.submit : undefined}
               priority={priority}
               stories={visibleStories}

@@ -83,10 +83,22 @@ export function StoryBoard<T extends Story>({
   const [over, setOver] = useState<Status>();
   const [choice, setChoice] = useState<{
     story: T;
+    move: NonNullable<typeof move>;
     target: Status;
     destination?: Destination;
     cards: T[];
   }>();
+  function canMove(source: T) {
+    const current = stories.find((story) => story.path === source.path);
+    return (
+      !!move &&
+      !!current?.delivery &&
+      !current.delivery.pending &&
+      !current.delivery.uncertain
+    );
+  }
+  const dragMove =
+    dragging && canMove(dragging.story) ? dragging.move : undefined;
   const destinations =
     choice?.cards
       .filter(
@@ -139,6 +151,7 @@ export function StoryBoard<T extends Story>({
                 onChange={(event) =>
                   setChoice({
                     story: choice.story,
+                    move: choice.move,
                     cards: choice.cards,
                     target: storyDeliverySchema.shape.status.parse(
                       event.currentTarget.value,
@@ -167,6 +180,7 @@ export function StoryBoard<T extends Story>({
                     destinations[event.currentTarget.selectedIndex - 1];
                   setChoice({
                     story,
+                    move: choice.move,
                     cards,
                     target,
                     ...(destination && { destination }),
@@ -190,9 +204,9 @@ export function StoryBoard<T extends Story>({
                 Cancel
               </Button>
               <Button
-                disabled={!move}
+                disabled={!canMove(choice.story)}
                 onClick={() => {
-                  move?.(choice.story, choice.target, choice.destination);
+                  choice.move(choice.story, choice.target, choice.destination);
                   setChoice(undefined);
                 }}
               >
@@ -254,8 +268,8 @@ export function StoryBoard<T extends Story>({
               aria-label={deliveryLabels[status]}
               onDragOver={(event) => {
                 if (
-                  !dragging?.move ||
-                  !move ||
+                  !dragging ||
+                  !dragMove ||
                   dragging.story.delivery?.status === status
                 )
                   return;
@@ -272,7 +286,7 @@ export function StoryBoard<T extends Story>({
                   setOver(undefined);
               }}
               onDrop={(event) => {
-                if (!dragging?.move || !move) return;
+                if (!dragging || !dragMove) return;
                 event.preventDefault();
                 const items =
                   event.currentTarget.querySelectorAll(":scope > ul > li");
@@ -280,7 +294,7 @@ export function StoryBoard<T extends Story>({
                   const bounds = items[i]?.getBoundingClientRect();
                   return bounds && event.clientY >= bounds.bottom;
                 });
-                dragging.move(
+                dragMove(
                   dragging.story,
                   status,
                   previous ? { anchor: previous, side: "after" } : undefined,
@@ -314,11 +328,11 @@ export function StoryBoard<T extends Story>({
                   const reorder = priority.drag(
                     story,
                     dragging?.story,
-                    dragging?.move &&
-                      move &&
+                    dragging &&
+                      dragMove &&
                       dragging.story.delivery?.status !== status
                       ? (side) => {
-                          dragging.move?.(dragging.story, status, {
+                          dragMove(dragging.story, status, {
                             anchor: story,
                             side,
                           });
@@ -367,6 +381,7 @@ export function StoryBoard<T extends Story>({
                           onSelect={() =>
                             setChoice({
                               story,
+                              move,
                               target: statuses.find(
                                 (target) => target !== status,
                               )!,

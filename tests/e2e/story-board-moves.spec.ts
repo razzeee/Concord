@@ -161,6 +161,13 @@ async function boards(page: Page, browser: Browser) {
             (item) => item.path === url.searchParams.get("path"),
           );
           const responses: Record<string, unknown> = {
+            [`${base}/drafts`]: { drafts: [] },
+            [`${base}/analysis-sessions`]: { sessions: [] },
+            [`${base}/pull-requests`]: { pullRequests: [] },
+            [`${base}/stories/story-0/browser-checks`]: {
+              criteria: [],
+              attempts: [],
+            },
             "/api/session": {
               user: { id: actor, name: actor, email: `${actor}@example.test` },
             },
@@ -208,6 +215,11 @@ async function boards(page: Page, browser: Browser) {
             },
             [`${base}/artifact`]: story && {
               ...current,
+              backlinks: [],
+              incomingRelationships: [],
+              outgoingRelationships: [],
+              historical: false,
+              sourceRevision: revision(),
               artifact: story,
               delivery: story.delivery,
               deliveryHistory: history.has(story.path)
@@ -267,7 +279,28 @@ async function boards(page: Page, browser: Browser) {
       position: refund.priority.position,
     });
   }
-  return { peer, column, menu, move, refund, receipts, state, acceptReview };
+  function editCriteria() {
+    version++;
+    refund.markdown = "Payments with a receipt";
+    history.set(refund.path, {
+      actor: "Ada",
+      revision: revision(),
+      before: refund.delivery,
+      position: refund.priority.position,
+    });
+  }
+  return {
+    peer,
+    column,
+    menu,
+    move,
+    refund,
+    receipts,
+    state,
+    acceptReview,
+    editCriteria,
+    revision,
+  };
 }
 
 test("only the original editor can undo duplicate pending moves without reloading", async ({
@@ -320,6 +353,81 @@ test("Board sends Story searches to the server with delivery enabled", async ({
   });
   await peer.close();
 });
+
+test("Choose position disables Move when a review becomes pending", async ({
+  page,
+  browser,
+}) => {
+  const { peer, menu, move, refund, state } = await boards(page, browser);
+  await menu(page, refund.title).click();
+  await page.getByRole("menuitem", { name: "Choose position" }).click();
+  const submit = page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Move", exact: true });
+  await expect(submit).toBeEnabled();
+  state.review = true;
+  await menu(peer, refund.title).click();
+  await move(peer, "In review").click();
+  await expect(submit).toBeDisabled();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await peer.close();
+});
+
+for (const entry of ["Choose position", "Drop", "Confirm Done"]) {
+  test(`${entry} cannot complete criteria changed during polling`, async ({
+    page,
+    browser,
+  }) => {
+    const { peer, menu, refund, revision, editCriteria, column, move } =
+      await boards(page, browser);
+    const original = revision();
+    const dragging = entry === "Drop";
+    const transfer = await page.evaluateHandle(() => new DataTransfer());
+    if (dragging) {
+      await column(page, "Not started")
+        .getByRole("listitem")
+        .filter({ hasText: refund.title })
+        .dispatchEvent("dragstart", { dataTransfer: transfer });
+    } else {
+      await menu(page, refund.title).click();
+      if (entry === "Confirm Done") await move(page, "Done").click();
+      else
+        await page.getByRole("menuitem", { name: "Choose position" }).click();
+    }
+    const dialog = page.getByRole("dialog");
+    if (!dragging) await expect(dialog).toBeVisible();
+    const poll = page.waitForResponse(
+      (r) =>
+        r.url().includes("/artifacts?") && r.url().includes("storyWork=true"),
+    );
+    editCriteria();
+    await peer.getByRole("link", { name: refund.title, exact: true }).click();
+    await expect(
+      peer.getByText(refund.markdown, { exact: true }),
+    ).toBeVisible();
+    await poll;
+    const submitted = page.waitForRequest((req) =>
+      req.url().endsWith("/stories/delivery"),
+    );
+    if (dragging)
+      await column(page, "Done").dispatchEvent("drop", {
+        dataTransfer: transfer,
+      });
+    else if (entry === "Confirm Done")
+      await dialog.getByRole("button", { name: "Mark Done anyway" }).click();
+    else {
+      await dialog.getByLabel("Column", { exact: true }).selectOption("done");
+      await dialog.getByLabel("Position").selectOption("");
+      await dialog.getByRole("button", { name: "Move", exact: true }).click();
+    }
+    expect((await submitted).postDataJSON().baseRevision).toBe(original);
+    await expect(
+      page.getByText("Not started. Last change by Ada."),
+    ).toBeVisible();
+    expect(refund.delivery.status).toBe("not-started");
+    await peer.close();
+  });
+}
 
 test("report an accepted status when the chosen neighbor moved", async ({
   page,

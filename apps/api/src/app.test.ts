@@ -20359,6 +20359,36 @@ Merged in 2024. Tracker: completed.
     60000,
   );
 
+  test("a Board completion cannot confirm new criteria using an older placement", async () => {
+    const { index, headers, path, base, read } = await deliveryFixture();
+    const delivery = "delivery: {status: in-progress}";
+    await index(pinnedRevision, delivery);
+    const priority = async () =>
+      (
+        await app.inject({
+          headers,
+          url: `${base}/artifacts?type=story&storyWork=true`,
+        })
+      ).json().artifacts[0].priority.version;
+    const version = await priority();
+    await index("c".repeat(40), delivery, false, "Refunded");
+    expect(await priority()).toBe(version);
+    const result = await app.inject({
+      method: "POST",
+      headers: { origin, cookie: await signIn() },
+      url: `${base}/stories/delivery`,
+      payload: {
+        path,
+        action: "done",
+        baseRevision: pinnedRevision,
+        placement: { version },
+        confirmOpenWork: true,
+      },
+    });
+    expect(result.statusCode, result.body).toBe(409);
+    expect((await read()).delivery.status).toBe("in-progress");
+  }, 60000);
+
   test("an assignment cannot hide a scope change carried into Done", async () => {
     const { read, index, headers, base, path } = await deliveryFixture();
     await index(pinnedRevision, "delivery: {status: done}");
