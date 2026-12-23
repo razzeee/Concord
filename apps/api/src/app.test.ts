@@ -15176,16 +15176,14 @@ Merged in 2024. Tracker: completed.
     await database.db
       .insert(workspaceMemberships)
       .values({ workspaceId, userId, roles: ["viewer"] });
-    await database.db
-      .insert(federationHandles)
-      .values({
-        handle: "sam",
-        userId,
-        personalActorId: crypto.randomUUID(),
-        origin: "https://team.example",
-        enabled: false,
-        signingKeyEncrypted: "",
-      });
+    await database.db.insert(federationHandles).values({
+      handle: "sam",
+      userId,
+      personalActorId: crypto.randomUUID(),
+      origin: "https://team.example",
+      enabled: false,
+      signingKeyEncrypted: "",
+    });
     await index(
       pinnedRevision,
       `delivery: {status: in-review, assignees: ["@sam@team.example"]}`,

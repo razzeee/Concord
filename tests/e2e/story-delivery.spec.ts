@@ -549,11 +549,7 @@ async function trackWork(
     ]) {
       review!.state = state;
       for (const client of [page, reader]) {
-        if (
-          state === "conflict" ||
-          state === "changes-requested" ||
-          state === "closed"
-        )
+        if (state === "conflict" || state === "changes-requested")
           await client.getByRole("button", { name: "Refresh review" }).click();
         else await client.reload();
         await expect(
