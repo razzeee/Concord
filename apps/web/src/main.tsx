@@ -181,6 +181,7 @@ import {
   type DeliveryUndoConfirmation,
   useDeliveryUndo,
   useBoardMoves,
+  type DeliveryNotices,
   useDeliveryCache,
 } from "@/components/board-moves";
 import { useStoryPriority } from "@/components/story-priority";
@@ -4647,6 +4648,7 @@ function canUndo(workspaceId: string) {
 }
 
 function DeliveryUndoProvider({ children }: { children: React.ReactNode }) {
+  const [notices] = useState<DeliveryNotices>(() => new Map());
   const [request, setRequest] = useState<DeliveryUndoConfirmation | null>(null);
   useEffect(
     () =>
@@ -4660,7 +4662,9 @@ function DeliveryUndoProvider({ children }: { children: React.ReactNode }) {
     [],
   );
   return (
-    <DeliveryUndoContext.Provider value={{ canUndo, prompt: setRequest }}>
+    <DeliveryUndoContext.Provider
+      value={{ canUndo, prompt: setRequest, notices }}
+    >
       {children}
       <ConfirmDialog
         open={!!request}
@@ -4712,6 +4716,16 @@ function StoryDelivery({
     },
   });
   const confirmation = useDeliveryUndo(workspaceId);
+  const noticeId = `delivery-${workspaceId}-${path}`;
+  useEffect(() => {
+    if (
+      detail.reviewedPlacement &&
+      detail.sourceStatus === "current" &&
+      detail.indexStatus === "current" &&
+      !detail.deliveryReview
+    )
+      confirmation.observe(noticeId, detail.reviewedPlacement);
+  }, [confirmation, noticeId, detail]);
   const undo = werkli.usePostApiWorkspacesWorkspaceIdStoriesDelivery({
     mutation: {
       onSettled: () => invalidate(path),
@@ -4771,33 +4785,43 @@ function StoryDelivery({
           revision === data.baseRevision
         )
           return;
-        const notice = toast({
-          id: `delivery-${workspaceId}-${path}`,
-          title:
-            data.action === "assign"
-              ? "Assignees updated"
-              : "Delivery status updated",
-          description: detail.artifact.title,
-          duration: 12000,
-          action: {
-            label: "Undo",
-            onAction: () => {
-              toast.dismiss(notice);
-              if (!confirmation.canUndo()) return;
-              undo.mutate({
-                workspaceId,
-                data: {
-                  path,
-                  baseRevision: revision,
-                  action: "undo",
-                  ...(placementVersion && {
-                    placement: { version: placementVersion },
-                  }),
-                },
-              });
+        const offer = (baseRevision: string, until?: string) => {
+          const notice = toast({
+            id: noticeId,
+            title:
+              data.action === "assign"
+                ? "Assignees updated"
+                : "Delivery status updated",
+            description: detail.artifact.title,
+            duration: until
+              ? Math.min(12000, Math.max(1, Date.parse(until) - Date.now()))
+              : 12000,
+            action: {
+              label: "Undo",
+              onAction: () => {
+                toast.dismiss(notice);
+                if (until && Date.parse(until) <= Date.now()) return;
+                if (!confirmation.canUndo()) return;
+                undo.mutate({
+                  workspaceId,
+                  data: {
+                    path,
+                    baseRevision,
+                    action: "undo",
+                    ...(placementVersion && {
+                      placement: { version: placementVersion },
+                    }),
+                  },
+                });
+              },
             },
-          },
-        });
+          });
+        };
+        if (placementVersion) {
+          confirmation.waitForPlacement(placementVersion, (receipt) =>
+            offer(receipt.revision, receipt.until),
+          );
+        } else offer(revision);
       },
       onError: (error) => {
         if (error.code === "delivery_conflict" || error.code === "stale_base")
@@ -12992,6 +13016,8 @@ function ProductStories({
                 }
                 const index = threadIndex.get(story.path)!;
                 const { delivery, activeThread } = story;
+                const justCompleted =
+                  delivery?.status === "done" && completed.has(story.path);
                 const { latest } = story;
                 const selectionKey =
                   bulk.unpublished && latest ? latest.id : story.path;
@@ -13018,12 +13044,11 @@ function ProductStories({
                         <>
                           {delivery.status !== "not-started" && (
                             <Badge
-                              variant="secondary"
+                              variant={justCompleted ? "success" : "secondary"}
                               role="status"
                               className={
-                                delivery.status === "done" &&
-                                completed.has(story.path)
-                                  ? "bg-success/15 text-success motion-safe:animate-in motion-safe:fade-in"
+                                justCompleted
+                                  ? "motion-safe:animate-in motion-safe:fade-in"
                                   : undefined
                               }
                             >

@@ -36,6 +36,7 @@ async function boards(page: Page, browser: Browser, done = false) {
     review: false,
     reviewer: undefined as string | undefined,
     pause: false,
+    lag: undefined as typeof stories | undefined,
     draft: false,
     unrelated: false,
     expired: false,
@@ -64,7 +65,7 @@ async function boards(page: Page, browser: Browser, done = false) {
           const request = route.request();
           const url = new URL(request.url());
           const current = {
-            indexedRevision: revision(),
+            indexedRevision: state.lag ? "a".repeat(39) + "1" : revision(),
             sourceStatus: "current",
             indexStatus: "current",
             filters: { owners: [] },
@@ -85,13 +86,16 @@ async function boards(page: Page, browser: Browser, done = false) {
                 },
               });
             if (last && last.revision > body.baseRevision) {
+              const staleMove = state.pause;
               state.pause = false;
               return route.fulfill({
                 status: 409,
                 json: {
                   error: {
-                    code: "delivery_conflict",
-                    message: "Delivery changed.",
+                    code: staleMove ? "move_conflict" : "delivery_conflict",
+                    message: staleMove
+                      ? "In review, position 2. Last move by Ada."
+                      : "Delivery changed.",
                   },
                 },
               });
@@ -176,7 +180,7 @@ async function boards(page: Page, browser: Browser, done = false) {
               },
             });
           }
-          const story = stories.find(
+          const story = (state.lag ?? stories).find(
             (item) => item.path === url.searchParams.get("path"),
           );
           const responses: Record<string, unknown> = {
@@ -224,11 +228,12 @@ async function boards(page: Page, browser: Browser, done = false) {
               ...current,
               artifacts:
                 url.searchParams.get("type") === "story"
-                  ? stories
+                  ? (state.lag ?? stories)
                       .filter(() => !state.draft || !url.searchParams.get("q"))
                       .map((item) => {
                         const last = history.get(item.path);
-                        return last?.actor === actor &&
+                        return !state.lag &&
+                          last?.actor === actor &&
                           last.until &&
                           !state.expired
                           ? {
@@ -851,7 +856,7 @@ test("the delivery dialog follows the same assignment rule and Undo removes the 
   page,
   browser,
 }) => {
-  const { peer, column, menu, refund, receipts, stories } = await boards(
+  const { peer, column, menu, refund, receipts, stories, state } = await boards(
     page,
     browser,
   );
@@ -875,6 +880,8 @@ test("the delivery dialog follows the same assignment rule and Undo removes the 
   await menu(page, refund.title).click();
   await page.getByRole("menuitem", { name: "Manage delivery" }).click();
   const original = refund.priority.version;
+  state.lag = structuredClone(stories);
+  state.unrelated = true;
   const submitted = page.waitForRequest((req) =>
     req.url().endsWith("/stories/delivery"),
   );
@@ -885,17 +892,29 @@ test("the delivery dialog follows the same assignment rule and Undo removes the 
   expect((await submitted).postDataJSON().placement).toEqual({
     version: original,
   });
+  await page.waitForResponse(
+    (res) => res.url().includes("/artifacts?") && res.status() === 200,
+  );
+  await expect(
+    page.getByRole("button", {
+      name: "Undo",
+      exact: true,
+      includeHidden: true,
+    }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  state.lag = undefined;
   await expect(
     column(peer, "In progress").getByLabel("Assignee: @sam@team.example"),
   ).toBeVisible();
-  await page.keyboard.press("Escape");
   const accepted = refund.priority.version;
   const undone = page.waitForRequest((req) =>
     req.url().endsWith("/stories/delivery"),
   );
   await page.getByRole("button", { name: "Undo", exact: true }).click();
-  expect((await undone).postDataJSON().placement).toEqual({
-    version: accepted,
+  expect((await undone).postDataJSON()).toMatchObject({
+    baseRevision: "a".repeat(39) + "2",
+    placement: { version: accepted },
   });
   await ordered(peer);
   await expect(
@@ -958,14 +977,21 @@ test("show the other mover, accept an independent move and leave a review in its
   page,
   browser,
 }) => {
-  const { peer, column, menu, move, refund, receipts, state } = await boards(
-    page,
-    browser,
-  );
+  const { peer, column, menu, move, refund, receipts, state, stories } =
+    await boards(page, browser);
   state.pause = true;
   await menu(peer, refund.title).click();
   await move(peer, "In review").click();
   await expect(column(peer, "In review").getByText(refund.title)).toBeVisible();
+  stories.push({
+    ...structuredClone(refund),
+    id: "third",
+    title: "View balance",
+    path: "context/product/stories/third.md",
+    priority: { position: 1, version: crypto.randomUUID() },
+  });
+  refund.priority.position = 2;
+  receipts.priority.position = 3;
   await menu(page, receipts.title).click();
   await move(page, "In progress").click();
   await expect(
@@ -973,7 +999,15 @@ test("show the other mover, accept an independent move and leave a review in its
   ).toBeVisible();
   await menu(page, refund.title).click();
   await move(page, "In progress").click();
-  await expect(page.getByText("In review. Last change by Ada.")).toBeVisible();
+  const conflict = page.getByRole("dialog", { name: "Could not move Story" });
+  await expect(conflict).toContainText(
+    "In review, position 2. Last move by Ada.",
+  );
+  await conflict.getByRole("button", { name: "Dismiss" }).click();
+  await expect(column(page, "In review").getByRole("listitem")).toContainText([
+    "View balance",
+    refund.title,
+  ]);
   await expect(column(page, "In review").getByText(refund.title)).toBeVisible();
   state.review = true;
   await menu(page, refund.title).click();

@@ -22,6 +22,11 @@ import { deliveryLabels } from "./story-board";
 
 type Status = keyof typeof deliveryLabels;
 type Story = ArtifactCollection["artifacts"][number];
+type Receipt = NonNullable<NonNullable<Story["priority"]>["reviewedPlacement"]>;
+export type DeliveryNotices = Map<
+  string,
+  { expires: number; accepted?: (receipt: Receipt) => void }
+>;
 export type DeliveryUndoConfirmation = {
   workspaceId: string;
   description: string;
@@ -29,6 +34,7 @@ export type DeliveryUndoConfirmation = {
   confirm: () => void;
 };
 export const DeliveryUndoContext = createContext<{
+  notices: DeliveryNotices;
   canUndo: (workspaceId: string) => boolean;
   prompt: (request: DeliveryUndoConfirmation) => void;
 } | null>(null);
@@ -40,6 +46,31 @@ export function useDeliveryUndo(workspaceId: string) {
   const context = useContext(DeliveryUndoContext);
   if (!context) throw new Error("Missing delivery Undo provider");
   return {
+    waitForPlacement: (
+      version: string,
+      accepted: (receipt: Receipt) => void,
+    ) => {
+      if (!context.notices.has(version))
+        context.notices.set(version, { expires: Date.now() + 60000, accepted });
+    },
+    observe: (
+      id: string,
+      receipt: Receipt,
+      offer?: (receipt: Receipt) => void,
+    ) => {
+      const now = Date.now();
+      const expires = Date.parse(receipt.until);
+      if (expires <= now) return;
+      for (const [key, value] of context.notices)
+        if (value.expires <= now) context.notices.delete(key);
+      const pending = context.notices.get(receipt.version);
+      if (pending && !pending.accepted) return;
+      const accepted = pending?.accepted ?? offer;
+      if (receipt.applied && !accepted) return;
+      context.notices.set(receipt.version, { expires });
+      if (receipt.applied) accepted?.(receipt);
+      else positionFailed(id);
+    },
     canUndo: () => context.canUndo(workspaceId),
     prompt: (
       error: ApiError,
@@ -73,6 +104,15 @@ export function useDeliveryUndo(workspaceId: string) {
       return true;
     },
   };
+}
+function positionFailed(id: string) {
+  toast({
+    id,
+    type: "error",
+    title: "Card position changed",
+    description:
+      "The status changed, but another move prevented the selected position. Check the order and move the card again.",
+  });
 }
 export type Destination = {
   anchor: Story;
@@ -120,7 +160,6 @@ export function useBoardMoves(
 ) {
   const { invalidate, latestDelivery } = useDeliveryCache(workspaceId);
   const undo = useDeliveryUndo(workspaceId);
-  const shown = useRef(new Set<string>());
   const pending = useRef(new Map<string, { version: string; undo: boolean }>());
   const revision =
     collection?.sourceStatus === "current" &&
@@ -252,7 +291,6 @@ export function useBoardMoves(
       const id = `delivery-${workspaceId}-${story.path}`;
       const submitted = pending.current.get(id);
       const reviewed = story.priority?.reviewedPlacement;
-      const remaining = reviewed ? Date.parse(reviewed.until) - Date.now() : 0;
       if (submitted && submitted.version === story.priority?.version) {
         pending.current.delete(id);
         if (submitted.undo) {
@@ -262,40 +300,31 @@ export function useBoardMoves(
       }
       if (submitted && submitted.version === story.priority?.failedPlacement) {
         pending.current.delete(id);
-      } else if (
-        !reviewed ||
-        remaining <= 0 ||
-        shown.current.has(reviewed.version)
-      )
-        continue;
-      if (!reviewed?.applied) {
-        if (reviewed) shown.current.add(reviewed.version);
-        toast({
-          id,
-          type: "error",
-          title: "Card position changed",
-          description:
-            "The status changed, but another move prevented the selected position. Check the order and move the card again.",
-        });
+        if (!reviewed) positionFailed(id);
+      }
+      if (!reviewed) continue;
+      if (!reviewed.applied) {
+        undo.observe(id, reviewed);
       } else if (
         reviewed.version === story.priority?.version &&
-        remaining > 0 &&
         story.delivery &&
         !story.delivery.pending
       ) {
-        shown.current.add(reviewed.version);
-        offerUndo(
-          id,
-          story.path,
-          story.delivery.status,
-          reviewed.revision,
-          storyTitle(story),
-          reviewed.version,
-          reviewed.until,
+        const status = story.delivery.status;
+        undo.observe(id, reviewed, () =>
+          offerUndo(
+            id,
+            story.path,
+            status,
+            reviewed.revision,
+            storyTitle(story),
+            reviewed.version,
+            reviewed.until,
+          ),
         );
       }
     }
-  }, [collection, revision, workspaceId]);
+  }, [collection, revision, workspaceId, undo]);
   const warning = move.error?.code === "open_work";
   const retry = move.error?.status === 503;
   return {
@@ -343,7 +372,7 @@ export function useBoardMoves(
             </DialogHeader>
             <DialogFooter>
               <Button variant="outline" onClick={() => move.reset()}>
-                Cancel
+                {move.error.code === "move_conflict" ? "Dismiss" : "Cancel"}
               </Button>
               {(warning || retry) && (
                 <Button

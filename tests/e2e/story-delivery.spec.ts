@@ -90,6 +90,15 @@ async function trackWork(
   }
   let revision = "a".repeat(40);
   let priorityVersion = crypto.randomUUID();
+  let placement:
+    | {
+        editor: boolean;
+        revision: string;
+        version: string;
+        applied: boolean;
+        until: string;
+      }
+    | undefined;
   let teamRevision = revision;
   let delivery = { status: "not-started", assignees: ["@ada@team.example"] };
   let history: object[] = [];
@@ -342,6 +351,16 @@ async function trackWork(
           delivery = { status, assignees: next };
           if (body.placement) priorityVersion = crypto.randomUUID();
           revision = (history.length + "").repeat(40);
+          placement =
+            body.placement && body.action !== "undo"
+              ? {
+                  editor,
+                  revision,
+                  version: priorityVersion,
+                  applied: true,
+                  until: new Date(Date.now() + 60000).toISOString(),
+                }
+              : undefined;
           if (added.length || removed.length) teamRevision = revision;
           return route.fulfill({
             json: {
@@ -407,7 +426,17 @@ async function trackWork(
             artifacts:
               new URL(request.url()).searchParams.get("type") === "story"
                 ? [
-                    { ...story, delivery, scopeChanged },
+                    {
+                      ...story,
+                      delivery,
+                      scopeChanged,
+                      priority: {
+                        position: 1,
+                        version: priorityVersion,
+                        reviewedPlacement:
+                          placement?.editor === editor ? placement : undefined,
+                      },
+                    },
                     ...Array.from({ length: count - 1 }, (_, i) => ({
                       ...story,
                       id: `item-${i}`,
@@ -426,6 +455,8 @@ async function trackWork(
           [`${base}/artifact`]: {
             artifact: story,
             priorityVersion,
+            reviewedPlacement:
+              placement?.editor === editor ? placement : undefined,
             delivery: {
               ...delivery,
               scopeChanged,
@@ -552,6 +583,35 @@ async function trackWork(
     else if (list) await expect(button("Manage delivery")).toBeVisible();
     else await expect(status).toHaveValue("done");
     expect(undos.at(-1)).toEqual({ ...original, confirmOpenWork: true });
+    if (!staleUndo && !list) {
+      await page.reload();
+      if (reviewed)
+        await expect(page.getByText("Proposed status: Done")).toBeVisible();
+      review = undefined;
+      delivery.status = "done";
+      revision = "f".repeat(40);
+      placement = {
+        editor: true,
+        revision,
+        version: crypto.randomUUID(),
+        applied: false,
+        until: new Date(Date.now() + 60000).toISOString(),
+      };
+      await page.reload();
+      await expect(status).toHaveValue("done");
+      await expect(
+        page.getByText("Card position changed", { exact: true }),
+      ).toBeVisible();
+      await expect(button("Undo delivery change")).toHaveCount(0);
+      await expect(button("Undo")).toHaveCount(0);
+      await reader.reload();
+      await expect(
+        reader.getByLabel("Delivery status", { exact: true }),
+      ).toHaveValue("done");
+      await expect(
+        reader.getByText("Card position changed", { exact: true }),
+      ).toHaveCount(0);
+    }
     await reader.close();
     return;
   }
