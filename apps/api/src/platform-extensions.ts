@@ -7526,7 +7526,7 @@ export function registerPlatformExtensionRoutes(
       row.repo.status !== "current" ||
       row.repo.pendingUrl
     )
-      return "write_failed";
+      return row?.mode === "forge_review" ? "requires_review" : "write_failed";
     const [story] = await db
       .select()
       .from(indexedContextArtifacts)

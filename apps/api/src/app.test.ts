@@ -15630,10 +15630,17 @@ Merged in 2024. Tracker: completed.
         ).json();
       const departed = await asViewer();
       expect(departed.indexedRevision).toBe(head);
-      expect(departed.delivery).toEqual({ status: "done", assignees: [] });
+      expect(departed.delivery).toEqual({
+        status: "done",
+        assignees: [],
+        ...(scenario === "superseded write" && { scopeChanged: true }),
+      });
       expect(departed.assignedBy).toBeUndefined();
       expect(departed.deliveryCleanup).toEqual([sam]);
       expect(departed.deliveryHistory).toMatchObject([
+        ...(scenario === "superseded write"
+          ? [{ cause: "git", scopeChanged: true }]
+          : []),
         {
           cause: "departure",
           actor: expect.any(String),
@@ -15652,7 +15659,15 @@ Merged in 2024. Tracker: completed.
       expect(repositoryFiles[0]!.content).toContain("Independent edit");
       expect(repositoryFiles[0]!.content).not.toContain(sam);
       await index(head, "", true);
-      expect((await read()).deliveryHistory).toEqual(departed.deliveryHistory);
+      expect((await read()).deliveryHistory).toEqual([
+        expect.objectContaining({
+          cause: "git",
+          scopeChanged: true,
+          added: [],
+          removed: [],
+        }),
+        ...departed.deliveryHistory,
+      ]);
       expect((await read()).deliveryCleanup).toBeUndefined();
       expect((await change("assign")).statusCode).toBe(200);
       await index(head, "", true);

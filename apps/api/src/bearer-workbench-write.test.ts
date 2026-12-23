@@ -5099,6 +5099,11 @@ describe.skipIf(!url)(
         .update(indexedContextArtifacts)
         .set({ properties: { status: "active" } })
         .where(eq(indexedContextArtifacts.runId, current!.id));
+      expect(await listThread()).toMatchObject({ storyMatchesCurrent: true });
+      await database.db
+        .update(indexedContextArtifacts)
+        .set({ markdown: "# Receipt recovery\n\nRecover partial payments." })
+        .where(eq(indexedContextArtifacts.runId, current!.id));
       expect(await listThread()).toMatchObject({ storyMatchesCurrent: false });
       await database.db.insert(interactiveThreads).values(
         Array.from({ length: 30 }, (_, i) => ({
