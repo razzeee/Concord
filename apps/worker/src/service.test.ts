@@ -222,6 +222,49 @@ integration("workspace worker durability", () => {
   let userId: string;
   const encryptionKey = Buffer.alloc(32, 9).toString("base64");
 
+  test.each([false, true])(
+    "execution and disk holds preserve pending work with fair dispatch %s",
+    async (fair) => {
+      const boss = new PgBoss(databaseUrl!);
+      await boss.start();
+      try {
+        await createWorkerQueues(boss);
+        const queues = [
+          "analysis-session",
+          "analysis-command-resume",
+          "command-execute",
+          "repository-synchronize",
+          "context-draft-publish",
+        ];
+        await database.db
+          .insert(jobOutbox)
+          .values(queues.map((queue) => ({ queue, payload: { workspaceId } })));
+        vi.stubEnv("WERKLI_EXECUTION_MODE", "off");
+        vi.stubEnv("WERKLI_ARTIFACT_DIR", join(tmpdir(), crypto.randomUUID()));
+        vi.stubEnv("WERKLI_STORAGE_RESERVE_BYTES", "1");
+        const dispatch = () => dispatchOutbox(database.db, boss, true, fair);
+        await dispatch();
+        expect(await boss.fetch("context-draft-publish")).toHaveLength(1);
+        expect(await boss.fetch("repository-synchronize")).toHaveLength(0);
+        vi.stubEnv("WERKLI_STORAGE_RESERVE_BYTES", undefined);
+        await dispatch();
+        expect(await boss.fetch("repository-synchronize")).toHaveLength(1);
+        for (const queue of queues.slice(0, 3))
+          expect(await boss.fetch(queue)).toHaveLength(0);
+        const held = await database.db
+          .select()
+          .from(jobOutbox)
+          .where(isNull(jobOutbox.dispatchedAt));
+        expect(held.map((item) => item.queue).sort()).toEqual(
+          queues.slice(0, 3).sort(),
+        );
+      } finally {
+        vi.unstubAllEnvs();
+        await boss.stop();
+      }
+    },
+  );
+
   test("shares expensive work by owner across dispatchers and resumes queued work", async () => {
     const boss = new PgBoss(databaseUrl!);
     await boss.start();
@@ -2249,6 +2292,44 @@ integration("workspace worker durability", () => {
         },
       },
     ]);
+  });
+
+  test("execution off leaves queued Runs untouched and removes recurring dispatch", async () => {
+    const boss = new PgBoss(databaseUrl!);
+    await boss.start();
+    const subscriptions = vi.spyOn(PgBoss.prototype, "work");
+    try {
+      await createWorkerQueues(boss);
+      await boss.schedule("schedule-sweep", "* * * * *");
+      await boss.schedule("workbench-watch-sweep", "* * * * *");
+      const fixture = await createQueuedAnalysis();
+      await boss.send("analysis-session", fixture.job);
+      vi.stubEnv("WERKLI_EXECUTION_MODE", "off");
+      const stop = await startWorker(databaseUrl!, 0);
+      try {
+        const queues = subscriptions.mock.calls.map(([name]) => name);
+        expect(queues).toContain("context-draft-publish");
+        for (const name of [
+          "analysis-session",
+          "command-execute",
+          "analysis-command-resume",
+          "schedule-sweep",
+          "workbench-watch-sweep",
+        ])
+          expect(queues).not.toContain(name);
+        expect(await boss.getSchedules("schedule-sweep")).toEqual([]);
+        expect(await boss.getSchedules("workbench-watch-sweep")).toEqual([]);
+        expect(await boss.findJobs("analysis-session")).toMatchObject([
+          { state: "created" },
+        ]);
+      } finally {
+        await stop();
+      }
+    } finally {
+      subscriptions.mockRestore();
+      vi.unstubAllEnvs();
+      await boss.stop();
+    }
   });
 
   test("pg-boss dispatches an analysis-session outbox job", async () => {

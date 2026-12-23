@@ -2,6 +2,7 @@ import { initReporting, reportException } from "@werkli/reporting/node";
 import { createRunnerApp } from "./app.js";
 import { createWorkbenchRuntime } from "./workbench-runtime.js";
 import { commandSigningKeys } from "@werkli/commands/protocol";
+import { executionDisabled } from "@werkli/commands/host-policy";
 import { commandVerificationOutcomeSchema } from "@werkli/contracts";
 import { join } from "node:path";
 import { createCommandSources } from "./command-sources.js";
@@ -22,19 +23,21 @@ const sources = await createCommandSources(
   join(checkoutRoot, "command-sources"),
   { trustedHttpOrigins },
 );
-const hostRuntime = await createHostCommandRuntime({
-  root: checkoutRoot,
-  consumePrivate: async (...args) => {
-    const result = await verifyCommand("consume-private", ...args);
-    return typeof result.bytes === "string"
-      ? Buffer.from(result.bytes, "base64")
-      : null;
-  },
-}).catch((error) => {
-  reportException(error);
-  console.warn("command_runtime_configuration_unavailable");
-  return { ...unavailableCommandRuntime, close: async () => {} };
-});
+const hostRuntime = executionDisabled()
+  ? undefined
+  : await createHostCommandRuntime({
+      root: checkoutRoot,
+      consumePrivate: async (...args) => {
+        const result = await verifyCommand("consume-private", ...args);
+        return typeof result.bytes === "string"
+          ? Buffer.from(result.bytes, "base64")
+          : null;
+      },
+    }).catch((error) => {
+      reportException(error);
+      console.warn("command_runtime_configuration_unavailable");
+      return { ...unavailableCommandRuntime, close: async () => {} };
+    });
 async function verifyCommand(
   action: "verify" | "claim-workbench" | "consume-private",
   decisionId: string,

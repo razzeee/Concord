@@ -60,6 +60,7 @@ const app = await createApp({
   githubSignIn: readGithubSignIn(process.env),
   operatorLinks: readOperatorLinks(process.env),
   registrationMode: process.env.WERKLI_REGISTRATION_MODE,
+  rateLimitProxies: process.env.WERKLI_RATE_LIMIT_PROXIES,
   creationPolicy: process.env.WERKLI_CREATION_POLICY,
   smtpUrl: process.env.WERKLI_SMTP_URL,
   smtpFrom: process.env.WERKLI_SMTP_FROM,

@@ -15,7 +15,7 @@
     "test": "pnpm test:runner-host && pnpm test:scripts && pnpm test:workspace",
     "test:workspace": "vitest run --config vitest.workspace.config.ts --exclude '**/dist/**'",
     "test:runner-host": "node --test scripts/runner-connection.test.mjs scripts/command-acceptance-fixtures.test.mjs scripts/personal-runner*.test.mjs",
-    "test:scripts": "node --test scripts/upload-pr-evidence.test.mjs scripts/oxlint-werkli-plugin.test.mjs scripts/check-tickets.test.mjs scripts/check-report.test.mjs scripts/check-migrations.test.mjs scripts/integration-shards.test.mjs && vitest run --globals scripts/architecture.test.mjs && pnpm tickets:check",
+    "test:scripts": "node --test scripts/upload-pr-evidence.test.mjs scripts/oxlint-werkli-plugin.test.mjs scripts/check-tickets.test.mjs scripts/check-report.test.mjs scripts/check-migrations.test.mjs scripts/integration-shards.test.mjs scripts/pilot-capacity.test.mjs && vitest run --globals scripts/architecture.test.mjs && pnpm tickets:check",
     "migrations:check": "node packages/database/check-migrations.mjs",
     "tickets:report": "node scripts/check-report.mjs",
     "tickets:check": "node scripts/check-tickets.mjs",

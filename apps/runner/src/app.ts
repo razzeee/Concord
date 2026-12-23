@@ -18,6 +18,7 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
 import Fastify from "fastify";
+import { executionDisabled } from "@werkli/commands/host-policy";
 import {
   registerCommandRoutes,
   type CommandRunnerOptions,
@@ -1081,8 +1082,16 @@ export async function createRunnerApp(options: RunnerAppOptions) {
     });
   });
   app.get("/health", async () => ({ status: "ok", service: "runner" }));
-  await registerCommandRoutes(app, options.checkoutRoot, options.commands);
-  registerPreview(app, options.checkoutRoot);
+  if (executionDisabled()) {
+    app.get("/capabilities", async () => ({
+      execution: false,
+      workbenchExecution: false,
+      reason: "runtime_not_provisioned",
+    }));
+  } else {
+    await registerCommandRoutes(app, options.checkoutRoot, options.commands);
+    registerPreview(app, options.checkoutRoot);
+  }
   registerImportRoutes(
     app,
     options.checkoutRoot,

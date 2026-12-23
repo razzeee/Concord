@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 
 die() { echo "$*" >&2; exit 1; }
-[[ $# == 6 ]] || die "usage: $0 backup PROJECT BACKUP-DIR ENV-FILE RECIPIENT-FINGERPRINT SIGNER-FINGERPRINT | restore PROJECT BACKUP-DIR NEW-ENV-FILE SIGNER-KEYRING SIGNER-FINGERPRINT"
+[[ $# == 6 ]] || die "usage: $0 backup|reflink PROJECT BACKUP-DIR ENV-FILE RECIPIENT-FINGERPRINT SIGNER-FINGERPRINT | restore PROJECT BACKUP-DIR NEW-ENV-FILE SIGNER-KEYRING SIGNER-FINGERPRINT"
 mode=$1 project=$2 bundle=$(realpath -m "$3") envfile=$(realpath -m "$4") key=$5 signer=$6
 engine=${CONTAINER_ENGINE:-docker}
 helper=${RECOVERY_IMAGE:-postgres:17}
@@ -16,9 +16,13 @@ design=(penpot-db penpot-assets)
 volumes=("${core[@]}")
 started=$(date +%s)
 stage=
+snapshot=
 created=()
 finished=false
 cleanup() {
+  if [[ -n $snapshot ]]; then
+    "$engine" volume rm "$snapshot" >/dev/null || echo "Remove temporary plaintext volume $snapshot" >&2
+  fi
   if [[ $finished != true ]]; then
     for volume in "${created[@]}"; do "$engine" volume rm "$volume" >/dev/null || true; done
   fi
@@ -36,8 +40,7 @@ require_stopped() {
 encrypt() { gpg --batch --trust-model always --recipient "$key" --output "$1" --encrypt; }
 decrypt() { gpg --batch --quiet --decrypt "$1"; }
 
-# Both commands rely on the service owner keeping the stopped project offline.
-if [[ $mode == backup ]]; then
+if [[ $mode == backup || $mode == reflink ]]; then
   [[ ! -e $bundle && -r $envfile && -f $envfile ]] || die "Choose a new backup directory and a readable deployment env file"
   [[ $key =~ ^[0-9A-Fa-f]{40}$ ]] || die "Expected a full recipient fingerprint"
   stage=$(mktemp -d "${bundle}.partial.XXXXXXXX")
@@ -51,12 +54,39 @@ if [[ $mode == backup ]]; then
     volume_exists "$volume" || die "Missing ${project}_$volume"
     require_stopped "$volume"
   done
-  for volume in "${volumes[@]}"; do
-    "$engine" run --rm --network none --read-only --user 0 --security-opt no-new-privileges \
-      -v "${project}_$volume:/volume:ro" --entrypoint tar "$helper" --acls --numeric-owner -C /volume -cpf - . | encrypt "$stage/$volume.tar.gpg"
-  done
   encrypt "$stage/deployment.env.gpg" < "$envfile"
-  for volume in "${volumes[@]}"; do require_stopped "$volume"; done
+  if [[ $mode == reflink ]]; then
+    owner=$(cat /proc/sys/kernel/random/uuid)
+    name="werkli_capture_$owner"
+    "$engine" volume create --label "werkli.capture=$owner" "$name" >/dev/null
+    [[ $("$engine" volume inspect -f '{{index .Labels "werkli.capture"}}' "$name") == "$owner" ]] || die "Temporary volume claimed concurrently"
+    snapshot=$name
+    mounts=()
+    for volume in "${volumes[@]}"; do
+      mounts+=(-v "${project}_$volume:/source/$volume:ro")
+    done
+    "$engine" run --rm --network none --read-only --user 0 --security-opt no-new-privileges \
+      "${mounts[@]}" -v "$snapshot:/capture:rw" --entrypoint sh "$helper" -ec \
+      'for volume do cp -a --reflink=always "/source/$volume" "/capture/$volume"; done' sh "${volumes[@]}"
+    for volume in "${volumes[@]}"; do require_stopped "$volume"; done
+    echo "Capture complete after $(( $(date +%s) - started )) seconds. Source may resume. Backup still pending."
+  fi
+  for volume in "${volumes[@]}"; do
+    source="${project}_$volume"
+    path=/volume
+    if [[ -n $snapshot ]]; then
+      source=$snapshot
+      path="/volume/$volume"
+    fi
+    "$engine" run --rm --network none --read-only --user 0 --security-opt no-new-privileges \
+      -v "$source:/volume:ro" --entrypoint tar "$helper" --acls --numeric-owner -C "$path" -cpf - . | encrypt "$stage/$volume.tar.gpg"
+  done
+  if [[ -n $snapshot ]]; then
+    "$engine" volume rm "$snapshot" >/dev/null
+    snapshot=
+  else
+    for volume in "${volumes[@]}"; do require_stopped "$volume"; done
+  fi
   (cd "$stage" && sha256sum -- *.gpg > SHA256SUMS)
   gpg --batch --local-user "$signer" --output "$stage/SHA256SUMS.sig" --detach-sign "$stage/SHA256SUMS"
   mv -Tn -- "$stage" "$bundle"

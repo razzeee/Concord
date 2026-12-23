@@ -167,7 +167,7 @@ query="select s.id, a.markdown, u.email, j.id, e.action from analysis_sessions s
 evidence() { "$engine" exec "$1" psql -XAt -U postgres -c "$query"; }
 before=$(evidence "$src")
 [[ $before == *'Evidence fixture'* ]]
-backup=(bash scripts/reference-recovery.sh backup "$src" "$dir/bundle" "$dir/source.env" "$fingerprint" "$fingerprint")
+backup=(bash scripts/reference-recovery.sh "${RECOVERY_BACKUP_MODE:-backup}" "$src" "$dir/bundle" "$dir/source.env" "$fingerprint" "$fingerprint")
 restore=(bash scripts/reference-recovery.sh restore "$dst" "$dir/bundle" "$dir/restored.env" "$dir/signers.gpg" "$fingerprint")
 if "${backup[@]}"; then echo "Live database accepted" >&2; exit 1; fi
 "$engine" stop "${src}_penpot" >/dev/null
@@ -179,7 +179,12 @@ mkdir "$dir/acl-fixture"
 setfacl -m 'u:1234:rwx,d:u:1000:rwx,d:u:1234:rwx,d:g::---,d:o::---' "$dir/acl-fixture"
 tar --acls --numeric-owner --owner=1000 --group=1000 -C "$dir/acl-fixture" -cpf - . |
   "$engine" run -i --rm -v "${src}_artifact-data:/data" --entrypoint tar "$image" --acls --numeric-owner -C /data -xpf -
-"${backup[@]}"
+"${backup[@]}" | while IFS= read -r line; do
+  echo "$line"
+  if [[ $line == "Capture complete "* ]]; then
+    "$engine" run --rm -v "${src}_artifact-data:/data" "$image" sh -c 'echo changed > /data/fixture'
+  fi
+done
 "$engine" rm "$src" "${src}_git" >/dev/null
 start_db "$src"
 start_forgejo "$src"

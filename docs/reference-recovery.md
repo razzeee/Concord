@@ -126,6 +126,42 @@ signer's public key to a separately trusted keyring (`gpg --export
 "$SIGNER_FINGERPRINT" > backup-signers.gpg`). Keep the corresponding recipient
 private key off the installation. Resume the source only when appropriate.
 
+## Reduce backup downtime with reflinks
+
+If the host supports copy-on-write file clones across local named volumes,
+you can restart Werkli while the backup script archives the clones. First
+run the [disposable rehearsal](#disposable-rehearsal) with
+`RECOVERY_BACKUP_MODE=reflink`. The helper needs GNU `cp` with
+`--reflink=always` and ACL support.
+
+Encrypt the volume store at rest. Reserve space for changed blocks, file
+metadata and a full encrypted bundle. Measure downtime and peak disk usage
+with representative data. Keep the ordinary backup procedure available.
+
+Follow the same drain and shutdown steps as for [backup](#backup). Run:
+
+```sh
+bash scripts/reference-recovery.sh reflink werkli /backups/werkli-2026-12-22 \
+  /secure/werkli.env "$RECIPIENT_FINGERPRINT" "$SIGNER_FINGERPRINT"
+```
+
+Keep all writers stopped until the script prints `Capture complete`. It
+encrypts the environment, clones every volume into one temporary volume and
+checks that the originals are still offline. A failed clone stops the capture.
+If the script fails before that message, keep the source offline while you
+investigate or take a regular backup. Never combine partial captures.
+
+After the message, you may restart the source while the script encrypts the
+clones. Wait for the script to exit successfully before copying the signed
+bundle off-host. If archiving fails after restart, keep the last verified
+backup and repeat the capture. Use the same [restore procedure](#restore-drill)
+for both backup modes.
+
+The temporary `werkli_capture_` volume contains plaintext. The script removes
+it on normal exit or a handled failure. After interruption, inspect
+`docker volume ls --filter label=werkli.capture`. Verify the identifier against
+its label and confirm no capture is using it before removing a leftover volume.
+
 ## Restore drill
 
 Use a separate host or unused Compose project with **no existing volumes**.

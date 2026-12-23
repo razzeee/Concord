@@ -7,7 +7,13 @@ import {
   scheduleDispatchToken,
   workbenchNotificationToken,
 } from "@werkli/commands/protocol";
-import { cleanupQueues, work, workWithMetadata } from "./work.js";
+import { executionDisabled, storageGuard } from "@werkli/commands/host-policy";
+import {
+  cleanupQueues,
+  executionQueues,
+  work,
+  workWithMetadata,
+} from "./work.js";
 import { deliverStoryNotification } from "./story-notifications.js";
 import Fastify from "fastify";
 import { createObjectRetention } from "./object-retention.js";
@@ -6989,6 +6995,7 @@ const synchronizationQueues = [
 const reviewRecovery = sql`${jobOutbox.queue} = 'workspace-import' and ${jobOutbox.id}::text <> ${jobOutbox.payload}->>'importId'`;
 
 async function admitBackground(tx: Transaction, lane: string[]) {
+  if (!lane.length) return [];
   const [pending] = await tx
     .select({ id: jobOutbox.id })
     .from(jobOutbox)
@@ -7038,6 +7045,16 @@ export async function dispatchOutbox(
   commandExecutionAvailable = false,
   fairDispatch = false,
 ) {
+  const held = executionDisabled() ? [...executionQueues] : [];
+  const pressure = await storageGuard()?.();
+  if (pressure === "low" || pressure === "critical") {
+    held.push(
+      ...backgroundQueues,
+      ...synchronizationQueues,
+      "penpot-synchronize",
+      "penpot-webhook",
+    );
+  }
   await reconcileStaleCommands(db);
   await expireQueuedBrowserChecks(db);
   const pending = (client: Database | Transaction) =>
@@ -7047,6 +7064,7 @@ export async function dispatchOutbox(
       .where(
         and(
           isNull(jobOutbox.dispatchedAt),
+          held.length ? notInArray(jobOutbox.queue, held) : undefined,
           or(
             inArray(jobOutbox.queue, cleanupQueues),
             sql`not exists (
@@ -7082,8 +7100,14 @@ export async function dispatchOutbox(
       sql`select pg_advisory_xact_lock(hashtext('concord-background-dispatch'))`,
     );
     const ids = [
-      ...(await admitBackground(tx, synchronizationQueues)),
-      ...(await admitBackground(tx, backgroundQueues)),
+      ...(await admitBackground(
+        tx,
+        synchronizationQueues.filter((queue) => !held.includes(queue)),
+      )),
+      ...(await admitBackground(
+        tx,
+        backgroundQueues.filter((queue) => !held.includes(queue)),
+      )),
     ];
     if (!ids.length) return;
     const admitted = await tx
@@ -7171,6 +7195,7 @@ export async function startWorker(
     federationOrigin?: string;
   },
 ) {
+  const executionOff = executionDisabled();
   const boss = new PgBoss(databaseUrl);
   const fairDispatch = process.env.WERKLI_FAIR_DISPATCH === "true";
   const { db, pool } = createDatabase(databaseUrl);
@@ -7416,7 +7441,8 @@ export async function startWorker(
           };
       await sweepDueSchedules(db, { now: new Date(), dispatchRun });
     });
-    await boss.schedule("schedule-sweep", "* * * * *");
+    if (executionOff) await boss.unschedule("schedule-sweep");
+    else await boss.schedule("schedule-sweep", "* * * * *");
     const watchApi = repositoryOptions?.workbenchApiUrl;
     await work(boss, "workbench-watch-sweep", async () => {
       if (!watchApi || !repositoryOptions)
@@ -7438,7 +7464,8 @@ export async function startWorker(
       if (!response.ok)
         throw new Error(`Workbench watch check failed: ${response.status}`);
     });
-    await boss.schedule("workbench-watch-sweep", "* * * * *");
+    if (executionOff) await boss.unschedule("workbench-watch-sweep");
+    else await boss.schedule("workbench-watch-sweep", "* * * * *");
     if (repositoryOptions) {
       await work(boss, "context-branch-check", async (jobs) => {
         for (const job of jobs) {
@@ -7729,7 +7756,7 @@ export async function startWorker(
       }
     });
     await sweepCommandSourceReconciliation(db);
-    await recoverWorkbenchCommandJobs(db);
+    if (!executionOff) await recoverWorkbenchCommandJobs(db);
     await dispatchOutbox(
       db,
       boss,
@@ -7765,7 +7792,7 @@ export async function startWorker(
       dispatching = (async () => {
         if (Date.now() >= nextSourceSweep) {
           await sweepCommandSourceReconciliation(db);
-          await recoverWorkbenchCommandJobs(db);
+          if (!executionOff) await recoverWorkbenchCommandJobs(db);
           nextSourceSweep = Date.now() + 10_000;
         }
         await dispatchOutbox(

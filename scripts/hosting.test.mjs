@@ -23,7 +23,7 @@ test("published Compose installation and legacy upgrade", (t) => {
   const file = join(cwd, ".env");
   const script = fileURLToPath(new URL("./init-env.sh", import.meta.url));
   const init = (...args) => execFileSync("bash", [script, ...args], options);
-  const config = () =>
+  const config = (pilot = false) =>
     JSON.parse(
       execFileSync(
         "docker",
@@ -33,6 +33,14 @@ test("published Compose installation and legacy upgrade", (t) => {
           file,
           "-f",
           fileURLToPath(new URL("../compose.yaml", import.meta.url)),
+          ...(pilot
+            ? [
+                "-f",
+                fileURLToPath(
+                  new URL("../compose.pilot.yaml", import.meta.url),
+                ),
+              ]
+            : []),
           "--profile",
           "*",
           "config",
@@ -57,6 +65,39 @@ test("published Compose installation and legacy upgrade", (t) => {
   assert.equal(api.WEB_ORIGIN, "https://werkli.example.org");
   assert.equal(api.COOKIE_SECURE, "true");
   assert.equal(api.WERKLI_REGISTRATION_MODE, "closed");
+  assert.ok(!api.WERKLI_RATE_LIMIT_PROXIES);
+  assert.throws(() => config(true));
+  for (const service of [services.api, services.worker, services.runner])
+    assert.equal(service.environment.WERKLI_EXECUTION_MODE, "standard");
+  writeFileSync(
+    file,
+    `${original}WERKLI_RATE_LIMIT_PROXIES=172.20.0.4,172.20.0.1\n`,
+  );
+  assert.equal(
+    config().api.environment.WERKLI_RATE_LIMIT_PROXIES,
+    "172.20.0.4,172.20.0.1",
+  );
+  assert.throws(() => config(true));
+  writeFileSync(
+    file,
+    "WERKLI_STORAGE_RESERVE_BYTES=25000000000\nWERKLI_EXECUTION_MODE=standard\nWERKLI_REGISTRATION_MODE=public\n",
+    { flag: "a" },
+  );
+  const pilot = config(true);
+  for (const service of [pilot.api, pilot.worker, pilot.runner])
+    assert.equal(service.environment.WERKLI_EXECUTION_MODE, "off");
+  for (const service of [pilot.api, pilot.worker]) {
+    assert.equal(
+      service.environment.WERKLI_STORAGE_RESERVE_BYTES,
+      "25000000000",
+    );
+    assert.equal(service.environment.WERKLI_FEDERATION, "off");
+  }
+  assert.equal(pilot.api.environment.WERKLI_REGISTRATION_MODE, "closed");
+  assert.equal(pilot.api.environment.WERKLI_CREATION_POLICY, "administrators");
+  assert.equal(pilot.api.environment.WERKLI_STORAGE_WARNINGS, "true");
+  assert.equal(pilot.worker.environment.WERKLI_FAIR_DISPATCH, "true");
+  writeFileSync(file, original);
   for (const service of Object.values(services)) {
     for (const port of service.ports ?? [])
       assert.equal(port.host_ip, "127.0.0.1");
