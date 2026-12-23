@@ -1755,6 +1755,9 @@ export const gitForgeWebhookDeliveries = pgTable(
     deliveryId: text("delivery_id").notNull(),
     event: text("event").notNull(),
     eventKind: text("event_kind"),
+    linkedReviewPending: boolean("linked_review_pending")
+      .notNull()
+      .default(false),
     rawBody: text("raw_body").notNull(),
     checksum: text("checksum").notNull(),
     repositoryId: text("repository_id"),
