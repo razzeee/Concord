@@ -12,6 +12,7 @@ import {
 import { recordAudit } from "@werkli/audit";
 import {
   loadWorkspaceAccess,
+  loadWorkspaceMembership,
   repositoryWriteAccess,
   verifyRepositoryAccess,
 } from "@werkli/auth";
@@ -26,7 +27,9 @@ import {
 import {
   createDatabase,
   enqueueRepositoryReindex,
+  federationHandles,
   gitForgeConnections,
+  personalGitAccounts,
   repositoryConnections,
   repositoryRevisions,
   users,
@@ -51,9 +54,9 @@ import {
   type RepositorySnapshotReader,
 } from "@werkli/git";
 import { decideWorkspaceAction } from "@werkli/policy";
-import { fetchGitHubIssues } from "./imports/github.js";
+import { fetchGitHubIssues, normalizeGitHubApiBase } from "./imports/github.js";
 import { fetchJiraIssues } from "./imports/jira.js";
-import { fetchGitLabIssues } from "./imports/gitlab.js";
+import { fetchGitLabIssues, normalizeGitLabApiBase } from "./imports/gitlab.js";
 import { mapExternalIssuesToContextBatch } from "./imports/mapper.js";
 import {
   StoryImportProviderError,
@@ -824,6 +827,59 @@ async function runCodeImport(
   });
 }
 
+async function verifiedImportAccounts(
+  db: Database | Transaction,
+  row: ImportRow,
+  ids: Set<number>,
+  lock: boolean,
+) {
+  const verified = new Map<number, string>();
+  if (!ids.size || (row.provider !== "github" && row.provider !== "gitlab"))
+    return verified;
+  const apiBase =
+    row.provider === "github"
+      ? normalizeGitHubApiBase
+      : (base?: string) => normalizeGitLabApiBase(base).apiBase;
+  const api = apiBase(row.sourceConfig.baseUrl);
+  const query = db
+    .select({
+      userId: personalGitAccounts.userId,
+      accountId: personalGitAccounts.accountId,
+      baseUrl: personalGitAccounts.baseUrl,
+      handle: federationHandles.handle,
+      origin: federationHandles.origin,
+    })
+    .from(personalGitAccounts)
+    .innerJoin(users, eq(users.id, personalGitAccounts.userId))
+    .innerJoin(federationHandles, eq(federationHandles.userId, users.id))
+    .where(
+      and(
+        eq(personalGitAccounts.workspaceId, row.workspaceId),
+        eq(personalGitAccounts.provider, row.provider),
+        sql`${personalGitAccounts.accountId} = any(${sql.param([...ids])}::bigint[])`,
+        isNull(users.deletedAt),
+      ),
+    );
+  const accounts = await (lock ? query.for("share") : query);
+  const seen = new Set<number>();
+  for (const { accountId, baseUrl, userId, handle, origin } of accounts) {
+    if (apiBase(baseUrl) !== api) continue;
+    if (seen.has(accountId)) {
+      verified.delete(accountId);
+      continue;
+    }
+    seen.add(accountId);
+    if (
+      await loadWorkspaceMembership(db, userId, row.workspaceId, {
+        forShare: lock,
+        includeOrganization: true,
+      })
+    )
+      verified.set(accountId, `@${handle}@${new URL(origin).host}`);
+  }
+  return verified;
+}
+
 async function runStoryImport(
   db: Database,
   row: typeof workspaceImports.$inferSelect,
@@ -916,15 +972,23 @@ async function runStoryImport(
   );
 
   let importingUser = "werkli-importer";
+  let storyOwner: string | undefined;
   let authorName = "Werkli Importer";
   if (row.createdByUserId) {
     const [u] = await db
-      .select({ name: users.name })
+      .select({
+        name: users.name,
+        handle: federationHandles.handle,
+        origin: federationHandles.origin,
+      })
       .from(users)
+      .leftJoin(federationHandles, eq(federationHandles.userId, users.id))
       .where(eq(users.id, row.createdByUserId))
       .limit(1);
     if (u) {
       importingUser = row.createdByUserId;
+      if (u.handle && u.origin)
+        storyOwner = `@${u.handle}@${new URL(u.origin).host}`;
       authorName = sharedDisplayNameSchema.parse(u.name);
     }
   }
@@ -1009,9 +1073,23 @@ async function runStoryImport(
     }),
   );
 
+  const ids = new Set(
+    records.flatMap((record) =>
+      record.kind === "feature"
+        ? []
+        : record.assignees.flatMap(({ id }) =>
+            typeof id === "number" && Number.isSafeInteger(id) && id > 0
+              ? [id]
+              : [],
+          ),
+    ),
+  );
+  const verifiedAccounts = await verifiedImportAccounts(db, row, ids, false);
   const batch = mapExternalIssuesToContextBatch(records, {
     existingFiles: existingSnapshot.files,
     importingUser,
+    storyOwner: storyOwner ?? importingUser,
+    verifiedAccounts,
     enabledCapabilities,
   });
 
@@ -1059,7 +1137,16 @@ async function runStoryImport(
   const isDirect = workspace.contextPublicationMode === "direct";
   const contextRef = contextRepo.ref ?? contextRepo.defaultBranch ?? "main";
   const title = `Import ${batch.importedFeatureCount} features and ${batch.importedStoryCount} stories from ${row.provider}`;
-  const summary: WorkspaceImportSummary = {
+  const summary: NonNullable<ImportRow["summary"]> = {
+    contextArtifacts: batch.files.map(
+      ({ stableId, externalId, externalUrl, kind, workflow }) => ({
+        stableId,
+        externalId,
+        externalUrl,
+        kind,
+        ...(workflow && { workflow }),
+      }),
+    ),
     provider: row.provider,
     baseUrl: config.baseUrl,
     repository: config.repository,
@@ -1097,7 +1184,18 @@ async function runStoryImport(
         row.workspaceId,
         { writeUrl: contextRepo.url!, encryptionKey: deps.encryptionKey },
       ));
-    if (!writeAccess) {
+    const currentAccounts = await verifiedImportAccounts(
+      tx,
+      row,
+      new Set(verifiedAccounts.keys()),
+      true,
+    );
+    if (
+      !writeAccess ||
+      [...verifiedAccounts].some(
+        ([id, handle]) => currentAccounts.get(id) !== handle,
+      )
+    ) {
       throw new ImportProcessingError(
         "import_publication_changed",
         "Workspace access or publication settings changed. Retry the import.",
@@ -1275,14 +1373,6 @@ async function runStoryImport(
         {
           ...summary,
           commitUrl,
-          contextArtifacts: batch.files.map(
-            ({ stableId, externalId, externalUrl, kind }) => ({
-              stableId,
-              externalId,
-              externalUrl,
-              kind,
-            }),
-          ),
         },
         now,
       );

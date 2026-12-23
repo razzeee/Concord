@@ -28,11 +28,11 @@ interface RawGitHubIssue {
   parent_issue_url?: string | null;
   labels?: Array<string | { name?: string }>;
   milestone?: { title?: string } | null;
-  assignees?: Array<{ login?: string }>;
+  assignees?: Array<{ login?: string; id?: number }>;
   user?: { login?: string } | null;
 }
 
-function normalizeGitHubApiBase(baseUrl?: string): string {
+export function normalizeGitHubApiBase(baseUrl?: string): string {
   const trimmed = (baseUrl ?? "https://api.github.com").replace(/\/+$/, "");
   if (trimmed === "https://github.com") return "https://api.github.com";
   if (trimmed.endsWith("/api/v3") || trimmed === "https://api.github.com")
@@ -108,8 +108,8 @@ export async function fetchGitHubIssues(
         .map((l) => (typeof l === "string" ? l : (l?.name ?? "")))
         .filter(Boolean);
       const assignees = (raw.assignees ?? [])
-        .map((a) => a.login ?? "")
-        .filter(Boolean);
+        .map(({ login, id }) => ({ name: login ?? "", id }))
+        .filter(({ name, id }) => name || Number.isSafeInteger(id));
 
       records.push({
         provider: "github",

@@ -6,9 +6,9 @@
 
 **Classification:** local-acceptance
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] Map only verified current members to Assignees on future Story imports. Keep unmatched external identities available for explicit resolution. Preserve owner validation separately.
-- [ ] Keep stable provider, identifier and URL references in Git. Retain external workflow status and milestones in PostgreSQL. Avoid inferring Done from closed issue text.
-- [ ] Preserve historical imports, duplicate detection and behavior for other artifact types. Do not silently rewrite existing ownership.
-- [ ] Check supported import providers with matched, ambiguous and unknown identities. Verify preview, publication, repeated import, indexed data and visible assignment in Story details.
+- [x] Map only verified current members to Assignees on future Story imports. Keep unmatched external identities available for explicit resolution. Preserve owner validation separately.
+- [x] Keep stable provider, identifier and URL references in Git. Retain external workflow status and milestones in PostgreSQL. Avoid inferring Done from closed issue text.
+- [x] Preserve historical imports, duplicate detection and behavior for other artifact types. Do not silently rewrite existing ownership.
+- [x] Check supported import providers with matched, ambiguous and unknown identities. Verify preview, publication, repeated import, indexed data and visible assignment in Story details.

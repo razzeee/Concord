@@ -27,11 +27,11 @@ interface RawGitLabIssue {
   labels?: string[];
   milestone?: { title?: string } | null;
   epic?: { id?: number; iid?: number; title?: string; url?: string } | null;
-  assignees?: Array<{ username?: string; name?: string }>;
+  assignees?: Array<{ username?: string; name?: string; id?: number }>;
   author?: { username?: string; name?: string } | null;
 }
 
-function normalizeGitLabApiBase(baseUrl?: string): {
+export function normalizeGitLabApiBase(baseUrl?: string): {
   apiBase: string;
   webBase: string;
 } {
@@ -91,8 +91,8 @@ export async function fetchGitLabIssues(
       }
 
       const assignees = (raw.assignees ?? [])
-        .map((a) => a.username ?? a.name ?? "")
-        .filter(Boolean);
+        .map((a) => ({ name: a.username ?? a.name ?? "", id: a.id }))
+        .filter(({ name, id }) => name || Number.isSafeInteger(id));
       const labels = Array.isArray(raw.labels)
         ? raw.labels.filter(
             (l): l is string => typeof l === "string" && l.trim().length > 0,

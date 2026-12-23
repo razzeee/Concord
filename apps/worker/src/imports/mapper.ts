@@ -41,11 +41,11 @@ function allocateUniqueId(
   return candidate;
 }
 
-function resolveOwners(
+function featureOwners(
   record: ExternalIssueRecord,
   importingUser: string,
 ): string[] {
-  const assignees = record.assignees.map((a) => a.trim()).filter(Boolean);
+  const assignees = record.assignees.map((a) => a.name.trim()).filter(Boolean);
   if (assignees.length > 0) return Array.from(new Set(assignees));
   if (record.reporter?.trim()) return [record.reporter.trim()];
   return [importingUser.trim() || "werkli-importer"];
@@ -54,6 +54,8 @@ function resolveOwners(
 export interface ContextBatchMapOptions {
   existingFiles: readonly { path: string; content: string }[];
   importingUser: string;
+  storyOwner: string;
+  verifiedAccounts: ReadonlyMap<number, string>;
   enabledCapabilities: readonly Capability[];
 }
 
@@ -65,6 +67,11 @@ export interface MappedContextBatch {
     externalUrl: string;
     kind: "feature" | "story";
     externalId: string;
+    workflow?: {
+      status: string;
+      milestone: string | null;
+      unresolvedAssignees: ExternalIssueRecord["assignees"];
+    };
   }>;
   importedFeatureCount: number;
   importedStoryCount: number;
@@ -129,6 +136,21 @@ export function mapExternalIssuesToContextBatch(
     const title = record.title.trim() || `Imported ${kind} ${externalId}`;
     const id = allocateUniqueId(record.keyPrefix, title, usedIds);
     const { folder, capability } = documentDirectories[kind];
+    const assignees = new Set<string>();
+    const unresolvedAssignees: ExternalIssueRecord["assignees"] = [];
+    if (kind === "story") {
+      for (const identity of record.assignees) {
+        const handle =
+          record.provider !== "jira" &&
+          typeof identity.id === "number" &&
+          Number.isSafeInteger(identity.id) &&
+          identity.id > 0
+            ? options.verifiedAccounts.get(identity.id)
+            : undefined;
+        if (handle) assignees.add(handle);
+        else unresolvedAssignees.push(identity);
+      }
+    }
     const frontmatter = stringify(
       {
         werkli_version: 1,
@@ -136,21 +158,36 @@ export function mapExternalIssuesToContextBatch(
         type: kind,
         title,
         status: record.status,
-        owners: resolveOwners(record, options.importingUser),
+        owners:
+          kind === "story"
+            ? [options.storyOwner]
+            : featureOwners(record, options.importingUser),
+        delivery:
+          kind === "story"
+            ? { status: "not-started", assignees: [...assignees] }
+            : undefined,
         capabilities: [capability],
         relationships: parentId ? [{ type: "part-of", target: parentId }] : [],
         external_source: record.provider,
         external_id: externalId,
         external_url: externalUrl,
-        external_status: record.externalStatus,
+        external_status: kind === "feature" ? record.externalStatus : undefined,
         external_labels: record.labels,
-        external_milestone: record.milestone || undefined,
+        external_milestone:
+          kind === "feature" ? record.milestone || undefined : undefined,
       },
       { blockQuote: false, lineWidth: 0 },
     );
     return {
       path: `${folder}/${id}.md`,
       stableId: id,
+      ...(kind === "story" && {
+        workflow: {
+          status: record.externalStatus,
+          milestone: record.milestone,
+          unresolvedAssignees,
+        },
+      }),
       externalUrl,
       content: `---\n${frontmatter}---\n${markdown}\n`,
       kind,
@@ -267,6 +304,19 @@ export function mapExternalIssuesToContextBatch(
     validCandidates = valid;
   }
 
+  for (const file of validCandidates) {
+    for (const { name, id } of file.workflow?.unresolvedAssignees ?? []) {
+      warnings.push({
+        externalId: file.externalId,
+        code: "unresolved_assignee",
+        message:
+          `No verified member match for ${name}${id == null ? "" : ` (${id})`}. Choose an Assignee in Story details.`.slice(
+            0,
+            2000,
+          ),
+      });
+    }
+  }
   return {
     files: validCandidates,
     importedFeatureCount: validCandidates.filter((f) => f.kind === "feature")

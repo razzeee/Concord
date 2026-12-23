@@ -4316,6 +4316,14 @@ export const workspaceImports = pgTable(
             externalId: string;
             externalUrl: string;
             kind: "feature" | "story";
+            workflow?: {
+              status: string;
+              milestone: string | null;
+              unresolvedAssignees: {
+                name: string;
+                id?: number | string | undefined;
+              }[];
+            };
           }[];
           reviewRecoveryJobId?: string;
           reviewCreateStarted?: boolean;

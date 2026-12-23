@@ -17,7 +17,7 @@ export interface ExternalIssueRecord {
   externalUrl: string;
   labels: string[];
   milestone: string | null;
-  assignees: string[];
+  assignees: { name: string; id?: number | string | undefined }[];
   reporter: string | null;
   parentExternalId: string | null;
   epicExternalId?: string | null;

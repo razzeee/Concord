@@ -8,13 +8,18 @@ import {
   vi,
 } from "vitest";
 import { eq, sql } from "drizzle-orm";
-import { hashPassword } from "@werkli/auth";
+import { claimHandle, hashPassword } from "@werkli/auth";
+import { parseContextSnapshot } from "@werkli/context";
+import { contextReindexJobSchema } from "@werkli/contracts";
+import { processContextIndex } from "./service.js";
 import {
   auditEvents,
   createDatabase,
   gitForgeConnections,
+  indexedContextArtifacts,
   jobOutbox,
   migrateDatabase,
+  personalGitAccounts,
   repositoryConnections,
   repositoryRevisions,
   users,
@@ -73,6 +78,7 @@ describe.skipIf(!url)("Workspace Imports Worker", () => {
       })
       .returning();
     adminId = admin!.id;
+    await claimHandle(database.db, adminId, "https://werkli.test", "importer");
 
     const [ws] = await database.db
       .insert(workspaces)
@@ -594,6 +600,15 @@ describe.skipIf(!url)("Workspace Imports Worker", () => {
       expect(done?.credentialEncrypted).toBeNull();
       expect(done?.summary?.pullRequestNumber).toBe(7);
       expect(done?.summary?.importedStoryCount).toBe(1);
+      expect(done?.summary?.contextArtifacts).toMatchObject([
+        {
+          externalId: "#10",
+          workflow: {
+            status: "open",
+            unresolvedAssignees: [{ name: "alice" }],
+          },
+        },
+      ]);
     },
   );
 
@@ -982,11 +997,13 @@ describe.skipIf(!url)("Workspace Imports Worker", () => {
     expect(deleteBranch).toHaveBeenCalledWith("concord/app", "stale-branch");
     expect(deleteTag).toHaveBeenCalledWith("concord/app", "v0.1-old");
 
-    const batchPublisher = vi.fn(async () => ({
-      branch: "main",
-      revision: BATCH_SHA,
-      filesWritten: 1,
-    }));
+    const batchPublisher = vi.fn<WorkspaceImportWorkerDeps["batchPublisher"]>(
+      async () => ({
+        branch: "main",
+        revision: BATCH_SHA,
+        filesWritten: 1,
+      }),
+    );
     const [directStory] = await database.db
       .insert(workspaceImports)
       .values({
@@ -1008,6 +1025,53 @@ describe.skipIf(!url)("Workspace Imports Worker", () => {
       })
       .returning();
 
+    const [dev] = await database.db
+      .insert(users)
+      .values({
+        name: "Engineer",
+        email: "dev@import.test",
+        passwordHash: "unused",
+      })
+      .returning();
+    await claimHandle(database.db, dev!.id, "https://werkli.test", "dev");
+    const [former] = await database.db
+      .insert(users)
+      .values({
+        name: "Former member",
+        email: "former@import.test",
+        passwordHash: "unused",
+      })
+      .returning();
+    await claimHandle(database.db, former!.id, "https://werkli.test", "former");
+    await database.db
+      .insert(workspaceMemberships)
+      .values({ workspaceId, userId: dev!.id, roles: ["viewer"] });
+    await database.db.insert(personalGitAccounts).values([
+      {
+        workspaceId,
+        userId: dev!.id,
+        provider: "github",
+        baseUrl: "https://github.com",
+        accountId: 17,
+        credentialEncrypted: "unused",
+      },
+      {
+        workspaceId,
+        userId: adminId,
+        provider: "github",
+        baseUrl: "https://elsewhere.test",
+        accountId: 18,
+        credentialEncrypted: "unused",
+      },
+      {
+        workspaceId,
+        userId: former!.id,
+        provider: "github",
+        baseUrl: "https://github.com",
+        accountId: 19,
+        credentialEncrypted: "unused",
+      },
+    ]);
     const ghIssue = {
       number: 55,
       title: "Direct mode story",
@@ -1015,7 +1079,12 @@ describe.skipIf(!url)("Workspace Imports Worker", () => {
       state: "open",
       html_url: "https://github.com/acme/app/issues/55",
       labels: [],
-      assignees: [],
+      assignees: [
+        { id: 17, login: "alice" },
+        { id: 18, login: "dev" },
+        { id: 19, login: "former" },
+      ],
+      milestone: { title: "M1" },
       user: { login: "pm" },
     };
 
@@ -1055,8 +1124,56 @@ describe.skipIf(!url)("Workspace Imports Worker", () => {
     expect(batchPublisher).toHaveBeenCalledWith(
       expect.objectContaining({ advanceSource: true }),
     );
+    const publication = batchPublisher.mock.calls.at(-1)?.[0];
+    const [story] = parseContextSnapshot(publication!.files, [
+      "core",
+      "product",
+    ]).artifacts;
+    expect(story?.owners).toEqual(["@importer@werkli.test"]);
+    expect(story?.properties.delivery).toEqual({
+      status: "not-started",
+      assignees: ["@dev@werkli.test"],
+    });
+    const [receipt] = await database.db
+      .select()
+      .from(workspaceImports)
+      .where(eq(workspaceImports.id, directStory!.id));
+    expect(receipt?.summary?.contextArtifacts).toMatchObject([
+      {
+        externalId: "#55",
+        workflow: {
+          status: "open",
+          milestone: "M1",
+          unresolvedAssignees: [
+            { id: 18, name: "dev" },
+            { id: 19, name: "former" },
+          ],
+        },
+      },
+    ]);
+    expect(receipt?.warnings).toMatchObject([
+      { externalId: "#55", code: "unresolved_assignee" },
+      { externalId: "#55", code: "unresolved_assignee" },
+    ]);
     const outbox = await database.db.select().from(jobOutbox);
     expect(outbox.some((j) => j.queue === "context-reindex")).toBe(true);
+    await processContextIndex(
+      database.db,
+      contextReindexJobSchema.parse(
+        outbox.find((j) => j.queue === "context-reindex")?.payload,
+      ),
+      crypto.randomUUID(),
+      async () => ({ revision: BATCH_SHA, files: publication!.files }),
+      encryptionKey,
+    );
+    const [indexed] = await database.db.select().from(indexedContextArtifacts);
+    expect(indexed).toMatchObject({
+      owners: ["@importer@werkli.test"],
+      properties: {
+        external_id: "#55",
+        delivery: { status: "not-started", assignees: ["@dev@werkli.test"] },
+      },
+    });
 
     batchPublisher.mockClear();
     const [reimp] = await database.db
