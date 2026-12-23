@@ -49,6 +49,7 @@ async function trackWork(
   count = 1,
   collaborate?: "status" | "assign" | "link" | "owner",
 ) {
+  let standing = "approved";
   const reads: string[] = [];
   const owner =
     "@averylongpersonalhandle@engineering.payments.storefront.example.com";
@@ -84,6 +85,17 @@ async function trackWork(
         if (endpoint === `${base}/stories/refunds/implementation-requests`) {
           expect(editor).toBe(true);
           if (request.method() === "POST") {
+            if (request.postDataJSON().number === 40)
+              return route.fulfill({
+                status: 409,
+                json: {
+                  error: {
+                    code: "unsupported_implementation_source",
+                    message:
+                      "Link a pull request from this repository. Werkli cannot track requests from forks or unknown sources on this host.",
+                  },
+                },
+              });
             if (request.postDataJSON().number === 41)
               return route.fulfill({
                 status: 409,
@@ -269,7 +281,7 @@ async function trackWork(
           title: "Refund a payment",
           path,
           type: "story",
-          status: "approved",
+          status: standing,
           owners: [collaborate === "link" ? owner : "Product team"],
           capabilities: ["product"],
           properties: { delivery },
@@ -429,6 +441,9 @@ async function trackWork(
     });
     await link.click();
     await expect(submit).toBeDisabled();
+    await page.getByLabel("Pull request number").fill("40");
+    await submit.click();
+    await expect(region.getByRole("alert")).toContainText("forks");
     await page.getByLabel("Pull request number").fill("41");
     await submit.click();
     await expect(region.getByRole("alert")).toContainText("Check the Story");
@@ -458,8 +473,15 @@ async function trackWork(
     await expect(
       reader.getByRole("button", { name: "Link pull request" }),
     ).toHaveCount(0);
+    standing = "archived";
+    await page.reload();
+    await expect(unlink).toBeVisible();
+    await expect(link).toHaveCount(0);
     await unlink.click();
     await expect(unlink).toHaveCount(0);
+    await expect(link).toHaveCount(0);
+    standing = "approved";
+    await page.reload();
     await expect(link).toBeVisible();
     await reader.close();
     return;

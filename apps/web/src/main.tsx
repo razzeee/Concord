@@ -120,6 +120,7 @@ import {
   deliveryPullRequestSearch,
   matchesStoryPullRequest,
 } from "@/lib/story-pull-requests";
+import { retiredStory } from "@/lib/story-guidance";
 import {
   storyValidationRevision,
   validationRefreshInterval,
@@ -5145,6 +5146,7 @@ function StoryDelivery({
 }
 
 function ImplementationRequests({
+  allowNew,
   workspaceId,
   storyArtifactId,
   path,
@@ -5152,6 +5154,7 @@ function ImplementationRequests({
   repositories,
   target,
 }: {
+  allowNew: boolean;
   workspaceId: string;
   storyArtifactId: string;
   path: string;
@@ -5199,7 +5202,7 @@ function ImplementationRequests({
       },
     );
   const choices = repositories.filter(
-    (repo) => !target || repo.connectionId === target,
+    (repo) => allowNew && (!target || repo.connectionId === target),
   );
   const repo = choices.find((item) => item.connectionId === selected);
   function submit(
@@ -5435,6 +5438,8 @@ function ArtifactPage() {
       {
         query: {
           enabled: isStoryOrFeature,
+          refetchInterval:
+            artifact?.type === "story" && !revision ? 5000 : false,
           retry: false,
         },
       },
@@ -6300,6 +6305,7 @@ function ArtifactPage() {
 
                     {sources.length > 0 && artifact.id && (
                       <ImplementationRequests
+                        allowNew={!retiredStory(artifact.status)}
                         key={`${artifact.id}:${detail.data.indexedRevision}:${sources.map((repo) => `${repo.connectionId}:${repo.sourceGeneration}`).join(",")}`}
                         workspaceId={workspaceId}
                         storyArtifactId={artifact.id}
@@ -12009,7 +12015,7 @@ function ProductStories({
       (!story.authoritative ||
         !story.id ||
         !delivery ||
-        ["archived", "deprecated", "superseded"].includes(story.status ?? ""))
+        retiredStory(story.status))
     )
       return false;
     if (!delivery) return !filteringDelivery;

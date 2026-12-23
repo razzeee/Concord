@@ -18,7 +18,11 @@ import { NativeSelectOption } from "@/components/ui/native-select";
 import { isNotIndexedError } from "@/lib/api-client";
 import { artifactNavigationSearch } from "@/lib/artifact-navigation";
 import { ErrorAlert, ListSkeleton } from "@/lib/page-primitives";
-import { storyGuidance, type StoryWork } from "@/lib/story-guidance";
+import {
+  retiredStory,
+  storyGuidance,
+  type StoryWork,
+} from "@/lib/story-guidance";
 import { storyImplementation } from "@/lib/story-implementation";
 import { useStoryWork } from "@/lib/story-pull-requests";
 import { orderStories, type productSearch, storyTitle } from "@/story-order";
@@ -225,9 +229,7 @@ function StoryChoices({
   const retired = artifacts.filter(
     (story) =>
       story.type === "story" &&
-      (story.status === "archived" ||
-        story.status === "deprecated" ||
-        story.status === "superseded") &&
+      retiredStory(story.status) &&
       story.authoritative &&
       referenced.has(story.artifactId),
   );

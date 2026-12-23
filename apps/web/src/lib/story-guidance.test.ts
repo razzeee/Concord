@@ -4,6 +4,7 @@ import { storyGuidance } from "./story-guidance";
 function story(artifactId: string, ...targets: string[]) {
   return {
     artifactId,
+    status: "approved" as const,
     relationships: targets.map((target) => ({
       type: "depends-on" as const,
       target,
@@ -12,6 +13,25 @@ function story(artifactId: string, ...targets: string[]) {
     })),
   };
 }
+
+test.each(["archived", "deprecated", "superseded"] as const)(
+  "a reset %s prerequisite cannot be suggested",
+  (status) => {
+    const prior = {
+      ...story("prior"),
+      status,
+      delivery: { status: "not-started" as const, assignees: [] },
+    };
+    const goal = story("goal", "prior");
+    const plan = storyGuidance(
+      [prior, goal],
+      goal,
+      new Map([["prior", "merged"]]),
+    );
+    expect(plan.candidates).toEqual([]);
+    expect(plan.dependents.get(prior)).toContain(goal);
+  },
+);
 
 test("follows a goal across branches and counts each dependent once", () => {
   const start = story("start");

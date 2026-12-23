@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Route } from "@playwright/test";
 import { issueStream } from "./issue-stream";
 
 for (const start of [
@@ -13,6 +13,7 @@ for (const start of [
 ] as const) {
   test(`${start}: choose a repository before starting Workbench`, async ({
     page,
+    browser,
   }) => {
     const workspaceId = "11111111-2222-4333-8444-555555555555";
     const continuedAnalysis = start.startsWith("continued analysis");
@@ -98,9 +99,13 @@ for (const start of [
       storyRevision: currentRevision,
       storyArtifactId: story.id,
     };
-    await page.route(
-      (url) => url.pathname.startsWith("/api/"),
-      async (route) => {
+    const teammate =
+      start === "published story"
+        ? await browser.newPage({ viewport: page.viewportSize() })
+        : undefined;
+    const mockWorkspaceApi =
+      (client: typeof page) =>
+      async (route: Route): Promise<void> => {
         const url = new URL(route.request().url());
         const path = url.pathname;
         const historical =
@@ -113,7 +118,7 @@ for (const start of [
         const responses: Record<string, unknown> = {
           "/api/session": {
             user: {
-              id: workspaceId,
+              id: client === teammate ? apps[0]!.id : workspaceId,
               name: "Engineer",
               email: "engineer@example.test",
             },
@@ -177,7 +182,18 @@ for (const start of [
           [`${base}/artifacts`]: {
             indexStatus: "current",
             indexedRevision: "b".repeat(40),
-            artifacts: start === "new thread" ? [] : [story],
+            artifacts:
+              start === "new thread"
+                ? []
+                : [
+                    {
+                      ...story,
+                      activeThread:
+                        start === "published story" && creations
+                          ? thread.number
+                          : undefined,
+                    },
+                  ],
           },
           [`${base}/artifact`]: {
             artifact: historical
@@ -279,8 +295,13 @@ for (const start of [
           });
         }
         return route.fulfill({ json: responses[path] ?? [] });
-      },
-    );
+      };
+    for (const client of [page, teammate])
+      if (client)
+        await client.route(
+          (url) => url.pathname.startsWith("/api/"),
+          mockWorkspaceApi(client),
+        );
     if (start === "code file") {
       await page.goto(
         `/atlas/code/blob/src/notify.ts?connectionId=${apps[1]!.id}&sourceGeneration=3&rev=${currentRevision}`,
@@ -423,6 +444,12 @@ for (const start of [
     if (start === "published story" || start === "historical published story") {
       await issueStream(page, "/stream");
       const historical = start === "historical published story";
+      if (teammate) {
+        await teammate.goto(`/atlas/artifacts/${story.path}`);
+        await expect(
+          teammate.getByRole("button", { name: "Start coding", exact: true }),
+        ).toBeEnabled();
+      }
       await page.goto(
         `/atlas/artifacts/${story.path}${historical ? `?rev=${historicalRevision}` : ""}`,
       );
@@ -454,8 +481,14 @@ for (const start of [
         storyPath: story.path,
         storyRevision: historical ? historicalRevision : currentRevision,
       });
-      if (!historical) {
+      if (teammate) {
         await expect(page).toHaveURL(/\/workbench\/1$/);
+        const resume = teammate.getByRole("link", { name: "Resume thread" });
+        await expect(resume).toHaveAttribute("href", /workbench\/1$/, {
+          timeout: 15000,
+        });
+        await expect(teammate).toHaveURL(`/atlas/artifacts/${story.path}`);
+        await teammate.close();
         await expect(
           page.getByRole("link", { name: "Story at bbbbbbb" }),
         ).toBeVisible();

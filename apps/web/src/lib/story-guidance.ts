@@ -2,8 +2,18 @@ import type { ArtifactCollection } from "@werkli/contracts";
 
 type Story = Pick<
   ArtifactCollection["artifacts"][number],
-  "artifactId" | "relationships" | "delivery" | "priority" | "scopeChanged"
+  | "artifactId"
+  | "relationships"
+  | "delivery"
+  | "priority"
+  | "scopeChanged"
+  | "status"
 >;
+export function retiredStory(status: string | null | undefined) {
+  return (
+    status === "archived" || status === "deprecated" || status === "superseded"
+  );
+}
 export type StoryWork =
   "merged" | "active" | "confirmed" | "verify" | "done" | "assigned";
 
@@ -90,7 +100,7 @@ export function storyGuidance<T extends Story>(
     }
   }
   const candidates = starts
-    .filter((story) => !inProgress.has(story))
+    .filter((story) => !retiredStory(story.status) && !inProgress.has(story))
     .map((story) => ({
       story,
       following: [...(dependents.get(story) ?? [])],

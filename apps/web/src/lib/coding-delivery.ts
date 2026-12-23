@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useDeliveryCache } from "@/components/board-moves";
 import * as werkli from "@/api/generated/werkli";
 import type { PostApiWorkspacesWorkspaceIdWorkbenchThreads201 } from "@/api/generated/models";
 import { toast } from "@/components/ui/toast";
@@ -8,11 +9,9 @@ import { createUuid } from "@/lib/uuid";
 export function useCodingDelivery(workspaceId: string) {
   const [codingRequestId] = useState(createUuid);
   const client = useQueryClient();
-  function published(reviewUrl?: string | null) {
-    void client.invalidateQueries({
-      queryKey:
-        werkli.getGetApiWorkspacesWorkspaceIdArtifactQueryKey(workspaceId),
-    });
+  const { invalidate } = useDeliveryCache(workspaceId);
+  function published(path: string, reviewUrl?: string | null) {
+    invalidate(path);
     if (reviewUrl) {
       toast({
         title: "Story delivery awaits review",
@@ -28,7 +27,7 @@ export function useCodingDelivery(workspaceId: string) {
   }
   const retry = werkli.usePostApiWorkspacesWorkspaceIdStoriesDelivery({
     mutation: {
-      onSuccess: (result) => published(result.reviewUrl),
+      onSuccess: (result, { data }) => published(data.path, result.reviewUrl),
       onError: (error, { data }) =>
         failed(error.message, data.path, data.baseRevision),
     },
@@ -57,8 +56,16 @@ export function useCodingDelivery(workspaceId: string) {
     deliveryReviewUrl,
   }: PostApiWorkspacesWorkspaceIdWorkbenchThreads201) {
     if (!storyPath || !storyRevision) return;
-    if (deliveryError) failed(deliveryError, storyPath, storyRevision);
-    else published(deliveryReviewUrl);
+    void client.invalidateQueries({
+      queryKey: werkli.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryKey(
+        workspaceId,
+        { storyPath },
+      ),
+    });
+    if (deliveryError) {
+      invalidate(storyPath);
+      failed(deliveryError, storyPath, storyRevision);
+    } else published(storyPath, deliveryReviewUrl);
   }
   return { codingRequestId, report };
 }
