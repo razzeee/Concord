@@ -6,7 +6,15 @@ for (const mode of ["direct", "forge_review"])
     browser,
   }) => trackWork(page, browser, mode));
 
-async function trackWork(page: Page, browser: Browser, mode: string) {
+test("manage delivery from the Story list", async ({ page, browser }) =>
+  trackWork(page, browser, "direct", true));
+
+async function trackWork(
+  page: Page,
+  browser: Browser,
+  mode: string,
+  list = false,
+) {
   const workspaceId = "11111111-2222-4333-8444-555555555555";
   const base = `/api/workspaces/${workspaceId}`;
   const path = "context/product/stories/refunds.md";
@@ -15,7 +23,7 @@ async function trackWork(page: Page, browser: Browser, mode: string) {
   let revision = "a".repeat(40);
   let delivery = { status: "not-started", assignees: ["@ada@team.example"] };
   let history: object[] = [];
-  let offline = true;
+  let offline = !list;
   let cleanup: string[] | undefined;
   let scopeChanged = false;
   let review:
@@ -109,6 +117,21 @@ async function trackWork(page: Page, browser: Browser, mode: string) {
           revision = (history.length + "").repeat(40);
           return route.fulfill({ json: { revision, reviewUrl: null } });
         }
+        const story = {
+          id: "refunds",
+          title: "Refund a payment",
+          path,
+          type: "story",
+          status: "approved",
+          owners: ["Product team"],
+          capabilities: ["product"],
+          properties: { delivery },
+          authoritative: true,
+          markdown: "Show the original payment before issuing a refund.",
+          errors: [],
+          links: [],
+          relationships: [],
+        };
         const responses: Record<string, unknown> = {
           "/api/session": {
             user: {
@@ -135,22 +158,18 @@ async function trackWork(page: Page, browser: Browser, mode: string) {
             { id: "reader", name: "Ada Jones", handle: "@ada@team.example" },
             { id: "editor", name: "Sam Lee", handle: "@sam@team.example" },
           ],
+          [`${base}/artifacts`]: {
+            artifacts:
+              new URL(request.url()).searchParams.get("type") === "story"
+                ? [story]
+                : [],
+            indexedRevision: revision,
+            sourceStatus: "current",
+            indexStatus: "current",
+            filters: { owners: ["Product team"] },
+          },
           [`${base}/artifact`]: {
-            artifact: {
-              id: "refunds",
-              title: "Refund a payment",
-              path,
-              type: "story",
-              status: "approved",
-              owners: ["Product team"],
-              capabilities: ["product"],
-              properties: {},
-              authoritative: true,
-              markdown: "Show the original payment before issuing a refund.",
-              errors: [],
-              links: [],
-              relationships: [],
-            },
+            artifact: story,
             delivery: { ...delivery, scopeChanged },
             deliveryCleanup: cleanup,
             deliveryReview:
@@ -180,9 +199,99 @@ async function trackWork(page: Page, browser: Browser, mode: string) {
         return route.fulfill({ json: responses[endpoint] ?? [] });
       },
     );
-    await client.goto(url);
+    await client.goto(list ? "/atlas/product" : url);
   }
-  const status = page.getByRole("combobox", { name: "Delivery status" });
+  const status = page.getByRole("combobox", {
+    name: "Delivery status",
+    exact: true,
+  });
+  if (list) {
+    const row = page
+      .getByRole("listitem")
+      .filter({ hasText: "Refund a payment" });
+    await expect(row).toContainText("approved");
+    await expect(row).not.toContainText("Not started");
+    const ada = row.getByLabel("Assignee: Ada Jones");
+    await ada.waitFor();
+    await row.getByRole("link", { name: "Refund a payment" }).press("Tab");
+    await expect(ada).toBeFocused();
+    await expect(
+      page.getByRole("tooltip", { name: "Ada Jones" }),
+    ).toBeVisible();
+    await expect(reader.getByLabel("Assignee: Ada Jones")).toBeVisible();
+    await expect(
+      reader.getByRole("button", { name: "Manage delivery" }),
+    ).toHaveCount(0);
+    if (test.info().project.name === "desktop") {
+      await reader.getByLabel("Assignee: Ada Jones").hover();
+      await expect(
+        reader.getByRole("tooltip", { name: "Ada Jones" }),
+      ).toBeVisible();
+    }
+    await expect(
+      row.getByRole("button", { name: "Start coding" }),
+    ).toBeVisible();
+    await row.getByRole("button", { name: "Manage delivery" }).click();
+    await page.getByRole("button", { name: "Start work" }).click();
+    await expect(status).toHaveValue("in-progress");
+    await page.keyboard.press("Escape");
+    await page.reload();
+    await expect(row).toContainText("In progress");
+    const assignee = page.getByLabel("Filter by Assignee");
+    const progress = page.getByLabel("Filter by Delivery status");
+    await assignee.selectOption({ label: "Assigned to me" });
+    await progress.selectOption("in-progress");
+    await page.getByLabel("Filter by Artifact status").selectOption("approved");
+    await page.getByLabel("Filter by owner").selectOption("Product team");
+    await page.getByLabel("Search stories").fill("Refund");
+    await page.getByLabel("Search stories").press("Enter");
+    await expect(page).toHaveURL(/q=Refund/);
+    await page.reload();
+    await expect(assignee).toHaveValue("me");
+    await expect(progress).toHaveValue("in-progress");
+    await expect(row).toBeVisible();
+    await assignee.selectOption({ label: "Unassigned" });
+    await expect(page.getByText("No matching stories")).toBeVisible();
+    await page.getByRole("button", { name: "Clear", exact: true }).click();
+    const manage = row.getByRole("button", { name: "Manage delivery" });
+    await manage.click();
+    await page.getByRole("button", { name: "Edit Assignees" }).click();
+    await page.getByRole("checkbox", { name: /Ada Jones/ }).click();
+    await page.getByRole("button", { name: "Save Assignees" }).click();
+    await expect(
+      page.getByRole("button", { name: "Edit Assignees" }),
+    ).toBeEnabled();
+    await status.selectOption("in-review");
+    await expect(status).toHaveValue("in-review");
+    await status.selectOption("done");
+    await page.getByRole("button", { name: "Mark Done anyway" }).click();
+    await expect(row).toHaveCount(0);
+    await page.getByRole("button", { name: "Show done (1)" }).click();
+    await expect(row).toContainText("Done");
+    await expect(ada).toHaveCount(0);
+    await page.getByRole("button", { name: "Hide done (1)" }).click();
+    await expect(row).toHaveCount(0);
+    await progress.selectOption("done");
+    await expect(row).toBeVisible();
+    await progress.selectOption("");
+    scopeChanged = true;
+    await page.reload();
+    await expect(row).toContainText("Specification changed");
+    await manage.click();
+    await page.getByRole("button", { name: "Keep Done" }).click();
+    await expect(row).toHaveCount(0);
+    await progress.selectOption("done");
+    await manage.click();
+    await page.getByRole("button", { name: "Reopen" }).click();
+    await expect(row).toHaveCount(0);
+    await progress.selectOption("");
+    await expect(row).toContainText("In progress");
+    await row.getByRole("link", { name: "Open story" }).click();
+    await page.reload();
+    await expect(status).toHaveValue("in-progress");
+    await reader.close();
+    return;
+  }
   if (mode === "forge_review") {
     test.setTimeout(60_000);
     const start = page.getByRole("button", { name: "Start work" });

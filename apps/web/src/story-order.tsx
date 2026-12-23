@@ -1,6 +1,7 @@
 import {
   artifactSearchFiltersSchema,
   artifactStatusSchema,
+  storyDeliverySchema,
   type ArtifactCollection,
   type ContextDraft,
 } from "@werkli/contracts";
@@ -39,8 +40,15 @@ export function storyFilters(search: Record<string, unknown>) {
 }
 export function productSearch(search: Record<string, unknown>) {
   const sort = storyOrder(search.sort);
+  const delivery = storyDeliverySchema.shape.status.safeParse(
+    search.delivery,
+  ).data;
+  const assignee =
+    typeof search.assignee === "string" ? search.assignee.trim() : "";
   return {
     ...storyFilters(search),
+    ...(delivery && { delivery }),
+    ...(assignee && { assignee }),
     ...(search.showDelivered === true && { showDelivered: true as const }),
     ...(sort && { sort }),
     ...(search.tab === "reviews" || search.tab === "next"

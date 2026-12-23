@@ -175,11 +175,28 @@ test("hide delivered stories without changing their approval status", async ({
       json: { repositoryFullName: "team/app", pullRequests: [pr] },
     }),
   );
+  let uncertain = false;
+  await page.route(`${base}/artifact?**`, (route) => {
+    const path = new URL(route.request().url()).searchParams.get("path");
+    const done = path === pr.storyPath && pr.storyRevision === revision;
+    return route.fulfill({
+      json: {
+        indexedRevision: revision,
+        sourceStatus: "current",
+        indexStatus: "current",
+        delivery: {
+          status: done ? "done" : "not-started",
+          assignees: [],
+          uncertain: done && uncertain,
+        },
+      },
+    });
+  });
   const delivered = page.getByRole("listitem").filter({
     hasText: "Upgrade a private installation",
   });
   await page.goto("/atlas/product");
-  const show = page.getByRole("button", { name: "Show delivered (1)" });
+  const show = page.getByRole("button", { name: "Show done (1)" });
   await expect(show).toBeVisible();
   await expect(delivered).toHaveCount(0);
   await expect(page.getByText("Copy the reviewed revision")).toBeVisible();
@@ -187,12 +204,40 @@ test("hide delivered stories without changing their approval status", async ({
   await expect(delivered).toContainText("approved");
   await page.reload();
   await expect(delivered).toContainText("Merged PR #42");
-  await page.getByRole("button", { name: "Hide delivered (1)" }).click();
+  await page.getByRole("button", { name: "Hide done (1)" }).click();
   await expect(delivered).toHaveCount(0);
   pr.storyRevision = "b".repeat(40);
   await page.reload();
   await expect(delivered).toBeVisible();
   pr.storyRevision = revision;
+  const story = stories[0]!;
+  await page.route(`${base}/stories/drafts**`, (route) =>
+    route.fulfill({
+      json: {
+        drafts: [
+          {
+            id: "edit",
+            number: 3,
+            path: story.path,
+            artifact: story,
+            existing: true,
+            submitted: true,
+            status: "publishing",
+            review: { state: "open" },
+          },
+        ],
+      },
+    }),
+  );
+  await page.reload();
+  await expect(
+    delivered.getByRole("link", { name: "Pending edits" }),
+  ).toHaveAttribute("href", /drafts\/3/);
+  await page.unroute(`${base}/stories/drafts**`);
+  uncertain = true;
+  await page.reload();
+  await expect(delivered).toContainText("Check delivery status");
+  uncertain = false;
   Object.assign(stories[0]!, {
     scopeChanged: true,
     properties: { delivery: { status: "done" } },

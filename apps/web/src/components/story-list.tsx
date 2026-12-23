@@ -53,6 +53,7 @@ export function StoryList({
 export function StoryRow({
   title,
   status,
+  delivery,
   owner,
   date,
   dateLabel,
@@ -64,6 +65,7 @@ export function StoryRow({
 }: {
   title: ReactNode;
   status: ArtifactStatus | null;
+  delivery?: ReactNode;
   owner: ReactNode;
   date: string | undefined;
   dateLabel: DateLabel;
@@ -88,10 +90,14 @@ export function StoryRow({
           {children}
         </div>
       </div>
-      <span className="flex items-center gap-1.5 text-xs capitalize @3xl:text-sm">
-        {Icon && <Icon aria-hidden className={`size-4 ${color}`} />}
-        {status ?? "Unavailable"}
-      </span>
+      <div className="flex flex-wrap items-center gap-1.5 @3xl:flex-col @3xl:items-start">
+        <span className="flex items-center gap-1.5 text-xs capitalize @3xl:text-sm">
+          <span className="sr-only">Artifact status: </span>
+          {Icon && <Icon aria-hidden className={`size-4 ${color}`} />}
+          {status ?? "Unavailable"}
+        </span>
+        {delivery}
+      </div>
       <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground @3xl:text-sm">
         {owner}
       </div>

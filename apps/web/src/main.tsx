@@ -51,6 +51,7 @@ import {
   QueryClient,
   QueryClientProvider,
   useMutation,
+  useQueries,
   useQuery,
   useQueryClient,
   type UseQueryResult,
@@ -176,6 +177,11 @@ import {
   storyTitle,
 } from "@/story-order";
 import { StoryList, StoryRow } from "@/components/story-list";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { NextStory } from "@/components/next-story";
 import { GapsPage, gapSearch, useGaps } from "@/pages/gaps-page";
 import {
@@ -4604,6 +4610,15 @@ const deliveryLabels = {
   done: "Done",
 };
 
+function canManageDelivery(workspace: ReturnType<typeof useWorkspace>["data"]) {
+  return Boolean(
+    !workspace?.archivedAt &&
+    workspace?.capabilities.includes("product") &&
+    (workspace.actions.includes("product.use") ||
+      workspace.actions.includes("engineering.use")),
+  );
+}
+
 function StoryDelivery({
   workspaceId,
   detail,
@@ -5887,14 +5902,11 @@ function ArtifactPage() {
                         key={`${path}:${detail.data.indexedRevision}`}
                         workspaceId={workspaceId}
                         detail={detail.data}
-                        editable={Boolean(
+                        editable={
                           !revision &&
                           !detail.data.historical &&
-                          !workspace?.archivedAt &&
-                          workspace?.capabilities.includes("product") &&
-                          (workspace.actions.includes("product.use") ||
-                            workspace.actions.includes("engineering.use")),
-                        )}
+                          canManageDelivery(workspace)
+                        }
                         refresh={() => void detail.refetch()}
                       />
                     )}
@@ -11274,8 +11286,12 @@ function ProductStories({
 }) {
   const workspaceSlug = useWorkspaceSlug(workspaceId);
   const session = werkli.useGetApiSession(sessionOptions);
-  const { ownerLabel, resolveOwner } =
-    useWorkspaceMembersDirectory(workspaceId);
+  const {
+    ownerLabel,
+    resolveOwner,
+    list: members,
+    currentUserHandle,
+  } = useWorkspaceMembersDirectory(workspaceId);
   const { data: workspace } = useWorkspace(workspaceId);
   const hasDeliveryCapability = Boolean(
     workspace?.capabilities.includes("delivery"),
@@ -11397,6 +11413,29 @@ function ProductStories({
     stories.data?.indexedRevision,
     true,
   );
+  const deliveries = useQueries({
+    queries: storyList.map((story) =>
+      werkli.getGetApiWorkspacesWorkspaceIdArtifactQueryOptions(
+        workspaceId,
+        { path: story.path },
+        {
+          query: {
+            enabled: tab === "stories" && story.authoritative,
+            retry: false,
+            staleTime: 30_000,
+            refetchInterval: (query) =>
+              query.state.data?.indexedRevision ===
+              stories.data?.indexedRevision
+                ? 30_000
+                : 5_000,
+          },
+        },
+      ),
+    ),
+  });
+  const membersByHandle = new Map(
+    members.map((member) => [member.handle, member]),
+  );
 
   const options =
     features.data?.indexedRevision === stories.data?.indexedRevision
@@ -11456,34 +11495,68 @@ function ProductStories({
     matches.push(draft);
     byPath.set(draft.path, matches);
   }
-  const delivered = new Map<string, string>();
+  const owners = new Set([
+    ...storyList.flatMap((story) => story.owners),
+    ...unfinished.flatMap((draft) => draft.artifact.owners),
+  ]);
+  if (filters.owner) owners.add(filters.owner);
+  const assignees = new Set(
+    members.flatMap((member) => (member.handle ? [member.handle] : [])),
+  );
+  for (const query of deliveries) {
+    for (const handle of query.data?.delivery?.assignees ?? [])
+      assignees.add(handle);
+  }
+  const filteringDelivery = Boolean(filters.delivery || filters.assignee);
+  const pendingEdits = new Map(
+    allDrafts
+      .filter(
+        (draft) =>
+          !isUnfinishedDraft(draft) &&
+          draft.status !== "abandoned" &&
+          draft.status !== "published" &&
+          draft.review?.state !== "closed",
+      )
+      .map((draft) => [draft.path, draft]),
+  );
+  const failedDeliveries = deliveries.filter((query) => query.isError);
+  let doneCount = 0;
   const visibleStories = storyList.filter((story, index) => {
-    const threads = storyThreadQueries[index];
-    const prs = prsByPath.get(story.path);
+    const detail = deliveries[index]?.data;
+    const delivery = detail?.delivery;
+    if (!delivery) return !filteringDelivery;
+    if (filters.delivery && delivery.status !== filters.delivery) return false;
+    if (filters.assignee === "unassigned") {
+      if (delivery.assignees.length) return false;
+    } else if (filters.assignee) {
+      const handle =
+        filters.assignee === "me" ? currentUserHandle : filters.assignee;
+      if (!handle || !delivery.assignees.includes(handle)) return false;
+    }
     if (
-      !story.authoritative ||
+      delivery.status !== "done" ||
+      delivery.uncertain ||
+      delivery.scopeChanged ||
       story.scopeChanged ||
       byPath.has(story.path) ||
+      pendingEdits.has(story.path) ||
       !draftsReady ||
-      !stories.data ||
-      !threads?.isSuccess ||
-      threads.data.length === 30 ||
-      !prs ||
-      prs.pending ||
-      prs.hasUnavailableSource
+      deliveries[index]?.isError ||
+      detail.indexedRevision !== stories.data?.indexedRevision ||
+      detail.sourceStatus !== "current" ||
+      detail.indexStatus !== "current" ||
+      detail.deliveryCleanup?.length ||
+      (detail.deliveryReview &&
+        !["closed", "rejected"].includes(detail.deliveryReview.state))
     )
       return true;
-    const implementation = storyImplementation(
-      story,
-      stories.data.indexedRevision,
-      threads.data,
-      prs.pullRequests,
-      false,
-    );
-    if (implementation?.state !== "merged") return true;
-    delivered.set(story.path, implementation.label);
-    return filters.showDelivered;
+    doneCount++;
+    return filters.showDelivered || filters.delivery === "done";
   });
+  const visiblePaths = new Set(visibleStories.map((story) => story.path));
+  const visibleDrafts = filteringDelivery
+    ? activeDrafts.filter((draft) => visiblePaths.has(draft.path))
+    : activeDrafts;
   const rows = orderStories(
     [
       ...visibleStories.map((story) => {
@@ -11499,7 +11572,7 @@ function ProductStories({
             }),
         };
       }),
-      ...activeDrafts.filter((draft) => !publishedPaths.has(draft.path)),
+      ...visibleDrafts.filter((draft) => !publishedPaths.has(draft.path)),
     ],
     order,
   );
@@ -11510,17 +11583,27 @@ function ProductStories({
     workspaceId,
     publicationMode: workspace?.contextPublicationMode,
     enabled: canEdit && !workspace?.archivedAt,
-    scope: JSON.stringify([tab, storyFilters(filters), filters.showDelivered]),
+    scope: JSON.stringify([
+      tab,
+      storyFilters(filters),
+      filters.showDelivered,
+      filters.delivery,
+      filters.assignee,
+    ]),
     stories:
       tab === "stories" && stories.data
         ? { ...stories.data, artifacts: visibleStories }
         : undefined,
-    drafts: tab === "stories" ? activeDrafts : undefined,
+    drafts: tab === "stories" ? visibleDrafts : undefined,
     features: features.data,
   });
   const abandonedDrafts = allDrafts.filter((d) => d.status === "abandoned");
   const hasFilters = Boolean(
-    filters.q || filters.status || filters.feature || filters.owner,
+    filters.q ||
+    filters.status ||
+    filters.feature ||
+    filters.owner ||
+    filteringDelivery,
   );
   const localEdits = useLocalEditList({
     actions: workspace?.actions ?? [],
@@ -11637,7 +11720,7 @@ function ProductStories({
         >
           <TabsList variant="line" aria-label="Story views">
             <TabsTrigger value="stories">
-              Stories
+              Stories list
               <Badge variant="secondary">{rows.length}</Badge>
             </TabsTrigger>
             {canEdit && <TabsTrigger value="reviews">In review</TabsTrigger>}
@@ -11723,7 +11806,7 @@ function ProductStories({
             </InputGroup>
 
             <NativeSelect
-              aria-label="Filter by status"
+              aria-label="Filter by Artifact status"
               value={filters.status ?? ""}
               onChange={(e) =>
                 updateFilter({
@@ -11731,9 +11814,9 @@ function ProductStories({
                     ArtifactStatus | undefined,
                 })
               }
-              className="w-36 max-sm:flex-1"
+              className="w-36 max-sm:flex-[1_1_9rem]"
             >
-              <NativeSelectOption value="">All statuses</NativeSelectOption>
+              <NativeSelectOption value="">Artifact status</NativeSelectOption>
               {artifactStatuses.map((status) => (
                 <NativeSelectOption key={status} value={status}>
                   {status}
@@ -11741,6 +11824,58 @@ function ProductStories({
               ))}
             </NativeSelect>
 
+            <NativeSelect
+              aria-label="Filter by Delivery status"
+              value={filters.delivery ?? ""}
+              onChange={(event) =>
+                updateFilter({
+                  delivery: (event.target.value ||
+                    undefined) as Filters["delivery"],
+                })
+              }
+              className="w-36 max-sm:flex-[1_1_9rem]"
+            >
+              <NativeSelectOption value="">Delivery status</NativeSelectOption>
+              {Object.entries(deliveryLabels).map(([value, label]) => (
+                <NativeSelectOption key={value} value={value}>
+                  {label}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+            <NativeSelect
+              aria-label="Filter by Assignee"
+              value={filters.assignee ?? ""}
+              onChange={(event) =>
+                updateFilter({ assignee: event.target.value || undefined })
+              }
+              className="w-40 max-sm:flex-[1_1_9rem]"
+            >
+              <NativeSelectOption value="">All Assignees</NativeSelectOption>
+              <NativeSelectOption value="me">Assigned to me</NativeSelectOption>
+              <NativeSelectOption value="unassigned">
+                Unassigned
+              </NativeSelectOption>
+              {[...assignees].map((handle) => (
+                <NativeSelectOption key={handle} value={handle}>
+                  {membersByHandle.get(handle)?.name ?? handle}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+            <NativeSelect
+              aria-label="Filter by owner"
+              value={filters.owner ?? ""}
+              onChange={(event) =>
+                updateFilter({ owner: event.target.value || undefined })
+              }
+              className="w-36 max-sm:flex-[1_1_9rem]"
+            >
+              <NativeSelectOption value="">All owners</NativeSelectOption>
+              {[...owners].map((owner) => (
+                <NativeSelectOption key={owner} value={owner}>
+                  {ownerLabel(owner)}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
             {options.length > 0 ? (
               <RichCombobox
                 aria-label="Filter by feature"
@@ -11764,7 +11899,8 @@ function ProductStories({
               />
             ) : null}
 
-            {delivered.size > 0 || filters.showDelivered ? (
+            {filters.delivery === undefined &&
+            (doneCount > 0 || filters.showDelivered) ? (
               <Button
                 type="button"
                 size="sm"
@@ -11775,8 +11911,7 @@ function ProductStories({
                   })
                 }
               >
-                {filters.showDelivered ? "Hide" : "Show"} delivered (
-                {delivered.size})
+                {filters.showDelivered ? "Hide" : "Show"} done ({doneCount})
               </Button>
             ) : null}
             {hasFilters ? (
@@ -11803,6 +11938,15 @@ function ProductStories({
             </div>
           </form>
           {bulk.selecting && bulk.toolbar}
+          {failedDeliveries.length > 0 && (
+            <ErrorAlert
+              title="Could not load delivery for some stories"
+              message="Delivery and Assignee filters may omit these stories."
+              onRetry={() =>
+                failedDeliveries.forEach((query) => void query.refetch())
+              }
+            />
+          )}
           {canEdit && drafts.error && (
             <ErrorAlert
               title="Could not load unpublished changes"
@@ -11829,6 +11973,8 @@ function ProductStories({
 
           {!rows.length &&
           (stories.isPending ||
+            (filteringDelivery &&
+              deliveries.some((query) => query.isLoading)) ||
             (canEdit && drafts.isPending && stories.isSuccess)) ? (
             <ListSkeleton label="Loading stories" rowClassName="h-14" />
           ) : isNotIndexedError(stories.error) &&
@@ -11898,7 +12044,11 @@ function ProductStories({
                   );
                 }
                 const index = threadIndex.get(story.path)!;
+                const query = deliveries[index];
+                const detail = query?.data;
+                const delivery = detail?.delivery;
                 const changes = byPath.get(story.path) ?? [];
+                const pending = pendingEdits.get(story.path);
                 const { latest } = story;
                 const selectionKey =
                   bulk.unpublished && latest ? latest.id : story.path;
@@ -11911,6 +12061,16 @@ function ProductStories({
                       t.storyMatchesCurrent),
                 );
                 const prs = prsByPath.get(story.path);
+                const implementation =
+                  delivery?.status === "done" && stories.data && prs
+                    ? storyImplementation(
+                        story,
+                        stories.data.indexedRevision,
+                        storyThreads,
+                        prs.pullRequests,
+                        prs.pending || prs.hasUnavailableSource,
+                      )
+                    : undefined;
                 const storyPrs = (prs?.pullRequests ?? []).filter((pr) =>
                   matchesStoryPullRequest(pr, story, {
                     revision: stories.data?.indexedRevision,
@@ -11940,6 +12100,54 @@ function ProductStories({
                     selected={bulk.selected.has(selectionKey)}
                     checkbox={bulk.checkbox(selectionKey)}
                     status={story.status ?? "proposed"}
+                    delivery={
+                      delivery &&
+                      detail && (
+                        <>
+                          {delivery.status !== "not-started" && (
+                            <Badge variant="secondary">
+                              <span className="sr-only">Delivery status: </span>
+                              {deliveryLabels[delivery.status]}
+                            </Badge>
+                          )}
+                          {canManageDelivery(workspace) &&
+                            !query.isError &&
+                            !detail.historical && (
+                              <Dialog>
+                                <DialogTrigger
+                                  render={
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      aria-label="Manage delivery"
+                                    />
+                                  }
+                                >
+                                  Delivery
+                                </DialogTrigger>
+                                <DialogContent>
+                                  <DialogHeader>
+                                    <DialogTitle>Manage delivery</DialogTitle>
+                                    <DialogDescription className="wrap-anywhere">
+                                      {story.title}
+                                    </DialogDescription>
+                                  </DialogHeader>
+                                  <StoryDelivery
+                                    key={detail.indexedRevision}
+                                    detail={detail}
+                                    workspaceId={workspaceId}
+                                    editable
+                                    refresh={() => {
+                                      void query.refetch();
+                                      void stories.refetch();
+                                    }}
+                                  />
+                                </DialogContent>
+                              </Dialog>
+                            )}
+                        </>
+                      )
+                    }
                     dateLabel={dateLabel}
                     date={
                       showCreated
@@ -12044,10 +12252,54 @@ function ProductStories({
                       ) : null
                     }
                   >
-                    {delivered.has(story.path) && (
+                    {implementation?.state === "merged" && (
                       <span className="text-xs text-muted-foreground">
-                        {delivered.get(story.path)}
+                        {implementation.label}
                       </span>
+                    )}
+                    {delivery && delivery.assignees.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+                        Assignees
+                        {delivery.assignees.map((handle) => {
+                          const member = membersByHandle.get(handle);
+                          const name = member?.name ?? handle;
+                          return (
+                            <Tooltip key={handle}>
+                              <TooltipTrigger
+                                aria-label={`Assignee: ${name}`}
+                                render={<span tabIndex={0} />}
+                              >
+                                <Avatar className="size-6">
+                                  <WorkspaceAvatarImage
+                                    workspaceId={workspaceId}
+                                    identity={member?.id}
+                                  />
+                                  <AvatarFallback>
+                                    {name
+                                      .replace(/^@/, "")
+                                      .slice(0, 1)
+                                      .toUpperCase()}
+                                  </AvatarFallback>
+                                </Avatar>
+                              </TooltipTrigger>
+                              <TooltipContent>{name}</TooltipContent>
+                            </Tooltip>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {pending && (
+                      <Link
+                        to="/$workspaceSlug/drafts/$draftNumber"
+                        params={{
+                          workspaceSlug,
+                          draftNumber: String(pending.number),
+                        }}
+                        search={filters}
+                        className="text-xs text-primary hover:underline"
+                      >
+                        Pending edits
+                      </Link>
                     )}
                     {changes.map((draft) => (
                       <div key={draft.id} className="flex items-center gap-2">
@@ -12069,7 +12321,20 @@ function ProductStories({
                         {mergeLink(draft)}
                       </div>
                     ))}
-                    {story.scopeChanged && (
+                    {delivery?.uncertain && (
+                      <span className="text-xs font-medium">
+                        Check delivery status
+                      </span>
+                    )}
+                    {detail?.deliveryReview &&
+                      !["closed", "rejected"].includes(
+                        detail.deliveryReview.state,
+                      ) && (
+                        <span className="text-xs font-medium">
+                          Pending delivery review
+                        </span>
+                      )}
+                    {(story.scopeChanged || delivery?.scopeChanged) && (
                       <span className="text-xs font-medium">
                         Specification changed
                       </span>
@@ -12152,9 +12417,9 @@ function ProductStories({
                 );
               })}
             </StoryList>
-          ) : delivered.size > 0 ? (
+          ) : doneCount > 0 ? (
             <p className="text-sm text-muted-foreground" role="status">
-              All matching stories have been delivered.
+              All matching stories are Done.
             </p>
           ) : stories.isSuccess &&
             draftsReady &&
