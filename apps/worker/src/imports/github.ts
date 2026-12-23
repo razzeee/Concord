@@ -5,6 +5,7 @@ import {
 } from "./http.js";
 import {
   StoryImportProviderError,
+  forgeAccountId,
   type ExternalIssueRecord,
   type ProviderFetchOptions,
 } from "./types.js";
@@ -108,7 +109,7 @@ export async function fetchGitHubIssues(
         .map((l) => (typeof l === "string" ? l : (l?.name ?? "")))
         .filter(Boolean);
       const assignees = (raw.assignees ?? [])
-        .map(({ login, id }) => ({ name: login ?? "", id }))
+        .map(({ login, id }) => ({ name: login ?? "", id: forgeAccountId(id) }))
         .filter(({ name, id }) => name || Number.isSafeInteger(id));
 
       records.push({

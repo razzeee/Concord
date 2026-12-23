@@ -43,3 +43,7 @@ export async function claimHandle(
       },
     );
 }
+
+export function formatHandle(handle: string, origin: string) {
+  return `@${handle}@${new URL(origin).host}`;
+}

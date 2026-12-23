@@ -220,7 +220,7 @@ export function registerOidcRoutes(
     reply: FastifyReply,
     provider: ActiveOidcProvider,
     subject: string,
-    claims: Record<string, unknown>,
+    claims: client.IDToken,
     attempt: typeof oidcLoginAttempts.$inferSelect,
   ) {
     if (claims.email_verified !== true || typeof claims.email !== "string")
@@ -489,7 +489,7 @@ export function registerOidcRoutes(
           reply,
           active,
           claims.sub,
-          claims as Record<string, unknown>,
+          claims,
           attempt,
         );
         return reply.redirect(ready ? "/login?oidc=handle" : failureLocation);

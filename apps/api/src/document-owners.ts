@@ -1,3 +1,4 @@
+import { formatHandle } from "@werkli/auth";
 import { createHmac } from "node:crypto";
 import type { ContextDraftConflict } from "@werkli/contracts";
 import {
@@ -40,7 +41,7 @@ export async function validateOwnerHandles(db: SqlExecutor, owners: string[]) {
     );
   if (
     handles.some(({ handle, origin }) =>
-      addresses.has(`@${handle}@${new URL(origin).host}`),
+      addresses.has(formatHandle(handle, origin)),
     )
   )
     throw new ExtensionHttpError(
@@ -80,7 +81,7 @@ export async function personalHandle(db: SqlExecutor, userId: string) {
     })
     .from(federationHandles)
     .where(eq(federationHandles.userId, userId));
-  return identity && `@${identity.handle}@${new URL(identity.origin).host}`;
+  return identity && formatHandle(identity.handle, identity.origin);
 }
 
 export async function activeAssignees(
@@ -98,7 +99,7 @@ export async function activeAssignees(
     .innerJoin(federationHandles, eq(users.id, federationHandles.userId))
     .where(workspaceAccounts(db, workspaceId));
   const members = new Set(
-    accounts.map(({ handle, origin }) => `@${handle}@${new URL(origin).host}`),
+    accounts.map(({ handle, origin }) => formatHandle(handle, origin)),
   );
   return [
     ...new Set(

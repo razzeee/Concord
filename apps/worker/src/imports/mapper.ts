@@ -1,3 +1,4 @@
+import type { workspaceImports } from "@werkli/database";
 import { parseContextSnapshot } from "@werkli/context";
 import {
   documentDirectories,
@@ -60,19 +61,16 @@ export interface ContextBatchMapOptions {
 }
 
 export interface MappedContextBatch {
-  files: Array<{
-    path: string;
-    content: string;
-    stableId: string;
-    externalUrl: string;
-    kind: "feature" | "story";
-    externalId: string;
-    workflow?: {
-      status: string;
-      milestone: string | null;
-      unresolvedAssignees: ExternalIssueRecord["assignees"];
-    };
-  }>;
+  files: Array<
+    {
+      path: string;
+      content: string;
+    } & NonNullable<
+      NonNullable<
+        typeof workspaceImports.$inferSelect.summary
+      >["contextArtifacts"]
+    >[number]
+  >;
   importedFeatureCount: number;
   importedStoryCount: number;
   skippedExistingCount: number;
@@ -141,10 +139,7 @@ export function mapExternalIssuesToContextBatch(
     if (kind === "story") {
       for (const identity of record.assignees) {
         const handle =
-          record.provider !== "jira" &&
-          typeof identity.id === "number" &&
-          Number.isSafeInteger(identity.id) &&
-          identity.id > 0
+          typeof identity.id === "number"
             ? options.verifiedAccounts.get(identity.id)
             : undefined;
         if (handle) assignees.add(handle);

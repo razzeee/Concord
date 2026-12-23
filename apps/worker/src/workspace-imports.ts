@@ -15,6 +15,7 @@ import {
   loadWorkspaceMembership,
   repositoryWriteAccess,
   verifyRepositoryAccess,
+  formatHandle,
 } from "@werkli/auth";
 import {
   cancellableWorkspaceImportStages,
@@ -875,7 +876,7 @@ async function verifiedImportAccounts(
         includeOrganization: true,
       })
     )
-      verified.set(accountId, `@${handle}@${new URL(origin).host}`);
+      verified.set(accountId, formatHandle(handle, origin));
   }
   return verified;
 }
@@ -987,8 +988,7 @@ async function runStoryImport(
       .limit(1);
     if (u) {
       importingUser = row.createdByUserId;
-      if (u.handle && u.origin)
-        storyOwner = `@${u.handle}@${new URL(u.origin).host}`;
+      if (u.handle && u.origin) storyOwner = formatHandle(u.handle, u.origin);
       authorName = sharedDisplayNameSchema.parse(u.name);
     }
   }
@@ -1078,9 +1078,7 @@ async function runStoryImport(
       record.kind === "feature"
         ? []
         : record.assignees.flatMap(({ id }) =>
-            typeof id === "number" && Number.isSafeInteger(id) && id > 0
-              ? [id]
-              : [],
+            typeof id === "number" ? [id] : [],
           ),
     ),
   );

@@ -5,6 +5,7 @@ import {
 } from "./http.js";
 import {
   StoryImportProviderError,
+  forgeAccountId,
   type ExternalIssueRecord,
   type ProviderFetchOptions,
 } from "./types.js";
@@ -91,7 +92,10 @@ export async function fetchGitLabIssues(
       }
 
       const assignees = (raw.assignees ?? [])
-        .map((a) => ({ name: a.username ?? a.name ?? "", id: a.id }))
+        .map((a) => ({
+          name: a.username ?? a.name ?? "",
+          id: forgeAccountId(a.id),
+        }))
         .filter(({ name, id }) => name || Number.isSafeInteger(id));
       const labels = Array.isArray(raw.labels)
         ? raw.labels.filter(

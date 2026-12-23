@@ -5,6 +5,12 @@ import type {
 
 export type ExternalIssueKind = "feature" | "story" | "subtask";
 
+export function forgeAccountId(id: unknown) {
+  return typeof id === "number" && Number.isSafeInteger(id) && id > 0
+    ? id
+    : undefined;
+}
+
 export interface ExternalIssueRecord {
   provider: Exclude<WorkspaceImportProvider, "git">;
   externalId: string;
