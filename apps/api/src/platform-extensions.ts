@@ -1812,14 +1812,17 @@ export function registerPlatformExtensionRoutes(
       );
   }
 
-  async function priorityColumns(
-    workspaceId: string,
+  async function visibleDeliveryStories(
     access: WorkspaceAccess,
     run: typeof contextIndexRuns.$inferSelect,
-    anchor?: string,
   ) {
     const stories = await db
-      .select()
+      .select({
+        path: indexedContextArtifacts.path,
+        stableId: indexedContextArtifacts.stableId,
+        properties: indexedContextArtifacts.properties,
+        status: indexedContextArtifacts.status,
+      })
       .from(indexedContextArtifacts)
       .where(
         and(
@@ -1830,7 +1833,6 @@ export function registerPlatformExtensionRoutes(
           ),
           eq(indexedContextArtifacts.authoritative, true),
           eq(indexedContextArtifacts.type, "story"),
-          sql`${indexedContextArtifacts.status} not in ('archived','deprecated','superseded')`,
           isNotNull(indexedContextArtifacts.stableId),
         ),
       )
@@ -1841,14 +1843,29 @@ export function registerPlatformExtensionRoutes(
         "context_artifact_limit",
         "The context index exceeds its artifact limit",
       );
-    const hasImplicit = stories.some(
+    return stories;
+  }
+
+  async function priorityColumns(
+    workspaceId: string,
+    access: WorkspaceAccess,
+    run: typeof contextIndexRuns.$inferSelect,
+    anchor?: string,
+  ) {
+    const stories = await visibleDeliveryStories(access, run);
+    const active = stories.filter(
+      (story) =>
+        story.status &&
+        !["archived", "deprecated", "superseded"].includes(story.status),
+    );
+    const hasImplicit = active.some(
       (story) => story.properties.delivery === undefined,
     );
     const work = hasImplicit
       ? await storyListWork(workspaceId, access, run, stories)
       : undefined;
     const columns: PriorityColumns = new Map();
-    for (const story of stories) {
+    for (const story of active) {
       const id = story.stableId!;
       const inferred = work?.get(story.path)?.delivery;
       const status =
@@ -7529,22 +7546,27 @@ export function registerPlatformExtensionRoutes(
           if (path && collectionPaths.has(path) && !cachedPrs.has(number))
             missing.add(number);
         }
+        let directLimit = 1;
         for (let page = 1; missing.size > 1 && page <= 2; page++) {
           const open = await client
             .listPullRequests({ state: "open", limit: 100, page })
-            .catch(() => []);
+            .catch(() => null);
+          if (!open) break;
           for (const pr of open) {
             if (missing.delete(pr.number)) cachedPrs.set(pr.number, pr);
           }
-          if (open.length < 100) break;
+          if (open.length < 100) {
+            directLimit = 2;
+            break;
+          }
         }
-        if (missing.size === 1) {
-          const number = missing.values().next().value!;
-          cachedPrs.set(
-            number,
-            await client.getPullRequest(number).catch(() => null),
-          );
-        }
+        if (missing.size <= directLimit)
+          for (const number of missing) {
+            cachedPrs.set(
+              number,
+              await client.getPullRequest(number).catch(() => null),
+            );
+          }
       }
       for (const { url, number, path } of links) {
         if (listed.has(url)) continue;
@@ -9098,7 +9120,7 @@ export function registerPlatformExtensionRoutes(
     workspaceId: string,
     access: WorkspaceAccess,
     run: typeof contextIndexRuns.$inferSelect,
-    stories: (typeof indexedContextArtifacts.$inferSelect)[],
+    stories: Awaited<ReturnType<typeof visibleDeliveryStories>>,
     userId?: string,
   ) {
     const ids = stories.flatMap((story) =>
@@ -22672,6 +22694,7 @@ export function registerPlatformExtensionRoutes(
     retryImplementationLink,
     inferredDone,
     storyListWork,
+    visibleDeliveryStories,
     priorityColumns,
     checkStoryCapabilities,
     deliveryAction,

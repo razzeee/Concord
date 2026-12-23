@@ -14639,7 +14639,7 @@ Merged in 2024. Tracker: completed.
           capabilities: ["product"],
           authoritative: true,
           markdown: "",
-          searchDocument: "",
+          searchDocument: id,
         });
         await database.db.insert(auditEvents).values({
           workspaceId,
@@ -14660,6 +14660,7 @@ Merged in 2024. Tracker: completed.
         });
       }
       let outage = false;
+      let closedLinks = false;
       let count = 33;
       mock.mockImplementation(async (input) => {
         const url = new URL(String(input));
@@ -14677,7 +14678,10 @@ Merged in 2024. Tracker: completed.
             html_url: href,
             web_url: href,
             url: href,
-            state: i < 30 ? "closed" : pr.state,
+            state:
+              i < 30 || (closedLinks && name === "app" && number <= 3)
+                ? "closed"
+                : pr.state,
           };
         });
         if (name === "other" && outage)
@@ -14686,7 +14690,9 @@ Merged in 2024. Tracker: completed.
         if (number)
           return Response.json(pulls.find((row) => row.number === number));
         const rows =
-          url.searchParams.get("state") === pr.state ? pulls.slice(30) : pulls;
+          url.searchParams.get("state") === pr.state
+            ? pulls.filter((row) => row.state === pr.state)
+            : pulls;
         const size = Number(
           url.searchParams.get(provider === "forgejo" ? "limit" : "per_page"),
         );
@@ -14698,14 +14704,16 @@ Merged in 2024. Tracker: completed.
         });
       });
       const peer = { origin, cookie: await signIn() };
-      const list = async (actor = headers) => {
+      const list = async (actor = headers, filter = "") => {
         mock.mockClear();
         const response = await app.inject({
           headers: actor,
-          url: `${base}/artifacts?type=story&storyWork=true`,
+          url: `${base}/artifacts?type=story&capability=product&storyWork=true${filter}`,
         });
         expect(response.statusCode, response.body).toBe(200);
-        expect(mock.mock.calls.length).toBeLessThanOrEqual(count > 100 ? 6 : 4);
+        expect(mock.mock.calls.length).toBeLessThanOrEqual(
+          closedLinks || count > 100 ? 6 : 4,
+        );
         return response.json().artifacts;
       };
       for (const draft of [false, false, true]) {
@@ -14747,15 +14755,71 @@ Merged in 2024. Tracker: completed.
         },
       });
       expect(reordered.statusCode, reordered.body).toBe(200);
+      closedLinks = true;
+      count = 33;
+      const unfiltered = await list();
+      const [searched] = await list(peer, "&q=second");
+      expect(searched).toEqual(unfiltered[1]);
+      expect(searched.delivery).toEqual({
+        status: "in-progress",
+        assignees: [],
+      });
+      expect(unfiltered[0].delivery.uncertain).toBeUndefined();
+      const move = await app.inject({
+        headers: peer,
+        method: "POST",
+        url: `${base}/stories/priority`,
+        payload: {
+          id: "second",
+          version: searched.priority.version,
+          side: "after",
+          anchor: "internal-0",
+          status: "in-progress",
+        },
+      });
+      expect(move.statusCode, move.body).toBe(200);
+      closedLinks = false;
+      count = 533;
+      const overflow = await list();
+      expect(await list(peer, "&q=second&status=approved")).toEqual([
+        overflow[1],
+      ]);
+      expect(overflow[1].delivery.uncertain).toBe(true);
+      const retired = and(
+        eq(indexedContextArtifacts.runId, run!.id),
+        eq(indexedContextArtifacts.stableId, "second"),
+      );
       await database.db
         .update(indexedContextArtifacts)
-        .set({ properties: { delivery: { status: "done", assignees: [] } } })
-        .where(
-          and(
-            eq(indexedContextArtifacts.runId, run!.id),
-            eq(indexedContextArtifacts.stableId, "second"),
-          ),
-        );
+        .set({ status: "archived" })
+        .where(retired);
+      const active = await list(headers, "&status=approved");
+      expect(active.map((row: { id: string }) => row.id)).toEqual([
+        "internal-0",
+        "third",
+      ]);
+      expect(active[0].delivery.uncertain).toBe(true);
+      const blocked = await app.inject({
+        headers,
+        method: "POST",
+        url: `${base}/stories/priority`,
+        payload: {
+          id: "third",
+          version: active[1].priority.version,
+          side: "before",
+          anchor: "internal-0",
+          status: "in-review",
+        },
+      });
+      expect(blocked.statusCode, blocked.body).toBe(409);
+      count = 133;
+      await database.db
+        .update(indexedContextArtifacts)
+        .set({
+          status: "approved",
+          properties: { delivery: { status: "done", assignees: [] } },
+        })
+        .where(retired);
       expect((await list())[1]).toMatchObject({
         delivery: { status: "done" },
         openPr: { number: 2 },

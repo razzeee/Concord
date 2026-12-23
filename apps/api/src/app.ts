@@ -11430,11 +11430,9 @@ export async function createApp(options: AppOptions) {
                 workspaceId,
                 context.access,
                 context.run,
-                artifacts.filter(
-                  (item) =>
-                    item.type === "story" &&
-                    item.authoritative &&
-                    item.stableId,
+                await platformExtensions.visibleDeliveryStories(
+                  context.access,
+                  context.run,
                 ),
                 user.id,
               )

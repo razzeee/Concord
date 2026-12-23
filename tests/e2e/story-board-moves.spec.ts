@@ -265,6 +265,29 @@ async function boards(page: Page, browser: Browser) {
   return { peer, column, menu, move, refund, receipts, state, acceptReview };
 }
 
+test("Board sends Story searches to the server with delivery enabled", async ({
+  page,
+  browser,
+}) => {
+  const { peer } = await boards(page, browser);
+  const request = page.waitForRequest(
+    (req) =>
+      req.url().includes("/artifacts?") &&
+      new URL(req.url()).searchParams.get("q") === "Refund",
+  );
+  await page.getByLabel("Search stories").fill("Refund");
+  await page.getByLabel("Search stories").press("Enter");
+  expect(
+    Object.fromEntries(new URL((await request).url()).searchParams),
+  ).toMatchObject({
+    type: "story",
+    capability: "product",
+    storyWork: "true",
+    q: "Refund",
+  });
+  await peer.close();
+});
+
 test("report an accepted status when the chosen neighbor moved", async ({
   page,
   browser,
