@@ -6464,9 +6464,10 @@ async function recordExternalDelivery(
     );
     const changed = old && storyScopeChanged(old, story);
     const scopeChanged =
-      before.status === after.status &&
-      before.status !== "not-started" &&
-      changed;
+      changed &&
+      ((before.status === "done" && after.status === "done") ||
+        ((before.status === "in-progress" || before.status === "in-review") &&
+          (after.status === "in-progress" || after.status === "in-review")));
     if (
       !scopeChanged &&
       before.status === after.status &&

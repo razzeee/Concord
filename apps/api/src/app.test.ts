@@ -19434,6 +19434,35 @@ Merged in 2024. Tracker: completed.
     expect((await read()).delivery.scopeChanged).toBe(true);
   }, 30000);
 
+  test.each([
+    ["in-progress", "in-review"],
+    ["in-review", "in-progress"],
+  ])(
+    "criteria changed alongside %s to %s still warn about scope",
+    async (from, to) => {
+      const { index, read, headers, base } = await deliveryFixture();
+      await index(pinnedRevision, `delivery: {status: ${from}}`);
+      await index(
+        "c".repeat(40),
+        `delivery: {status: ${to}}`,
+        false,
+        "Refunded",
+      );
+      expect
+        .soft((await read()).delivery)
+        .toMatchObject({ status: to, scopeChanged: true });
+      expect(
+        (
+          await app.inject({
+            headers,
+            url: `${base}/artifacts?type=story&storyWork=true`,
+          })
+        ).json().artifacts[0],
+      ).toMatchObject({ delivery: { status: to }, scopeChanged: true });
+    },
+    30000,
+  );
+
   test("a changed Story keeps completion visible until an editor confirms the new scope", async () => {
     const { read, index, headers, base, path } = await deliveryFixture();
     const done = 'delivery: {status: done, assignees: ["@ada@team.example"]}';
