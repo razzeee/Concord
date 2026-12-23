@@ -251,6 +251,7 @@ import {
   storyDeliverySchema,
   storyViewSchema,
   reorderStorySchema,
+  changeStoryDeliverySchema,
   type DeliveryDecision,
   type ContextDraftPreview,
   deliveryProposalSchema,
@@ -3273,10 +3274,12 @@ export async function createApp(options: AppOptions) {
     });
 
     const receipts = gitForgeWebhookDeliveries;
+    const reviewAttemptLimit = 24;
     async function processReview(
       connectionId: string,
       deliveryId: string,
-      signature?: { event: string; checksum: string; requestId: string },
+      signature?:
+        { event: string; checksum: string; requestId: string } | "retry",
     ) {
       const operation = `delivery:${connectionId}:${deliveryId}`;
       await withReviewLease(
@@ -3299,12 +3302,14 @@ export async function createApp(options: AppOptions) {
                 eq(receipts.connectionId, connectionId),
                 eq(receipts.deliveryId, deliveryId),
                 eq(receipts.linkedReviewPending, true),
-                signature
-                  ? and(
-                      eq(receipts.checksum, signature.checksum),
-                      eq(receipts.event, signature.event),
-                    )
-                  : sql`${receipts.linkedReviewRetryAt} <= now()`,
+                signature === "retry"
+                  ? isNotNull(receipts.linkedReviewRetryAt)
+                  : signature
+                    ? and(
+                        eq(receipts.checksum, signature.checksum),
+                        eq(receipts.event, signature.event),
+                      )
+                    : sql`${receipts.linkedReviewRetryAt} <= now()`,
               ),
             );
           if (!claimed) return;
@@ -3333,7 +3338,10 @@ export async function createApp(options: AppOptions) {
             await platformExtensions.applyLinkedReview(
               connection,
               review,
-              signature?.requestId ?? receipt.id,
+              signature && signature !== "retry"
+                ? signature.requestId
+                : receipt.id,
+              receipt.id,
             );
             await db
               .update(receipts)
@@ -3346,7 +3354,7 @@ export async function createApp(options: AppOptions) {
               .set({
                 linkedReviewAttempts: attempts,
                 linkedReviewRetryAt:
-                  attempts >= 24
+                  attempts >= reviewAttemptLimit
                     ? null
                     : sql`now()+${Math.min(300, 2 ** attempts)} * interval '1 second'`,
               })
@@ -6932,6 +6940,41 @@ export async function createApp(options: AppOptions) {
           return saved;
         });
         return publicGitForgeConnection(connection);
+      },
+    );
+
+    app.get(
+      "/api/workspaces/:workspaceId/git-forge/exhausted-reviews",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        await authorizeWorkspace(
+          db,
+          user.id,
+          workspaceId,
+          "repositories.manage",
+        );
+        return db
+          .select({
+            provider: gitForgeConnections.provider,
+            deliveryId: receipts.deliveryId,
+          })
+          .from(receipts)
+          .innerJoin(
+            gitForgeConnections,
+            eq(gitForgeConnections.id, receipts.connectionId),
+          )
+          .where(
+            and(
+              eq(gitForgeConnections.workspaceId, workspaceId),
+              eq(receipts.linkedReviewPending, true),
+              isNull(receipts.linkedReviewRetryAt),
+              sql`${receipts.linkedReviewAttempts} >= ${reviewAttemptLimit}`,
+            ),
+          )
+          .orderBy(asc(receipts.createdAt), asc(receipts.id))
+          .limit(25);
       },
     );
 
@@ -10953,6 +10996,79 @@ export async function createApp(options: AppOptions) {
     app.get(storyViewPath, storyView);
     app.put(storyViewPath, storyView);
 
+    app.post(
+      "/api/workspaces/:workspaceId/stories/retry-review",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        const { path } = changeStoryDeliverySchema
+          .pick({ path: true })
+          .parse(request.body);
+        const context = await indexedContext(user.id, workspaceId);
+        if (
+          !platformExtensions.deliveryAction(context.access) ||
+          !context.access.capabilities.includes("delivery") ||
+          workbenchActor(request)
+        )
+          throw new HttpError(
+            403,
+            "role_forbidden",
+            "You cannot retry Story reviews.",
+          );
+        const [last] = await db
+          .select({ metadata: auditEvents.metadata })
+          .from(indexedContextArtifacts)
+          .innerJoin(
+            auditEvents,
+            eq(auditEvents.targetId, indexedContextArtifacts.stableId),
+          )
+          .where(
+            and(
+              context.visibleArtifacts,
+              eq(indexedContextArtifacts.type, "story"),
+              eq(indexedContextArtifacts.authoritative, true),
+              eq(indexedContextArtifacts.path, path),
+              eq(auditEvents.workspaceId, workspaceId),
+              inArray(auditEvents.action, [
+                "story.review_observed",
+                "story.delivery",
+              ]),
+              sql`${auditEvents.metadata}->>'connectionId'=${context.run.connectionId}`,
+            ),
+          )
+          .orderBy(desc(auditEvents.id))
+          .limit(1);
+        if (
+          last?.metadata.uncertain &&
+          typeof last.metadata.receiptId === "string"
+        ) {
+          const [receipt] = await db
+            .select({
+              connectionId: receipts.connectionId,
+              deliveryId: receipts.deliveryId,
+            })
+            .from(receipts)
+            .innerJoin(
+              gitForgeConnections,
+              eq(gitForgeConnections.id, receipts.connectionId),
+            )
+            .where(
+              and(
+                eq(receipts.id, last.metadata.receiptId),
+                eq(gitForgeConnections.workspaceId, workspaceId),
+              ),
+            );
+          if (receipt)
+            await processReview(
+              receipt.connectionId,
+              receipt.deliveryId,
+              "retry",
+            );
+        }
+        return reply.code(204).send();
+      },
+    );
     app.post(
       "/api/workspaces/:workspaceId/stories/priority",
       async (request, reply) => {

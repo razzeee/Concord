@@ -31,6 +31,45 @@ function createWorkspacePayload(role: "admin" | "product_owner" | "viewer") {
 }
 
 test.describe("Workspace Import", () => {
+  for (const colorScheme of ["light", "dark"] as const) {
+    test(`Sources shows exhausted Story reviews until recovery in ${colorScheme}`, async ({
+      page,
+    }) => {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      const deliveryId = "72c02d7e-91a6-4272-b929-087e25fb9a34";
+      let recovered = false;
+      await page.route("**/api/**", (route) => {
+        const path = new URL(route.request().url()).pathname;
+        if (path === `${BASE}/events`)
+          return route.fulfill({ contentType: "text/event-stream", body: "" });
+        if (path === `${BASE}/git-forge`)
+          return route.fulfill({ status: 404, json: { error: "Not found" } });
+        const responses: Record<string, unknown> = {
+          "/api/session": {
+            user: {
+              id: WORKSPACE_ID,
+              name: "Author",
+              email: "author@example.com",
+            },
+          },
+          "/api/workspaces": [createWorkspacePayload("admin")],
+          [`${BASE}/git-forge/exhausted-reviews`]: recovered
+            ? []
+            : [{ provider: "github", deliveryId }],
+        };
+        return route.fulfill({ json: responses[path] ?? [] });
+      });
+      await page.goto("/acme-product/repositories");
+      await expect(page.getByText(deliveryId, { exact: false })).toBeVisible();
+      await expect(
+        page.getByText(/redeliver the original signed webhook/i),
+      ).toBeVisible();
+      recovered = true;
+      await page.reload();
+      await expect(page.getByText(deliveryId, { exact: false })).toHaveCount(0);
+    });
+  }
+
   test("retries a failed history load before showing an empty history", async ({
     page,
   }) => {

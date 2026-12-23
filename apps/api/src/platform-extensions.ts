@@ -7558,6 +7558,7 @@ export function registerPlatformExtensionRoutes(
     connection: typeof gitForgeConnections.$inferSelect,
     event: GitForgePullRequestEvent,
     requestId: string,
+    receiptId: string,
   ) {
     const { workspaceId } = connection;
     const { pullRequest } = event;
@@ -7661,6 +7662,7 @@ export function registerPlatformExtensionRoutes(
         repository,
         link.path,
         event,
+        receiptId,
       );
       if (outcome === "write_failed") throw retry;
     } catch (error) {
@@ -7709,6 +7711,7 @@ export function registerPlatformExtensionRoutes(
     event:
       | GitForgePullRequestEvent
       | { receipt: MergeReceipt; detail: GitForgePullRequestDetail },
+    receiptId?: string,
   ): Promise<
     MergeReceipt["storyOutcome"] | { partial: "updated" | "requires_review" }
   > {
@@ -7980,6 +7983,8 @@ export function registerPlatformExtensionRoutes(
     const manual =
       decision?.createdAt.getTime() ??
       (before.status === "done" ? run.createdAt.getTime() : null);
+    const listedAt = Date.parse(current.updatedAt);
+    if (manual !== null && at < manual && listedAt < manual) return "unchanged";
     const transition = reviewTransition({
       at,
       action,
@@ -7992,9 +7997,8 @@ export function registerPlatformExtensionRoutes(
       (evidence.status !== "in-review" && evidence.incomplete) ||
       current.headSha !== event.pullRequest.head.revision ||
       current.state !== pullRequest.state ||
-      Date.parse(current.updatedAt) !== at;
+      listedAt !== at;
     const uncertain = transition === "verify" || !!tied || mismatch;
-    if (!uncertain && manual !== null && at < manual) return "unchanged";
     if (
       !uncertain &&
       transition === "apply" &&
@@ -8060,13 +8064,14 @@ export function registerPlatformExtensionRoutes(
         state: current.state,
         readiness: current.readiness,
         uncertain,
+        ...(uncertain && { receiptId }),
       },
     });
     if (
       mismatch &&
       !tied &&
       (manual === null || at > manual) &&
-      !(Date.parse(current.updatedAt) > at)
+      !(listedAt > at)
     )
       return "write_failed";
     return "unchanged";

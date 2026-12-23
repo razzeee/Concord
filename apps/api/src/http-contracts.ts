@@ -700,6 +700,13 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.saveGitForgeConnectionSchema,
   ),
   "GET /git-forge": read(c.gitForgeConnectionSchema),
+  "GET /git-forge/exhausted-reviews": read(
+    z.array(
+      c.gitForgeWebhookDeliveryKeySchema
+        .pick({ deliveryId: true })
+        .extend({ provider: c.gitForgeProviderSchema }),
+    ),
+  ),
   "DELETE /git-forge": noContent,
   "PUT /git-forge/personal": response(
     200,
@@ -913,6 +920,11 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.reorderStorySchema,
   ),
   "PUT /stories/view": response(200, c.storyViewSchema, c.storyViewSchema),
+  "POST /stories/retry-review": response(
+    204,
+    z.null(),
+    c.changeStoryDeliverySchema.pick({ path: true }),
+  ),
   "POST /stories/delivery": response(
     200,
     c.bulkStoryResultSchema.extend({

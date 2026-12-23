@@ -4648,6 +4648,13 @@ function StoryDelivery({
   const { list, loadingMembers } = useWorkspaceMembersDirectory(workspaceId);
   const { invalidate, latestDelivery } = useDeliveryCache(workspaceId);
   const path = detail.artifact.path;
+  const workspace = useAuthoringWorkspace(workspaceId);
+  const retryReview = werkli.usePostApiWorkspacesWorkspaceIdStoriesRetryReview({
+    mutation: {
+      onSettled: refresh,
+      onError: (error) => toast.error(error.message),
+    },
+  });
   const undo = werkli.usePostApiWorkspacesWorkspaceIdStoriesDelivery({
     mutation: {
       onSettled: () => invalidate(path),
@@ -4873,7 +4880,21 @@ function StoryDelivery({
       ) : uncertain || (editable && stale) ? (
         <div role="status">
           Werkli could not verify the current delivery status.
-          <Button variant="outline" size="sm" onClick={refresh}>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={retryReview.isPending}
+            onClick={() => {
+              if (
+                uncertain &&
+                editable &&
+                !stale &&
+                workspace.data?.capabilities.includes("delivery")
+              )
+                retryReview.mutate({ workspaceId, data: { path } });
+              else refresh();
+            }}
+          >
             Retry
           </Button>
         </div>

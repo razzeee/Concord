@@ -46,6 +46,7 @@ async function trackWork(
   let offline = !list;
   let cleanup: string[] | undefined;
   let scopeChanged = false;
+  let uncertain = mode === "direct" && !list;
   let reviewedUndoUntil: string | undefined;
   let review:
     | { state: string; url: string; status: string; assignees: string[] }
@@ -70,6 +71,11 @@ async function trackWork(
               error: { code: "rate_limited", message: "Too many requests" },
             },
           });
+        if (endpoint === `${base}/stories/retry-review`) {
+          expect(request.postDataJSON()).toEqual({ path });
+          uncertain = false;
+          return route.fulfill({ status: 204 });
+        }
         if (endpoint === `${base}/stories/delivery`) {
           expect(editor || collaborate).toBeTruthy();
           const body = request.postDataJSON();
@@ -228,7 +234,7 @@ async function trackWork(
                 editor || collaborate
                   ? ["workspace.view", "engineering.use"]
                   : ["workspace.view"],
-              capabilities: ["core", "product"],
+              capabilities: ["core", "product", "delivery"],
               contextPublicationMode: mode,
             },
           ],
@@ -259,7 +265,7 @@ async function trackWork(
           },
           [`${base}/artifact`]: {
             artifact: story,
-            delivery: { ...delivery, scopeChanged },
+            delivery: { ...delivery, scopeChanged, uncertain },
             deliveryCleanup: cleanup,
             deliveryReview:
               review?.state === "rejected" ? { ...review, url: null } : review,
@@ -617,6 +623,9 @@ async function trackWork(
     return;
   }
   await expect(status).toHaveValue("not-started");
+  await expect(status).toBeDisabled();
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(status).toBeEnabled();
   await page.getByRole("button", { name: "Start work" }).click();
   await expect(status).toBeDisabled();
   await page.getByRole("button", { name: "Retry", exact: true }).click();

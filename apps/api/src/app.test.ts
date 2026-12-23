@@ -14793,8 +14793,18 @@ Merged in 2024. Tracker: completed.
   test.each(["timestamp", "head", "state"])(
     "signed readiness recovers after listing lag: %s",
     async (lag) => {
-      const { pr, send, ready, mock, read, index, writes } =
-        await linkedReviewFixture("github", true);
+      const {
+        pr,
+        send,
+        ready,
+        mock,
+        read,
+        index,
+        writes,
+        base,
+        headers,
+        path,
+      } = await linkedReviewFixture("github", true);
       mock.mockImplementationOnce(async () =>
         Response.json([
           {
@@ -14809,6 +14819,16 @@ Merged in 2024. Tracker: completed.
       );
       await send(ready, 3, pr, undefined, 503);
       expect((await read()).delivery.uncertain).toBe(true);
+      if (lag === "head") {
+        const retry = await app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/retry-review`,
+          payload: { path },
+        });
+        expect(retry.statusCode, retry.body).toBe(204);
+        expect(writes()).toBe(2);
+      }
       await vi.waitFor(() => expect(writes()).toBe(2), { timeout: 15000 });
       await index(head, "", true);
       expect((await read()).delivery.uncertain).toBeUndefined();
@@ -14818,6 +14838,69 @@ Merged in 2024. Tracker: completed.
     },
     60000,
   );
+
+  test("a later Git decision supersedes a pending readiness retry even while the listing lags", async () => {
+    const { pr, send, ready, mock, read, index, writes } =
+      await linkedReviewFixture("github", true);
+    const id = crypto.randomUUID();
+    mock.mockImplementation(async () =>
+      Response.json([{ ...pr, draft: true, updated_at: pr.created_at }]),
+    );
+    await send(ready, 3, pr, id, 503);
+    await database.db
+      .update(gitForgeWebhookDeliveries)
+      .set({ linkedReviewRetryAt: new Date(Date.now() + 60000) })
+      .where(eq(gitForgeWebhookDeliveries.deliveryId, id));
+    await index("e".repeat(40), "delivery: {status: done}");
+    await send(ready, 3, pr, id);
+    expect((await read()).delivery).toEqual({ status: "done", assignees: [] });
+    expect(writes()).toBe(1);
+  }, 60000);
+
+  test("repository managers can identify exhausted reviews without Story history until signed recovery", async () => {
+    const { base, headers, send, pr, workspaceId } =
+      await linkedReviewFixture("github");
+    const id = crypto.randomUUID();
+    const publish = publishStory;
+    publishStory = async () => {
+      throw new Error("offline");
+    };
+    await send("closed", 3, pr, id, 503);
+    await database.db
+      .update(gitForgeWebhookDeliveries)
+      .set({
+        linkedReviewAttempts: 23,
+        linkedReviewRetryAt: new Date(Date.now() + 60000),
+      })
+      .where(eq(gitForgeWebhookDeliveries.deliveryId, id));
+    await send("closed", 3, pr, id, 503);
+    await database.db
+      .delete(auditEvents)
+      .where(
+        and(
+          eq(auditEvents.workspaceId, workspaceId),
+          eq(auditEvents.action, "story.merge_observed"),
+        ),
+      );
+    const url = `${base}/git-forge/exhausted-reviews`;
+    const failures = await app.inject({ headers, url });
+    expect(failures.statusCode, failures.body).toBe(200);
+    expect(failures.json()).toEqual([{ provider: "github", deliveryId: id }]);
+    const other = { origin, cookie: await signIn("other@example.com") };
+    const [viewer] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.email, "other@example.com"));
+    await database.db
+      .insert(workspaceMemberships)
+      .values({ workspaceId, userId: viewer!.id, roles: ["viewer"] });
+    const denied = await app.inject({ headers: other, url });
+    expect(denied.statusCode).toBe(403);
+    expect(denied.body).not.toContain(id);
+    publishStory = publish;
+    await send("closed", 3, pr, id);
+    expect((await app.inject({ headers, url })).json()).toEqual([]);
+  }, 60000);
 
   test("retrying the same review delivery after a failed push applies it once", async () => {
     const { send, pr, read, index, writes } =
