@@ -14500,6 +14500,70 @@ Merged in 2024. Tracker: completed.
     expect((await view(first, viewer)).json()).toEqual({ view: "board" });
   });
 
+  test("a legacy ready request beyond the recent 30 agrees with Story details", async () => {
+    const {
+      index,
+      read,
+      headers,
+      base,
+      pr,
+      mock,
+      workspaceId,
+      adminId,
+      repo,
+      path,
+    } = await linkedReviewFixture("github", true);
+    await index("c".repeat(40), "");
+    const recent = Array.from({ length: 30 }, (_, i) => ({
+      ...pr,
+      number: i + 4,
+      html_url: `https://github.com/team/app/pull/${i + 4}`,
+    }));
+    mock.mockImplementation(async (input) =>
+      Response.json(String(input).endsWith("/pulls/3") ? pr : recent),
+    );
+    expect((await read()).delivery.status).toBe("in-review");
+    mock.mockClear();
+    const list = async () =>
+      (
+        await app.inject({
+          headers,
+          url: `${base}/artifacts?type=story&storyWork=true`,
+        })
+      ).json().artifacts[0];
+    expect(await list()).toMatchObject({
+      delivery: { status: "in-review" },
+      openPr: { number: 3 },
+    });
+    expect(mock).toHaveBeenCalledTimes(2);
+    pr.draft = true;
+    expect((await list()).delivery.status).toBe("in-progress");
+    mock
+      .mockResolvedValueOnce(Response.json(recent))
+      .mockRejectedValueOnce(new Error("Unavailable"));
+    expect((await list()).delivery.uncertain).toBe(true);
+    await database.db.insert(auditEvents).values({
+      workspaceId,
+      actorId: adminId,
+      targetType: "repository_connection",
+      targetId: repo.id,
+      action: "story.implementation_pr_opened",
+      requestId: "older-link",
+      outcome: "succeeded",
+      metadata: {
+        storyPath: path,
+        storyRevision: pinnedRevision,
+        storyArtifactId: "internal-0",
+        pullRequestNumber: 2,
+        pullRequestUrl: "https://github.com/team/app/pull/2",
+        sourceGeneration: 1,
+      },
+    });
+    mock.mockClear();
+    expect((await list()).delivery.uncertain).toBe(true);
+    expect(mock).toHaveBeenCalledTimes(2);
+  }, 60000);
+
   test("one forge listing supplies delivery for 320 Stories before a manual update", async () => {
     const { workspaceId, headers, base, path, mock, read } =
       await linkedReviewFixture("github");

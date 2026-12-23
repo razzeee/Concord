@@ -7281,7 +7281,7 @@ export function registerPlatformExtensionRoutes(
     ctx: Pick<WorkspaceActorContext, "workspaceId" | "access">,
     query: ReturnType<typeof pullRequestsQuerySchema.parse>,
     verifyMerges = false,
-    summariesOnly = false,
+    collection?: { implicitPaths: Set<string>; remainingLookups: number },
   ) {
     const detailed = query.delivery === "true";
     const includedPr = query.include;
@@ -7360,7 +7360,7 @@ export function registerPlatformExtensionRoutes(
       );
       const missingPaths = new Set<string>();
       async function lookup(number: number) {
-        if (summariesOnly && !cachedPrs.has(number)) {
+        if (collection && !cachedPrs.has(number)) {
           return null;
         }
         if (!cachedPrs.has(number))
@@ -7500,13 +7500,30 @@ export function registerPlatformExtensionRoutes(
           !matchesSelection(story)
         )
           continue;
-        const pr = await lookup(pullRequestNumber);
-        if (!pr || pr.number !== pullRequestNumber) {
-          const path =
-            story.storyPath ?? pathByStoryId.get(story.storyArtifactId ?? null);
-          if (path) missingPaths.add(path);
+        const path =
+          story.storyPath ?? pathByStoryId.get(story.storyArtifactId ?? null);
+        if (
+          collection &&
+          recent.length >= 30 &&
+          path &&
+          collection.implicitPaths.has(path) &&
+          collection.remainingLookups > 0 &&
+          !cachedPrs.has(pullRequestNumber)
+        ) {
+          collection.remainingLookups--;
+          cachedPrs.set(
+            pullRequestNumber,
+            await client.getPullRequest(pullRequestNumber).catch(() => null),
+          );
         }
-        if (pr?.number === pullRequestNumber && pr.url === pullRequestUrl) {
+        const pr = await lookup(pullRequestNumber);
+        if (
+          !pr ||
+          pr.number !== pullRequestNumber ||
+          pr.url !== pullRequestUrl
+        ) {
+          if (path) missingPaths.add(path);
+        } else {
           raw.push(pr);
           listed.add(pr.url);
         }
@@ -9141,13 +9158,21 @@ export function registerPlatformExtensionRoutes(
           ),
         ),
     ]);
+    const collection = {
+      implicitPaths: new Set(
+        paths.filter(
+          (_, i) => !tracked[i] && access.capabilities.includes("delivery"),
+        ),
+      ),
+      remainingLookups: 1,
+    };
     const sources = await Promise.allSettled(
       repos.map((repo) =>
         readPullRequests(
           { workspaceId, access },
           { ...repo, storyPath: paths, storyRevision: run.revision },
           true,
-          true,
+          collection,
         ),
       ),
     );
