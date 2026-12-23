@@ -3,6 +3,14 @@ import { Pool } from "pg";
 import * as schema from "./schema.js";
 import { and, isNull, sql, type SQLWrapper } from "drizzle-orm";
 
+export function activeImplementationLink(before?: number) {
+  return sql`(not (audit_events.metadata ? 'linkId') or not exists (
+    select from audit_events removal where removal.workspace_id=audit_events.workspace_id
+      and removal.action='story.implementation_pr_unlinked'
+      and removal.metadata->>'linkId'=audit_events.metadata->>'linkId'
+      ${before === undefined ? sql`` : sql`and removal.id<${before}`}))`;
+}
+
 export function storyScopeProperties(properties: SQLWrapper) {
   return sql`((jsonb_build_object('werkli_version', 1, 'relationships', '[]'::jsonb) || ${properties}) - array['delivery','status','owners'])`;
 }

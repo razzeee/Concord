@@ -5,6 +5,7 @@ import {
 } from "@werkli/contracts";
 import {
   auditEvents,
+  activeImplementationLink,
   contextIndexRuns,
   indexedContextArtifacts,
   interactiveThreads,
@@ -113,6 +114,7 @@ export async function verifiedDraftReceipt(
           eq(auditEvents.workspaceId, workspaceId),
           eq(auditEvents.targetId, receipt.connectionId),
           eq(auditEvents.action, "story.implementation_pr_opened"),
+          activeImplementationLink(event.id),
           lt(auditEvents.id, event.id),
           eq(
             auditRepositoryGeneration(

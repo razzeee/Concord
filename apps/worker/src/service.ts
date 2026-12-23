@@ -181,6 +181,7 @@ import {
   workspaceImports,
   workspaces,
   storyScopeProperties,
+  activeImplementationLink,
   workspaceAvailable,
 } from "@werkli/database";
 import {
@@ -6291,6 +6292,7 @@ async function recordExternalDelivery(
         )})
         and (action='story.delivery' and (metadata ? 'scopeChanged' or metadata->>'from'<>metadata->>'to')
           or action in ('story.merge_observed','story.review_observed'))
+        and ${activeImplementationLink()}
       order by target_id,metadata->>'pullRequestUrl',id desc)
       select story,metadata from latest where action='story.delivery'
         or (action='story.review_observed' and metadata->>'uncertain'='false' and exists(

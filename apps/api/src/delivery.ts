@@ -17,6 +17,7 @@ export function reviewTransition({
   at,
   manual,
   readinessChanged,
+  verified = false,
 }: {
   action: GitForgePullRequestEvent["action"];
   status: ReturnType<typeof storyDeliverySchema.parse>["status"];
@@ -24,6 +25,7 @@ export function reviewTransition({
   at: number;
   manual: number | null;
   readinessChanged: boolean;
+  verified?: boolean;
 }) {
   if (manual !== null && at < manual) return "ignore";
   if (!Number.isFinite(at) || at === manual) return "verify";
@@ -31,8 +33,8 @@ export function reviewTransition({
   if (action === "reopened") return "apply";
   if (status === "done") return "ignore";
   if (action === "closed") return previous === "closed" ? "ignore" : "apply";
-  if (previous === "closed") return "verify";
-  if (!previous && manual !== null) return "verify";
+  if (previous === "closed") return verified ? "apply" : "verify";
+  if (!previous && manual !== null) return verified ? "ignore" : "verify";
   return readinessChanged ? "apply" : "ignore";
 }
 

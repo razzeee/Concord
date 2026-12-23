@@ -99,6 +99,14 @@ export const mergePullRequestRequestSchema = object({
   expectedPullRequestUrl: string,
 });
 
+export const implementationRequestSchema = z.strictObject({
+  ...c.changeStoryDeliverySchema.pick({ path: true, baseRevision: true }).shape,
+  connectionId: c.idSchema,
+  sourceGeneration: z.number().int().positive(),
+  number: z.number().int().positive().max(2147483647),
+  unlink: c.idSchema.optional(),
+});
+
 export const pullRequestsQuerySchema = object({
   ...reviewSource,
   delivery: z.literal("true").optional(),
@@ -1378,6 +1386,23 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.storyMockupRequestSchema,
   ),
   "DELETE /stories/:storyArtifactId/design-links/:linkId": read(deleted),
+  "GET /stories/:storyArtifactId/implementation-requests": read(
+    z.array(
+      object({
+        connectionId: c.idSchema,
+        sourceGeneration: z.number().int(),
+        fullName: string,
+        links: z.array(
+          object({ linkId: c.idSchema, number: z.number().int() }),
+        ),
+      }),
+    ),
+  ),
+  "POST /stories/:storyArtifactId/implementation-requests": response(
+    200,
+    object({ linkId: c.idSchema, deliveryPending: boolean }),
+    implementationRequestSchema,
+  ),
   "GET /pull-requests": read(
     c.deliveryPullRequestsSchema,
     pullRequestsQuerySchema,

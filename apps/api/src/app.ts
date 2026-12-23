@@ -3278,8 +3278,21 @@ export async function createApp(options: AppOptions) {
     async function processReview(
       connectionId: string,
       deliveryId: string,
-      signature?:
-        { event: string; checksum: string; requestId: string } | "retry",
+      trigger:
+        | { kind: "scheduled" }
+        | {
+            kind: "manual";
+            requestId: string;
+            actorId: string;
+            storyId: string;
+            path: string;
+          }
+        | {
+            kind: "signed";
+            event: string;
+            checksum: string;
+            requestId: string;
+          },
     ) {
       const operation = `delivery:${connectionId}:${deliveryId}`;
       await withReviewLease(
@@ -3301,13 +3314,18 @@ export async function createApp(options: AppOptions) {
               and(
                 eq(receipts.connectionId, connectionId),
                 eq(receipts.deliveryId, deliveryId),
-                eq(receipts.linkedReviewPending, true),
-                signature === "retry"
-                  ? isNotNull(receipts.linkedReviewRetryAt)
-                  : signature
+                trigger.kind === "manual"
+                  ? or(
+                      eq(receipts.linkedReviewPending, false),
+                      isNotNull(receipts.linkedReviewRetryAt),
+                    )
+                  : eq(receipts.linkedReviewPending, true),
+                trigger.kind === "manual"
+                  ? undefined
+                  : trigger.kind === "signed"
                     ? and(
-                        eq(receipts.checksum, signature.checksum),
-                        eq(receipts.event, signature.event),
+                        eq(receipts.checksum, trigger.checksum),
+                        eq(receipts.event, trigger.event),
                       )
                     : sql`${receipts.linkedReviewRetryAt} <= now()`,
               ),
@@ -3319,6 +3337,7 @@ export async function createApp(options: AppOptions) {
             sql`exists(select from linked_review_leases where operation=${operation} and owner=${owner})`,
           );
           if (!claimed.available) {
+            if (trigger.kind === "manual") return;
             await db
               .update(receipts)
               .set({ linkedReviewRetryAt: sql`now()+interval '5 minutes'` })
@@ -3335,19 +3354,42 @@ export async function createApp(options: AppOptions) {
               parseGitForgeType(connection.provider),
             ).implementationEvent(receipt.event, JSON.parse(receipt.rawBody));
             if (!review) throw new Error("Invalid review event");
-            await platformExtensions.applyLinkedReview(
+            if (trigger.kind === "manual") {
+              if (review.pullRequest.merged) return;
+              await db.insert(auditEvents).values({
+                workspaceId: connection.workspaceId,
+                actorId: trigger.actorId,
+                action: "story.review_retry_requested",
+                targetType: "story",
+                targetId: trigger.storyId,
+                requestId: trigger.requestId,
+                outcome: "succeeded",
+                metadata: { receiptId: receipt.id },
+              });
+            }
+            const outcome = await platformExtensions.applyLinkedReview(
               connection,
               review,
-              signature && signature !== "retry"
-                ? signature.requestId
-                : receipt.id,
-              receipt.id,
+              trigger.kind === "scheduled" ? receipt.id : trigger.requestId,
+              receipt,
+              trigger.kind === "manual" ? trigger.path : undefined,
             );
+            if (outcome === "awaiting_review") {
+              await db
+                .update(receipts)
+                .set({
+                  linkedReviewPending: true,
+                  linkedReviewRetryAt: sql`now()+interval '1 minute'`,
+                })
+                .where(owned);
+              return;
+            }
             await db
               .update(receipts)
               .set({ linkedReviewPending: false, linkedReviewRetryAt: null })
               .where(owned);
           } catch (error) {
+            if (!receipt.linkedReviewPending) throw error;
             const attempts = receipt.linkedReviewAttempts + 1;
             await db
               .update(receipts)
@@ -3383,9 +3425,9 @@ export async function createApp(options: AppOptions) {
         .orderBy(asc(receipts.linkedReviewRetryAt))
         .limit(10);
       for (const row of due)
-        await processReview(row.connectionId, row.deliveryId).catch(() =>
-          app.log.warn("Linked review update failed"),
-        );
+        await processReview(row.connectionId, row.deliveryId, {
+          kind: "scheduled",
+        }).catch(() => app.log.warn("Linked review update failed"));
     }
     app.post("/api/webhooks/git-forge/:webhookId", async (request, reply) => {
       const { webhookId } = request.params as { webhookId: string };
@@ -3501,6 +3543,7 @@ export async function createApp(options: AppOptions) {
       });
       if (review)
         await processReview(connection.id, deliveryId, {
+          kind: "signed",
           event,
           checksum,
           requestId: request.id,
@@ -11016,29 +11059,25 @@ export async function createApp(options: AppOptions) {
             "role_forbidden",
             "You cannot retry Story reviews.",
           );
-        const [last] = await db
-          .select({ metadata: auditEvents.metadata })
+        const [story] = await db
+          .select({ id: indexedContextArtifacts.stableId })
           .from(indexedContextArtifacts)
-          .innerJoin(
-            auditEvents,
-            eq(auditEvents.targetId, indexedContextArtifacts.stableId),
-          )
           .where(
             and(
               context.visibleArtifacts,
               eq(indexedContextArtifacts.type, "story"),
               eq(indexedContextArtifacts.authoritative, true),
               eq(indexedContextArtifacts.path, path),
-              eq(auditEvents.workspaceId, workspaceId),
-              inArray(auditEvents.action, [
-                "story.review_observed",
-                "story.delivery",
-              ]),
-              sql`${auditEvents.metadata}->>'connectionId'=${context.run.connectionId}`,
             ),
           )
-          .orderBy(desc(auditEvents.id))
           .limit(1);
+        if (!story?.id)
+          throw new HttpError(404, "not_found", "Story not found.");
+        const last = await platformExtensions.latestStoryObservation(
+          workspaceId,
+          story.id,
+          context.run.connectionId,
+        );
         if (
           last?.metadata.uncertain &&
           typeof last.metadata.receiptId === "string"
@@ -11060,11 +11099,13 @@ export async function createApp(options: AppOptions) {
               ),
             );
           if (receipt)
-            await processReview(
-              receipt.connectionId,
-              receipt.deliveryId,
-              "retry",
-            );
+            await processReview(receipt.connectionId, receipt.deliveryId, {
+              kind: "manual",
+              actorId: user.id,
+              requestId: request.id,
+              storyId: story.id,
+              path,
+            });
         }
         return reply.code(204).send();
       },
