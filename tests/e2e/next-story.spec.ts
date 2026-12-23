@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-async function setupStories(page: Page) {
+async function setupStories(page: Page, teammate?: Page) {
   const id = "11111111-2222-4333-8444-555555555555";
   const base = `/api/workspaces/${id}`;
   const revision = "a".repeat(40);
@@ -36,46 +36,61 @@ async function setupStories(page: Page) {
     links: [],
     errors: [],
   }));
-  await page.route("/api/**", (route) => {
-    const { pathname, searchParams } = new URL(route.request().url());
-    const responses: Record<string, unknown> = {
-      "/api/session": {
-        user: { id, name: "Sam Lee", email: "sam@example.com" },
-      },
-      "/api/account/theme": { themePreference: "system" },
-      "/api/workspaces": [
-        {
-          id,
-          slug: "atlas",
-          name: "Atlas",
-          actions: ["workspace.view", "product.use"],
-          roles: ["product_owner"],
-          capabilities: ["core", "product"],
-          archivedAt: null,
+  const members = [
+    { id, name: "Sam Lee", handle: "@sam@example.com" },
+    { id: "ada", name: "Ada Bell", handle: "@ada@example.com" },
+  ];
+  const freshness = { sourceStatus: "current", indexStatus: "current" };
+  for (const client of teammate ? [page, teammate] : [page])
+    await client.route("/api/**", (route) => {
+      const { pathname, searchParams } = new URL(route.request().url());
+      const responses: Record<string, unknown> = {
+        "/api/session": {
+          user: {
+            ...members[client === page ? 0 : 1],
+            email: client === page ? "sam@example.com" : "ada@example.com",
+          },
         },
-      ],
-      [`${base}/repositories`]: [{ kind: "context", revision }],
-      [`${base}/pull-requests`]: {
-        repositoryFullName: "team/app",
-        pullRequests: [],
-      },
-      [`${base}/stories/drafts`]: { drafts: [] },
-      [`${base}/drafts`]: { drafts: [] },
-      [`${base}/artifacts`]: {
-        indexedRevision: revision,
-        sourceStatus: "current",
-        indexStatus: "current",
-        artifacts:
-          searchParams.get("type") === "feature"
-            ? []
-            : searchParams.has("q")
-              ? stories.slice(1, 2)
-              : stories,
-      },
-    };
-    return route.fulfill({ json: responses[pathname] ?? [] });
-  });
-  return { base, revision, stories };
+        [`${base}/member-identities`]: members,
+        "/api/account/theme": { themePreference: "system" },
+        "/api/workspaces": [
+          {
+            id,
+            slug: "atlas",
+            name: "Atlas",
+            actions: ["workspace.view", "product.use"],
+            roles: ["product_owner"],
+            capabilities: ["core", "product"],
+            archivedAt: null,
+          },
+        ],
+        [`${base}/repositories`]: [{ kind: "context", revision }],
+        [`${base}/pull-requests`]: {
+          repositoryFullName: "team/app",
+          pullRequests: [],
+        },
+        [`${base}/stories/drafts`]: { drafts: [] },
+        [`${base}/drafts`]: { drafts: [] },
+        [`${base}/artifacts`]: {
+          indexedRevision: revision,
+          ...freshness,
+          artifacts:
+            searchParams.get("type") === "feature"
+              ? []
+              : searchParams.has("q")
+                ? stories.slice(1, 2)
+                : searchParams.has("storyWork")
+                  ? stories
+                  : stories.map((story) => ({
+                      ...story,
+                      delivery: undefined,
+                      priority: undefined,
+                    })),
+        },
+      };
+      return route.fulfill({ json: responses[pathname] ?? [] });
+    });
+  return { base, revision, stories, freshness };
 }
 
 test("choose a goal across story filters and inspect its prerequisites", async ({
@@ -157,6 +172,111 @@ test("choose a goal across story filters and inspect its prerequisites", async (
   await page.getByRole("tab", { name: /^Stories/ }).click();
   await expect(page.getByLabel("Sort stories")).toBeVisible();
   await expect(page).toHaveURL(/product\?q=registration$/);
+});
+
+test("refresh shared Priority, assignments and reopened prerequisites for two members", async ({
+  page,
+  browser,
+}) => {
+  const ada = await browser.newPage({ viewport: page.viewportSize() });
+  const { stories, revision, base, freshness } = await setupStories(page, ada);
+  const upgrade = {
+    status: "not-started",
+    assignees: ["@ada@example.com"],
+    uncertain: false,
+  };
+  const review = {
+    status: "not-started",
+    assignees: ["@sam@example.com", "@ada@example.com"],
+  };
+  const priority = {
+    position: 2,
+    version: "11111111-2222-4333-8444-555555555555",
+  };
+  Object.assign(stories[0]!, {
+    delivery: upgrade,
+    priority: { ...priority, position: 1 },
+  });
+  Object.assign(stories[2]!, { delivery: review, priority });
+  for (const status of ["archived", "deprecated", "superseded"])
+    stories.push({
+      ...stories[2]!,
+      status,
+      id: status,
+      artifactId: status,
+      path: `${status}.md`,
+      title: status,
+    });
+  for (const client of [page, ada]) {
+    await client.clock.install();
+    await client.goto("/atlas/product?tab=next");
+    await expect(
+      client.getByLabel("Goal", { exact: true }).locator("option"),
+    ).toHaveCount(4);
+  }
+  const suggestion = (client: Page) =>
+    client
+      .getByRole("region", { name: "Story guidance" })
+      .getByRole("heading", { level: 2 });
+  await expect(suggestion(ada)).toContainText("Upgrade");
+  await expect(suggestion(page)).toContainText("Copy");
+  priority.position = 1;
+  Object.assign(stories[0]!, { priority: { ...priority, position: 2 } });
+  await ada.clock.fastForward(6000);
+  await expect(suggestion(ada)).toContainText("Copy");
+  freshness.indexStatus = "stale";
+  await ada.clock.fastForward(6000);
+  await expect(ada.getByText(/stories may be out of date/)).toBeVisible();
+  await expect(suggestion(ada)).toHaveCount(0);
+  freshness.indexStatus = "current";
+  await ada.clock.fastForward(6000);
+  await expect(suggestion(ada)).toContainText("Copy");
+  review.assignees = ["@ada@example.com"];
+  await page.clock.fastForward(6000);
+  await expect(suggestion(page)).toContainText("Check existing work");
+  upgrade.assignees = [];
+  await page.clock.fastForward(6000);
+  await expect(suggestion(page)).toContainText("Upgrade");
+  await page.getByLabel("Goal", { exact: true }).selectOption("signup");
+  upgrade.status = "done";
+  await page.clock.fastForward(6000);
+  await expect(suggestion(page)).toContainText("Open and close");
+  await expect(page.getByText("Completed prerequisites")).toBeVisible();
+  upgrade.uncertain = true;
+  await page.clock.fastForward(6000);
+  await expect(suggestion(page)).toContainText("Check existing work");
+  await page
+    .getByRole("button", { name: "Count as delivered for this view" })
+    .click();
+  await expect(suggestion(page)).toContainText("Open and close");
+  await page.reload();
+  await expect(suggestion(page)).toContainText("Check existing work");
+  upgrade.uncertain = false;
+  upgrade.status = "in-progress";
+  await page.route(`${base}/pull-requests**`, (route) =>
+    route.fulfill({
+      json: {
+        repositoryFullName: "team/app",
+        pullRequests: [
+          {
+            number: 42,
+            url: "https://forge.example/team/app/pulls/42",
+            storyPath: stories[0]!.path,
+            storyRevision: revision,
+            state: "merged",
+          },
+        ],
+      },
+    }),
+  );
+  await page.clock.fastForward(31000);
+  await expect(
+    page
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("link", { name: "Merged PR #42" }) }),
+  ).toContainText("In progress");
+  await expect(suggestion(page)).toContainText("Check existing work");
+  await ada.close();
 });
 
 test("hide delivered stories without changing their approval status", async ({

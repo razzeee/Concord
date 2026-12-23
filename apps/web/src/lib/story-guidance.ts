@@ -1,12 +1,17 @@
-import type { IndexedContextArtifact } from "@werkli/contracts";
+import type { ArtifactCollection } from "@werkli/contracts";
 
-type Story = Pick<IndexedContextArtifact, "artifactId" | "relationships">;
-export type StoryWork = "merged" | "active" | "confirmed" | "verify";
+type Story = Pick<
+  ArtifactCollection["artifacts"][number],
+  "artifactId" | "relationships" | "delivery" | "priority" | "scopeChanged"
+>;
+export type StoryWork =
+  "merged" | "active" | "confirmed" | "verify" | "done" | "assigned";
 
 export function storyGuidance<T extends Story>(
   stories: T[],
   goal?: T,
-  work: ReadonlyMap<string, StoryWork> = new Map(),
+  evidence: ReadonlyMap<string, StoryWork> = new Map(),
+  viewer?: string | null,
 ) {
   const byId = new Map(stories.map((story) => [story.artifactId, story]));
   const scope = new Set(goal ? [goal] : stories);
@@ -16,9 +21,26 @@ export function storyGuidance<T extends Story>(
   const satisfied = new Set<T>();
   const completed = new Map<T, Set<T>>();
   const inProgress = new Set<T>();
+  const work = new Map(evidence);
+  for (const { artifactId, delivery, scopeChanged } of stories) {
+    if (!delivery) continue;
+    const state = evidence.get(artifactId);
+    if (delivery.status === "in-progress" || delivery.status === "in-review")
+      work.set(artifactId, "active");
+    else if (state === "confirmed") continue;
+    else if (delivery.uncertain || scopeChanged) {
+      if (state !== "active") work.set(artifactId, "verify");
+    } else if (delivery.status === "done") work.set(artifactId, "done");
+    else if (
+      !state &&
+      delivery.assignees.length &&
+      (!viewer || !delivery.assignees.includes(viewer))
+    )
+      work.set(artifactId, "assigned");
+  }
   function delivered(story: T) {
     const state = work.get(story.artifactId);
-    return state === "merged" || state === "confirmed";
+    return state === "done" || state === "merged" || state === "confirmed";
   }
 
   for (const story of scope) {
@@ -75,9 +97,12 @@ export function storyGuidance<T extends Story>(
     .sort(
       (a, b) =>
         a.checks.length - b.checks.length ||
+        (a.story.priority?.position ?? Infinity) -
+          (b.story.priority?.position ?? Infinity) ||
         b.following.length - a.following.length,
     );
   return {
+    work,
     completed,
     candidates,
     remaining,

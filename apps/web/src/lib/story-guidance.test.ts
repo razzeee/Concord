@@ -48,6 +48,57 @@ test("ranks by external checks, then direct dependents, then input title order",
   expect(plan.checks.get(external)).toEqual(["missing"]);
 });
 
+test("uses shared Priority among starting points available to each member", () => {
+  const sam = "@sam@example.org";
+  const lee = "@lee@example.org";
+  function ranked(id: string, position: number, ...assignees: string[]) {
+    return {
+      ...story(id),
+      priority: { position, version: "v1" },
+      delivery: { status: "not-started" as const, assignees },
+    };
+  }
+  const all = [
+    ranked("free", 3),
+    ranked("shared", 2, sam, lee),
+    ranked("solo", 1, lee),
+    story("later", "free"),
+  ];
+  const options = (viewer: string) =>
+    storyGuidance(all, undefined, undefined, viewer).candidates.map(
+      ({ story }) => story.artifactId,
+    );
+  expect(options(sam)).toEqual(["shared", "free"]);
+  expect(options(lee)).toEqual(["solo", "shared", "free"]);
+});
+
+test.each([
+  ["done", false, false, ["goal"]],
+  ["done", true, false, []],
+  ["done", false, true, []],
+  ["in-progress", false, false, []],
+  ["in-review", false, false, []],
+  ["not-started", true, false, []],
+] as const)(
+  "checks %s prerequisites with uncertainty %s and scope change %s even with a past merge",
+  (status, uncertain, scopeChanged, expected) => {
+    const prior = {
+      ...story("prior"),
+      delivery: { status, assignees: [], uncertain },
+      scopeChanged,
+    };
+    const goal = story("goal", "prior");
+    const plan = storyGuidance(
+      [prior, goal],
+      goal,
+      new Map([["prior", "merged"]]),
+    );
+    expect(plan.candidates.map(({ story }) => story.artifactId)).toEqual(
+      expected,
+    );
+  },
+);
+
 test("does not suggest a story caught in a dependency cycle", () => {
   const a = story("a", "b");
   const b = story("b", "a");

@@ -12137,6 +12137,7 @@ function ProductStories({
       {bulk.dialog}
       {tab === "next" ? (
         <NextStory
+          viewer={currentUserHandle}
           workspaceId={workspaceId}
           workspaceSlug={workspaceSlug}
           filters={filters}
