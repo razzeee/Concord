@@ -66,6 +66,7 @@ export function useBoardMoves(
   collection?: ArtifactCollection,
 ) {
   const { invalidate, latestDelivery } = useDeliveryCache(workspaceId);
+  const shown = useRef(new Set<string>());
   const pending = useRef(
     new Map<
       string,
@@ -106,26 +107,7 @@ export function useBoardMoves(
           const target = storyDeliverySchema.shape.status.parse(
             data.action === "reopen" ? "in-progress" : data.action,
           );
-          toast({
-            id,
-            title: `Moved to ${deliveryLabels[target]}`,
-            description,
-            duration: 12000,
-            action: {
-              label: "Undo",
-              onAction: () => {
-                toast.dismiss(id);
-                move.mutate({
-                  workspaceId,
-                  data: {
-                    path: data.path,
-                    baseRevision: revision,
-                    action: "undo",
-                  },
-                });
-              },
-            },
-          });
+          offerUndo(id, data.path, target, revision, description);
         }
         if (placementVersion)
           pending.current.set(id, { version: placementVersion, accepted });
@@ -148,12 +130,48 @@ export function useBoardMoves(
       },
     },
   });
+  function offerUndo(
+    id: string,
+    path: string,
+    target: Status,
+    baseRevision: string,
+    description: string | undefined,
+    duration = 12000,
+  ) {
+    toast({
+      id,
+      title: `Moved to ${deliveryLabels[target]}`,
+      description,
+      duration,
+      action: {
+        label: "Undo",
+        onAction: () => {
+          toast.dismiss(id);
+          move.mutate({
+            workspaceId,
+            data: { path, baseRevision, action: "undo" },
+          });
+        },
+      },
+    });
+  }
   useEffect(() => {
     if (!revision) return;
     for (const story of collection?.artifacts ?? []) {
       const id = `delivery-${workspaceId}-${story.path}`;
       const submitted = pending.current.get(id);
-      if (submitted && submitted.version === story.priority?.failedPlacement) {
+      const reviewed = story.priority?.reviewedPlacement;
+      const remaining = reviewed ? Date.parse(reviewed.until) - Date.now() : 0;
+      const restored =
+        reviewed &&
+        remaining > 0 &&
+        !submitted &&
+        !shown.current.has(reviewed.version);
+      if (reviewed) shown.current.add(reviewed.version);
+      if (
+        (submitted && submitted.version === story.priority?.failedPlacement) ||
+        (restored && !reviewed.applied)
+      ) {
         pending.current.delete(id);
         toast({
           id,
@@ -165,6 +183,20 @@ export function useBoardMoves(
       } else if (submitted && submitted.version === story.priority?.version) {
         pending.current.delete(id);
         submitted.accepted(revision);
+      } else if (
+        restored &&
+        reviewed.applied &&
+        story.delivery &&
+        !story.delivery.pending
+      ) {
+        offerUndo(
+          id,
+          story.path,
+          story.delivery.status,
+          revision,
+          storyTitle(story),
+          Math.min(remaining, 12000),
+        );
       }
     }
   }, [collection, revision, workspaceId]);

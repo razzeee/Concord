@@ -6,7 +6,10 @@ import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { toast } from "@/components/ui/toast";
 
 type Story = ArtifactCollection["artifacts"][number];
-type Side = "before" | "after";
+type Side = Exclude<
+  import("@/api/generated/models").PostApiWorkspacesWorkspaceIdStoriesPriorityBodySide,
+  "undo"
+>;
 
 export function useStoryPriority(workspaceId: string, editable: boolean) {
   const client = useQueryClient();

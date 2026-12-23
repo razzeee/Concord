@@ -311,6 +311,7 @@ export * from './getApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemLinksItemKi
 export * from './getApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemOpenPr';
 export * from './getApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemOpenPrProvider';
 export * from './getApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemPriority';
+export * from './getApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemPriorityReviewedPlacement';
 export * from './getApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemProperties';
 export * from './getApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemRelationshipsItem';
 export * from './getApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemRelationshipsItemType';
@@ -2022,6 +2023,7 @@ export * from './postApiWorkspacesWorkspaceIdStoriesImplement410';
 export * from './postApiWorkspacesWorkspaceIdStoriesImplement410Error';
 export * from './postApiWorkspacesWorkspaceIdStoriesImplementBody';
 export * from './postApiWorkspacesWorkspaceIdStoriesPriority200';
+export * from './postApiWorkspacesWorkspaceIdStoriesPriority200ReviewedPlacement';
 export * from './postApiWorkspacesWorkspaceIdStoriesPriorityBody';
 export * from './postApiWorkspacesWorkspaceIdStoriesPriorityBodySide';
 export * from './postApiWorkspacesWorkspaceIdStoriesPriorityBodyStatus';

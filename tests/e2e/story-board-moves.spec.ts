@@ -37,6 +37,7 @@ async function boards(page: Page, browser: Browser) {
     placementVersion: crypto.randomUUID(),
   };
   const initial = structuredClone(stories);
+  let reviewedUntil: string | undefined;
   const history = new Map<
     string,
     {
@@ -177,7 +178,28 @@ async function boards(page: Page, browser: Browser) {
             [`${base}/artifacts`]: {
               ...current,
               artifacts:
-                url.searchParams.get("type") === "story" ? stories : [],
+                url.searchParams.get("type") === "story"
+                  ? stories.map((item) =>
+                      item === refund &&
+                      client === page &&
+                      reviewedUntil &&
+                      history.get(item.path)?.revision === revision()
+                        ? {
+                            ...item,
+                            priority: {
+                              ...item.priority,
+                              reviewedPlacement: {
+                                version: state.placementVersion,
+                                applied:
+                                  item.priority.version ===
+                                  state.placementVersion,
+                                until: reviewedUntil,
+                              },
+                            },
+                          }
+                        : item,
+                    )
+                  : [],
             },
             [`${base}/artifact`]: story && {
               ...current,
@@ -227,6 +249,7 @@ async function boards(page: Page, browser: Browser) {
   const move = (client: Page, target: string) =>
     client.getByRole("menuitem", { name: `Move to ${target}` });
   function acceptReview() {
+    reviewedUntil = new Date(Date.now() + 60_000).toISOString();
     state.review = false;
     const before = { ...refund.delivery, pending: false };
     refund.delivery = { ...before, status: "in-review" };
@@ -253,6 +276,8 @@ test("report an accepted status when the chosen neighbor moved", async ({
   state.review = true;
   await menu(page, refund.title).click();
   await move(page, "In review").click();
+  await expect(page.getByText("Pending delivery review")).toBeVisible();
+  await page.reload();
   await expect(page.getByText("Pending delivery review")).toBeVisible();
   acceptReview();
   Object.assign(refund.priority, {
@@ -282,8 +307,14 @@ test("offer Undo when the reviewed position reaches both boards", async ({
   ).toBeVisible();
   const undo = page.getByRole("button", { name: "Undo", exact: true });
   await expect(undo).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByText("Pending delivery review")).toBeVisible();
   acceptReview();
   await expect(column(peer, "In review").getByText(refund.title)).toBeVisible();
+  await expect(
+    peer.getByRole("button", { name: "Undo", exact: true }),
+  ).toHaveCount(0);
+  await expect(undo).toBeVisible();
   await undo.click();
   await expect(
     column(peer, "Not started").getByText(refund.title),
