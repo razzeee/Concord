@@ -14240,8 +14240,17 @@ Merged in 2024. Tracker: completed.
     external = false,
     designStory?: string,
   ) {
-    const { index, read, workspaceId, adminId, path, base, headers } =
-      await deliveryFixture("approved", {}, designStory);
+    const {
+      index,
+      stage,
+      processRevision,
+      read,
+      workspaceId,
+      adminId,
+      path,
+      base,
+      headers,
+    } = await deliveryFixture("approved", {}, designStory);
     await index(pinnedRevision, "delivery: {status: not-started}");
     await database.db
       .update(workspaces)
@@ -14458,6 +14467,8 @@ Merged in 2024. Tracker: completed.
     return {
       read,
       index,
+      stage,
+      processRevision,
       path,
       headers,
       base,
@@ -16462,6 +16473,75 @@ Merged in 2024. Tracker: completed.
       { cause: "linked-review", to: "in-review" },
       { cause: "linked-review", to: "in-progress" },
     ]);
+  }, 60000);
+
+  test.each(["older", "newer"])(
+    "signed readiness %s than a skipped Board move",
+    async (timing) => {
+      const {
+        index,
+        stage,
+        processRevision,
+        headers,
+        path,
+        base,
+        read,
+        created,
+        send,
+        ready,
+        writes,
+      } = await linkedReviewFixture("github", true);
+      const reset = "b".repeat(40);
+      await index(reset, "delivery: {status: not-started}");
+      const version = (await read()).priorityVersion;
+      const moved = await app.inject({
+        method: "POST",
+        headers,
+        url: `${base}/stories/delivery`,
+        payload: {
+          path,
+          baseRevision: reset,
+          action: "in-progress",
+          placement: { version },
+        },
+      });
+      expect(moved.statusCode, moved.body).toBe(200);
+      const at = Date.now() + (timing === "older" ? -1000 : 100);
+      const current = "c".repeat(40);
+      await stage(
+        current,
+        "delivery: {status: in-progress}",
+        false,
+        "Paid",
+        "approved",
+        "Product",
+        undefined,
+        head,
+      );
+      await processRevision(current);
+      await send(ready, (at - Date.parse(created)) / 1000);
+      expect(writes()).toBe(timing === "older" ? 2 : 3);
+      if (timing === "newer") await index(head, "", true);
+      expect((await read()).delivery.status).toBe(
+        timing === "older" ? "in-progress" : "in-review",
+      );
+    },
+    60000,
+  );
+
+  test("a skipped automatic completion warns about later criteria", async () => {
+    const { pr, send, created, index, read, writes } =
+      await linkedReviewFixture("github");
+    pr.merged = true;
+    pr.merge_commit_sha = "b".repeat(40);
+    pr.merged_at = new Date(Date.parse(created) + 2000).toISOString();
+    await send("closed", 2);
+    expect(writes()).toBe(3);
+    await index("c".repeat(40), "delivery: {status: done}", false, "Refunded");
+    expect((await read()).delivery).toMatchObject({
+      status: "done",
+      scopeChanged: true,
+    });
   }, 60000);
 
   test("concurrent merge deliveries share one available pool connection", async () => {
@@ -18697,15 +18777,16 @@ Merged in 2024. Tracker: completed.
     30000,
   );
 
-  test.each([false, true])(
+  test.each([false, true, "revert", "revert placed"] as const)(
     "a lost push response places a Story once and Undo restores its neighbors, skipped revision: %s",
     async (skip) => {
-      const { index, headers, base, path } = await deliveryFixture("approved", {
-        alpha: "not-started",
-        delta: "not-started",
-        first: "in-review",
-        last: "in-review",
-      });
+      const { index, stage, processRevision, read, headers, base, path } =
+        await deliveryFixture("approved", {
+          alpha: "not-started",
+          delta: "not-started",
+          first: "in-review",
+          last: "in-review",
+        });
       await index(pinnedRevision, "delivery: {status: not-started}");
       const other = { origin, cookie: await signIn() };
       const list = async (actor = headers) => {
@@ -18733,6 +18814,9 @@ Merged in 2024. Tracker: completed.
         ).trim();
       git("init", "-q", "-b", "main");
       await mkdir(join(root, "context/product/stories"), { recursive: true });
+      await writeFile(join(root, path), repositoryFiles[0]!.content);
+      git("add", path);
+      git("commit", "-qm", "Initial Story");
       let pushes = 0;
       publishStory = async (input) => {
         pushes++;
@@ -18754,22 +18838,55 @@ Merged in 2024. Tracker: completed.
             path,
             baseRevision: undo ? head : pinnedRevision,
             action: undo ? "undo" : "in-review",
-            ...(!undo && {
-              placement: {
-                version: version("internal-0"),
-                side: "after",
-                anchor: "first",
-                anchorVersion: version("first"),
-              },
-            }),
+            ...(!undo &&
+              skip !== "revert" && {
+                placement: {
+                  version: version("internal-0"),
+                  side: "after",
+                  anchor: "first",
+                  anchorVersion: version("first"),
+                },
+              }),
           },
         });
       const moved = await change();
       expect(moved.statusCode, moved.body).toBe(200);
       expect(repositoryFiles[0]!.content).toContain("status: in-review");
+      const original = (await read()).deliveryHistory;
+      if (typeof skip === "string") {
+        git("revert", "--no-edit", "HEAD");
+        await index(
+          git("rev-parse", "HEAD"),
+          "delivery: {status: not-started}",
+        );
+        expect((await read()).deliveryHistory).toMatchObject([
+          { cause: "git", from: "in-review", to: "not-started" },
+          ...original,
+        ]);
+        expect((await change(true)).statusCode).toBe(409);
+        return;
+      }
       if (skip) {
+        const published = head;
         git("commit", "--allow-empty", "-qm", "Unrelated change");
-        await index(git("rev-parse", "HEAD"), "delivery: {status: in-review}");
+        const current = git("rev-parse", "HEAD");
+        await stage(
+          current,
+          "delivery: {status: in-review}",
+          false,
+          "Paid",
+          "approved",
+          "Product",
+          undefined,
+          published,
+        );
+        await processRevision(current);
+        expect((await read()).deliveryHistory).toEqual(original);
+        expect((await read()).reviewedPlacement).toMatchObject({
+          version: moved.json().placementVersion,
+          applied: true,
+          revision: published,
+        });
       } else await index(head, "", true);
       expect((await change()).statusCode).toBe(409);
       expect(pushes).toBe(1);
@@ -19226,6 +19343,150 @@ Merged in 2024. Tracker: completed.
   );
 
   test.each([
+    "placed",
+    "unplaced",
+    "unrelated",
+    "changed before",
+    "other source",
+    "undo",
+    "reset",
+  ])(
+    "skipped completion: %s",
+    async (mode) => {
+      const {
+        index,
+        stage,
+        processRevision,
+        base,
+        read,
+        headers,
+        path,
+        workspaceId,
+      } = await deliveryFixture();
+      const paid = mode === "changed before" ? "Refunded" : "Paid";
+      await index(
+        pinnedRevision,
+        "delivery: {status: in-progress}",
+        false,
+        paid,
+      );
+      let writes = 0;
+      publishStory = async (input) => {
+        repositoryFiles = input.files;
+        head = String(++writes).repeat(40);
+        return { revision: head, branch: input.branch, filesWritten: 1 };
+      };
+      const change = (action: string, baseRevision: string, version?: string) =>
+        app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/delivery`,
+          payload: {
+            path,
+            baseRevision,
+            action,
+            ...(version && { placement: { version } }),
+          },
+        });
+      const placed = mode === "placed" || mode === "unrelated";
+      const done = await change(
+        "done",
+        pinnedRevision,
+        placed ? (await read()).priorityVersion : undefined,
+      );
+      expect(done.statusCode, done.body).toBe(200);
+      const completed = head;
+      if (mode === "undo") {
+        const undo = await change("undo", head);
+        expect(undo.statusCode, undo.body).toBe(200);
+      }
+      if (mode === "other source")
+        await database.db
+          .update(repositoryConnections)
+          .set({ sourceGeneration: 2 })
+          .where(eq(repositoryConnections.workspaceId, workspaceId));
+      const current = "c".repeat(40);
+      const status =
+        mode === "undo"
+          ? "in-progress"
+          : mode === "reset"
+            ? "not-started"
+            : "done";
+      await stage(
+        current,
+        `delivery: {status: ${status}}`,
+        false,
+        mode === "unrelated" ? "Paid" : "Refunded",
+        "approved",
+        "Product",
+        undefined,
+        mode === "unrelated" || mode === "changed before" ? completed : current,
+      );
+      if (mode === "other source")
+        await database.db
+          .update(repositoryRevisions)
+          .set({ sourceGeneration: 2 })
+          .where(eq(repositoryRevisions.revision, current));
+      await processRevision(current);
+      const detail = await read();
+      const listed = (
+        await app.inject({
+          headers,
+          url: `${base}/artifacts?type=story&storyWork=true`,
+        })
+      ).json().artifacts[0];
+      expect(detail.delivery.status).toBe(status);
+      const changed = ["placed", "unplaced", "undo"].includes(mode);
+      expect(detail.delivery.scopeChanged).toBe(changed ? true : undefined);
+      expect(listed.scopeChanged).toBe(detail.delivery.scopeChanged);
+      if (mode === "placed" || mode === "unplaced") {
+        expect(detail.deliveryHistory).toMatchObject([
+          { cause: "git", from: "done", to: "done", scopeChanged: true },
+          {
+            cause: "done",
+            actor: "Administrator",
+            from: "in-progress",
+            to: "done",
+          },
+        ]);
+        expect(listed.priority.reviewedPlacement).toBeUndefined();
+        expect((await change("undo", completed)).statusCode).toBe(409);
+        const confirm = await change("done", current);
+        expect(confirm.statusCode, confirm.body).toBe(200);
+        expect((await read()).delivery.scopeChanged).toBeFalsy();
+      } else if (mode === "reset")
+        expect(detail.deliveryHistory[0]).toMatchObject({
+          cause: "git",
+          from: "done",
+          to: "not-started",
+        });
+      else if (mode === "unrelated" || mode === "changed before") {
+        expect(detail.deliveryHistory).toMatchObject([
+          { cause: "done", actor: "Administrator" },
+        ]);
+        if (mode === "unrelated") {
+          const receipt = listed.priority.reviewedPlacement;
+          expect(receipt).toMatchObject({
+            revision: completed,
+            applied: true,
+            version: done.json().placementVersion,
+          });
+          expect(receipt).toEqual(detail.reviewedPlacement);
+          const undone = await change(
+            "undo",
+            receipt.revision,
+            receipt.version,
+          );
+          expect(undone.statusCode, undone.body).toBe(200);
+          await index(head, "", true);
+          expect((await read()).delivery.status).toBe("in-progress");
+        }
+      }
+    },
+    45000,
+  );
+
+  test.each([
     "indexed",
     "retired",
     "unindexed",
@@ -19276,6 +19537,10 @@ Merged in 2024. Tracker: completed.
   test.each([
     "unrelated",
     "matching Git edit",
+    "unrelated departure",
+    "same departure",
+    "later departure",
+    "status then Git reversal",
     "changed criteria",
     "indexed before criteria change",
     "another actor",
@@ -19295,7 +19560,14 @@ Merged in 2024. Tracker: completed.
         base,
         workspaceId,
         read,
-      } = await deliveryFixture();
+      } = await deliveryFixture(
+        "approved",
+        scenario.endsWith("departure")
+          ? {
+              other: `in-progress, assignees: ["@${scenario === "unrelated departure" ? "third" : "sam"}@team.example"]`,
+            }
+          : {},
+      );
       const sam = "@sam@team.example";
       const ada = "@ada@team.example";
       await index(pinnedRevision, "delivery: {status: not-started}");
@@ -19341,6 +19613,103 @@ Merged in 2024. Tracker: completed.
       expect(result.statusCode, result.body).toBe(200);
       const assigned = head;
       await stage(assigned, "", true);
+      if (scenario === "status then Git reversal") {
+        const move = await app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/delivery`,
+          payload: { path, baseRevision: pinnedRevision, action: "in-review" },
+        });
+        expect(move.statusCode, move.body).toBe(200);
+        await index("c".repeat(40), "delivery: {status: not-started}");
+        expect((await read()).deliveryHistory).toMatchObject([
+          {
+            cause: "git",
+            from: "in-review",
+            to: "not-started",
+            removed: [sam],
+          },
+          { to: "in-review", added: [] },
+          { cause: "assign", added: [sam] },
+        ]);
+        return;
+      }
+      if (scenario.endsWith("departure")) {
+        if (scenario === "later departure")
+          await stage(
+            "d".repeat(40),
+            `delivery: {status: not-started, assignees: ["${sam}"]}`,
+          );
+        let departing = member!.id;
+        if (scenario === "unrelated departure") {
+          await signIn("third@example.com");
+          const [other] = await database.db
+            .select()
+            .from(users)
+            .where(eq(users.email, "third@example.com"));
+          departing = other!.id;
+          await database.db
+            .insert(workspaceMemberships)
+            .values({ workspaceId, userId: departing, roles: ["viewer"] });
+          await database.db.insert(federationHandles).values({
+            handle: "third",
+            userId: departing,
+            personalActorId: crypto.randomUUID(),
+            origin: "https://team.example",
+            enabled: false,
+            signingKeyEncrypted: "",
+          });
+        }
+        publishStory = async () => {
+          throw new Error("offline");
+        };
+        const removed = await app.inject({
+          method: "DELETE",
+          headers,
+          url: `${base}/members/${departing}`,
+        });
+        expect(removed.statusCode, removed.body).toBe(204);
+        await index("c".repeat(40), "delivery: {status: not-started}");
+        const detail = await read();
+        expect(detail.deliveryHistory).toMatchObject([
+          {
+            cause: scenario === "unrelated departure" ? "git" : "departure",
+            removed: [sam],
+          },
+          { cause: "assign", added: [sam] },
+        ]);
+        const history = await database.db
+          .select({ story: auditEvents.targetId })
+          .from(auditEvents)
+          .where(
+            and(
+              eq(auditEvents.workspaceId, workspaceId),
+              inArray(auditEvents.targetId, ["internal-0", "other"]),
+              inArray(auditEvents.action, [
+                "story.delivery",
+                "story.assignment_ended",
+              ]),
+            ),
+          );
+        expect(history.map((row) => row.story).sort()).toEqual([
+          "internal-0",
+          "internal-0",
+          "other",
+        ]);
+        const other = await app.inject({
+          headers,
+          url: `${base}/artifact?path=context/product/stories/other.md`,
+        });
+        expect(other.json().deliveryHistory).toMatchObject([
+          {
+            cause: "departure",
+            removed: [
+              scenario === "unrelated departure" ? "@third@team.example" : sam,
+            ],
+          },
+        ]);
+        return;
+      }
       if (scenario === "indexed before criteria change")
         await processRevision(assigned, true);
       if (scenario === "multiple" || scenario === "another actor") {

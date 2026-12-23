@@ -6301,7 +6301,6 @@ export function registerPlatformExtensionRoutes(
         (last.metadata.sourceGeneration !== undefined &&
           last.metadata.sourceGeneration !== repo.sourceGeneration) ||
         (!reversal && last.actorId !== ctx.user.id) ||
-        last.metadata.revision !== baseRevision ||
         (revision !== baseRevision && revision !== run.revision)
       )
         throw conflict;
@@ -6309,6 +6308,19 @@ export function registerPlatformExtensionRoutes(
       const original = accepted
         ? acceptedPlacementSchema.parse(accepted)
         : undefined;
+      if (last.metadata.revision !== baseRevision) {
+        if (
+          !original ||
+          last.metadata.cause === "git" ||
+          typeof last.metadata.revision !== "string"
+        )
+          throw conflict;
+        const receipt = await db.execute(sql`select from story_placement_results
+          where connection_id=${repo.id} and story_id=${base.stableId} and applied
+          and indexed_revision=${baseRevision} and accepted_revision=${last.metadata.revision}
+          and requested_version=${original.acceptedVersion}`);
+        if (!receipt.rowCount) throw conflict;
+      }
       if (placement && placement.version !== original?.acceptedVersion)
         throw conflict;
       if (original || reversal.from !== reversal.to) {

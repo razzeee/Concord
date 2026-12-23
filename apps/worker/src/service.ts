@@ -6417,13 +6417,38 @@ async function recordExternalDelivery(
         )
       : [],
   );
+  const ended = departures.length
+    ? await tx
+        .select({
+          story: auditEvents.targetId,
+          id: auditEvents.id,
+          metadata: auditEvents.metadata,
+        })
+        .from(auditEvents)
+        .where(
+          and(
+            eq(auditEvents.workspaceId, data.workspaceId),
+            eq(auditEvents.action, "story.assignment_ended"),
+            inArray(
+              auditEvents.requestId,
+              departures.map((row) => row.requestId),
+            ),
+            sql`${auditEvents.metadata}->>'connectionId'=${data.connectionId}`,
+          ),
+        )
+    : [];
   const manual = await tx
-    .select({ id: auditEvents.targetId, metadata: auditEvents.metadata })
+    .select({
+      id: auditEvents.targetId,
+      eventId: auditEvents.id,
+      metadata: auditEvents.metadata,
+    })
     .from(auditEvents)
     .where(
       and(
         eq(auditEvents.workspaceId, data.workspaceId),
         eq(auditEvents.action, "story.delivery"),
+        sql`(${auditEvents.metadata}->>'sourceGeneration' is null or ${auditEvents.metadata}->>'sourceGeneration'=${String(sourceGeneration)})`,
         or(
           inArray(sql`${auditEvents.metadata}->>'revision'`, [
             data.revision,
@@ -6431,7 +6456,6 @@ async function recordExternalDelivery(
           ]),
           previous &&
             sql`${auditEvents.metadata} ? 'storyPath'
-            and ${auditEvents.metadata}->>'sourceGeneration'=${String(sourceGeneration)}
             and ${auditEvents.id} > (select max(i.id) from audit_events i
               where i.workspace_id=${data.workspaceId} and i.action='context.indexed'
               and i.target_id=${previous.id})`,
@@ -6454,8 +6478,7 @@ async function recordExternalDelivery(
     const skipped =
       latest?.sourceGeneration === sourceGeneration &&
       latest.storyPath === story.path &&
-      latest.revision !== data.revision &&
-      !latest.placement
+      latest.revision !== data.revision
         ? latest
         : undefined;
     const published =
@@ -6466,21 +6489,37 @@ async function recordExternalDelivery(
     const before = read(old?.properties.delivery);
     const after = read(story.properties.delivery);
     if (!before || !after) continue;
-    if (skipped?.cause === "assign" && !published && !departures.length) {
-      const assigned = storyDeliverySchema.parse({
-        status: skipped.to,
-        assignees: skipped.assignedTeam,
-      });
-      if (
-        assigned.assignees.some((ref) => !hasAssignee(after.assignees, ref)) ||
-        after.assignees.some((ref) => !hasAssignee(assigned.assignees, ref))
-      )
-        before.assignees = assigned.assignees;
-    }
     const retained = retainedStatuses.get(story.id) ?? ongoing.get(story.id);
     if (retained) {
       before.status = retained;
       if (story.properties.delivery === undefined) after.status = retained;
+    }
+    if (skipped) {
+      const event = deliveryEventSchema.parse(skipped);
+      before.status = event.to;
+      let team = before.assignees;
+      for (const { metadata } of recorded.toReversed()) {
+        if (
+          metadata.sourceGeneration !== sourceGeneration ||
+          metadata.storyPath !== story.path
+        )
+          continue;
+        const change = deliveryEventSchema.parse(metadata);
+        team = storyDeliverySchema.parse({
+          status: change.to,
+          assignees: metadata.assignedTeam ?? [
+            ...team.filter((handle) => !hasAssignee(change.removed, handle)),
+            ...change.added,
+          ],
+        }).assignees;
+      }
+      if (
+        published ||
+        event.cause !== "assign" ||
+        team.some((ref) => !hasAssignee(after.assignees, ref)) ||
+        after.assignees.some((ref) => !hasAssignee(team, ref))
+      )
+        before.assignees = team;
     }
     if (
       old &&
@@ -6511,7 +6550,14 @@ async function recordExternalDelivery(
       (ref) => !original.has(ref.toLowerCase()),
     );
     const removed = before.assignees.filter(
-      (ref) => !current.has(ref.toLowerCase()),
+      (ref) =>
+        !current.has(ref.toLowerCase()) &&
+        !ended.some(
+          (row) =>
+            row.story === story.id &&
+            (!recorded[0] || row.id > recorded[0].eventId) &&
+            hasAssignee(deliveryEventSchema.parse(row.metadata).removed, ref),
+        ),
     );
     const changed = old && storyScopeChanged(old, story);
     const scopeChanged =

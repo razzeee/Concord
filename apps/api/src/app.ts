@@ -11621,7 +11621,8 @@ export async function createApp(options: AppOptions) {
                 version: string;
                 failed: string | null;
                 indexed_revision: string | null;
-              }>(sql`select version,case when not applied then requested_version end as failed,
+                accepted_revision: string | null;
+              }>(sql`select version,accepted_revision,case when not applied then requested_version end as failed,
               case when indexed_revision is not null and ${unchangedPlacementScope(context.run, sql`p.story_id`, sql`r0.indexed_revision`)} then indexed_revision end as indexed_revision
               from story_priorities p left join story_placement_results r0 using(connection_id,story_id)
             where connection_id=${context.run.connectionId} and story_id=${artifact.stableId}`)

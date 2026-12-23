@@ -78,16 +78,21 @@ export function placementFeedback(
     version: string;
     failed: string | null;
     indexed_revision: string | null;
+    accepted_revision: string | null;
   },
   proposal:
     | Pick<z.infer<typeof deliveryProposalSchema>, "actorId" | "event">
     | undefined,
   change: Record<string, unknown> | undefined,
 ) {
-  const revision = result.indexed_revision;
+  const revision =
+    change?.cause === "git"
+      ? result.indexed_revision
+      : result.accepted_revision;
   const version = result.failed ?? result.version;
   if (
     !userId ||
+    !result.indexed_revision ||
     !revision ||
     proposal?.actorId !== userId ||
     change?.revision !== revision ||
