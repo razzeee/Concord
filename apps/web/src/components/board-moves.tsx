@@ -121,12 +121,7 @@ export function useBoardMoves(
   const { invalidate, latestDelivery } = useDeliveryCache(workspaceId);
   const undo = useDeliveryUndo(workspaceId);
   const shown = useRef(new Set<string>());
-  const pending = useRef(
-    new Map<
-      string,
-      { version: string; accepted: (revision: string) => void }
-    >(),
-  );
+  const pending = useRef(new Map<string, { version: string; undo: boolean }>());
   const revision =
     collection?.sourceStatus === "current" &&
     collection.indexStatus === "current"
@@ -152,27 +147,29 @@ export function useBoardMoves(
           });
           if (!placementVersion) return;
         }
-        function accepted(revision: string) {
-          if (data.action === "undo") {
-            toast({ id, title: "Move undone" });
-            return;
-          }
-          if (revision === data.baseRevision) return;
-          const target = storyDeliverySchema.shape.status.parse(
-            data.action === "reopen" ? "in-progress" : data.action,
-          );
-          offerUndo(
-            id,
-            data.path,
-            target,
-            revision,
-            description,
-            placementVersion,
-          );
+        if (placementVersion) {
+          pending.current.set(id, {
+            version: placementVersion,
+            undo: data.action === "undo",
+          });
+          return;
         }
-        if (placementVersion)
-          pending.current.set(id, { version: placementVersion, accepted });
-        else accepted(revision);
+        if (data.action === "undo") {
+          toast({ id, title: "Move undone" });
+          return;
+        }
+        if (revision === data.baseRevision) return;
+        const target = storyDeliverySchema.shape.status.parse(
+          data.action === "reopen" ? "in-progress" : data.action,
+        );
+        offerUndo(
+          id,
+          data.path,
+          target,
+          revision,
+          description,
+          placementVersion,
+        );
       },
       onError: async (error, variables) => {
         const { data } = variables;
@@ -219,17 +216,20 @@ export function useBoardMoves(
     baseRevision: string,
     description: string | undefined,
     placementVersion: string | undefined,
-    duration = 12000,
+    deadline?: string,
   ) {
     toast({
       id,
       title: `Moved to ${deliveryLabels[target]}`,
       description,
-      duration,
+      duration: deadline
+        ? Math.min(12000, Math.max(1, Date.parse(deadline) - Date.now()))
+        : 12000,
       action: {
         label: "Undo",
         onAction: () => {
           toast.dismiss(id);
+          if (deadline && Date.now() >= Date.parse(deadline)) return;
           if (!undo.canUndo()) return;
           move.mutate({
             workspaceId,
@@ -253,17 +253,23 @@ export function useBoardMoves(
       const submitted = pending.current.get(id);
       const reviewed = story.priority?.reviewedPlacement;
       const remaining = reviewed ? Date.parse(reviewed.until) - Date.now() : 0;
-      const restored =
-        reviewed &&
-        remaining > 0 &&
-        !submitted &&
-        !shown.current.has(reviewed.version);
-      if (reviewed) shown.current.add(reviewed.version);
-      if (
-        (submitted && submitted.version === story.priority?.failedPlacement) ||
-        (restored && !reviewed.applied)
-      ) {
+      if (submitted && submitted.version === story.priority?.version) {
         pending.current.delete(id);
+        if (submitted.undo) {
+          toast({ id, title: "Move undone" });
+          continue;
+        }
+      }
+      if (submitted && submitted.version === story.priority?.failedPlacement) {
+        pending.current.delete(id);
+      } else if (
+        !reviewed ||
+        remaining <= 0 ||
+        shown.current.has(reviewed.version)
+      )
+        continue;
+      if (!reviewed?.applied) {
+        if (reviewed) shown.current.add(reviewed.version);
         toast({
           id,
           type: "error",
@@ -271,23 +277,21 @@ export function useBoardMoves(
           description:
             "The status changed, but another move prevented the selected position. Check the order and move the card again.",
         });
-      } else if (submitted && submitted.version === story.priority?.version) {
-        pending.current.delete(id);
-        submitted.accepted(revision);
       } else if (
-        restored &&
-        reviewed.applied &&
+        reviewed.version === story.priority?.version &&
+        remaining > 0 &&
         story.delivery &&
         !story.delivery.pending
       ) {
+        shown.current.add(reviewed.version);
         offerUndo(
           id,
           story.path,
           story.delivery.status,
-          revision,
+          reviewed.revision,
           storyTitle(story),
           reviewed.version,
-          Math.min(remaining, 12000),
+          reviewed.until,
         );
       }
     }

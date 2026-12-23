@@ -36,6 +36,10 @@ async function boards(page: Page, browser: Browser, done = false) {
     review: false,
     reviewer: undefined as string | undefined,
     pause: false,
+    draft: false,
+    unrelated: false,
+    expired: false,
+    lifetime: 60000,
     placementVersion: crypto.randomUUID(),
     undos: [] as unknown[],
   };
@@ -48,6 +52,7 @@ async function boards(page: Page, browser: Browser, done = false) {
       revision: string;
       before: typeof refund.delivery;
       position: number;
+      until?: string;
     }
   >();
   await Promise.all(
@@ -157,10 +162,15 @@ async function boards(page: Page, browser: Browser, done = false) {
               revision: revision(),
               before,
               position,
+              until:
+                body.action !== "undo"
+                  ? new Date(Date.now() + state.lifetime).toISOString()
+                  : undefined,
             });
+            if (state.unrelated) version++;
             return route.fulfill({
               json: {
-                revision: revision(),
+                revision: history.get(body.path)!.revision,
                 reviewUrl: null,
                 placementVersion: body.placement && story.priority.version,
               },
@@ -171,6 +181,20 @@ async function boards(page: Page, browser: Browser, done = false) {
           );
           const responses: Record<string, unknown> = {
             [`${base}/drafts`]: { drafts: [] },
+            [`${base}/stories/drafts`]: {
+              drafts: state.draft
+                ? [
+                    {
+                      id: "edit",
+                      number: 3,
+                      path: refund.path,
+                      existing: true,
+                      status: "draft",
+                      artifact: { ...refund, markdown: "Unpublished term" },
+                    },
+                  ]
+                : [],
+            },
             [`${base}/analysis-sessions`]: { sessions: [] },
             [`${base}/pull-requests`]: { pullRequests: [] },
             [`${base}/stories/story-0/browser-checks`]: {
@@ -186,7 +210,7 @@ async function boards(page: Page, browser: Browser, done = false) {
                 slug: "atlas",
                 name: "Atlas",
                 roles: ["engineer"],
-                actions: ["workspace.view", "engineering.use"],
+                actions: ["workspace.view", "engineering.use", "product.use"],
                 capabilities: ["core", "product"],
                 contextPublicationMode: "direct",
               },
@@ -200,26 +224,32 @@ async function boards(page: Page, browser: Browser, done = false) {
               ...current,
               artifacts:
                 url.searchParams.get("type") === "story"
-                  ? stories.map((item) =>
-                      item === refund &&
-                      client === page &&
-                      reviewedUntil &&
-                      history.get(item.path)?.revision === revision()
-                        ? {
-                            ...item,
-                            priority: {
-                              ...item.priority,
-                              reviewedPlacement: {
-                                version: state.placementVersion,
-                                applied:
-                                  item.priority.version ===
-                                  state.placementVersion,
-                                until: reviewedUntil,
+                  ? stories
+                      .filter(() => !state.draft || !url.searchParams.get("q"))
+                      .map((item) => {
+                        const last = history.get(item.path);
+                        return last?.actor === actor &&
+                          last.until &&
+                          !state.expired
+                          ? {
+                              ...item,
+                              priority: {
+                                ...item.priority,
+                                reviewedPlacement: {
+                                  revision: last.revision,
+                                  version: reviewedUntil
+                                    ? state.placementVersion
+                                    : item.priority.version,
+                                  applied:
+                                    !reviewedUntil ||
+                                    item.priority.version ===
+                                      state.placementVersion,
+                                  until: last.until,
+                                },
                               },
-                            },
-                          }
-                        : item,
-                    )
+                            }
+                          : item;
+                      })
                   : [],
             },
             [`${base}/artifact`]: story && {
@@ -289,7 +319,9 @@ async function boards(page: Page, browser: Browser, done = false) {
       before,
       revision: revision(),
       position: refund.priority.position,
+      until: reviewedUntil,
     });
+    if (state.unrelated) version++;
   }
   function editCriteria() {
     version++;
@@ -366,6 +398,76 @@ test("Board sends Story searches to the server with delivery enabled", async ({
   });
   await peer.close();
 });
+
+for (const mode of [
+  "direct",
+  "review",
+  "expired",
+  "expiring",
+  "draft",
+  "failed position",
+]) {
+  test(`Board polls for the original move: ${mode}`, async ({
+    page,
+    browser,
+  }) => {
+    const { peer, menu, move, refund, state, acceptReview, column } =
+      await boards(page, browser);
+    state.unrelated = true;
+    state.review = mode === "review" || mode === "failed position";
+    state.expired = mode === "expired";
+    if (mode === "expiring") state.lifetime = 3500;
+    state.draft = mode === "draft" || mode === "failed position";
+    if (state.draft) {
+      await page.reload();
+      await page.getByLabel("Search stories").fill("Unpublished");
+      await page.getByLabel("Search stories").press("Enter");
+      await expect(page).toHaveURL(/q=Unpublished/);
+      await expect(
+        page.getByText("Export receipts", { exact: true }),
+      ).toHaveCount(0);
+    }
+    await menu(page, refund.title).click();
+    await move(page, "In review").click();
+    if (state.review) {
+      await expect(page.getByText("Pending delivery review")).toBeVisible();
+      acceptReview();
+      if (mode === "failed position")
+        Object.assign(refund.priority, {
+          version: crypto.randomUUID(),
+          failedPlacement: state.placementVersion,
+        });
+    }
+    await expect(
+      column(page, "In review").getByText(refund.title),
+    ).toBeVisible();
+    const undo = page.getByRole("button", { name: "Undo", exact: true });
+    if (mode === "failed position")
+      await expect(
+        page.getByText("Card position changed", { exact: true }),
+      ).toBeVisible();
+    if (mode === "expiring") {
+      await expect(undo).toBeVisible();
+      await expect(undo).toHaveCount(0, { timeout: 6500 });
+    } else if (state.expired || mode === "failed position") {
+      await expect(undo).toHaveCount(0);
+    } else {
+      const version = refund.priority.version;
+      await undo.click({ timeout: 6500 });
+      await expect
+        .poll(() => state.undos)
+        .toEqual([
+          {
+            path: refund.path,
+            action: "undo",
+            baseRevision: "a".repeat(39) + "2",
+            placement: { version },
+          },
+        ]);
+    }
+    await peer.close();
+  });
+}
 
 test("Choose position disables Move when a review becomes pending", async ({
   page,

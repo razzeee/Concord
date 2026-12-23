@@ -11926,7 +11926,6 @@ function ProductStories({
       },
     },
   );
-  const moves = useBoardMoves(workspaceId, stories.data);
   const featureFilters = { type: "feature", capability: "product" };
   const features = werkli.useGetApiWorkspacesWorkspaceIdArtifacts(
     workspaceId,
@@ -12000,6 +11999,10 @@ function ProductStories({
         : []),
     ],
     order,
+  );
+  const moves = useBoardMoves(
+    workspaceId,
+    stories.data && { ...stories.data, artifacts: storyList },
   );
   const membersByHandle = new Map(
     members.map((member) => [member.handle, member]),
