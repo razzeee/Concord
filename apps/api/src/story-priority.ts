@@ -5,21 +5,29 @@ import { sql } from "drizzle-orm";
 import { ExtensionHttpError } from "./extension-http-error.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
+export const maxContextArtifacts = 500;
+export type PriorityColumns = Map<
+  string,
+  z.infer<typeof storyDeliverySchema>["status"]
+>;
 
 export async function priorityRows(
   tx: Pick<Database, "execute">,
   connectionId: string,
+  columns: PriorityColumns,
 ) {
   const { rows } = await tx.execute<{
     id: string;
     version: string;
     position: number;
-    status: z.infer<typeof storyDeliverySchema>["status"];
     actor: string | null;
-  }>(sql`select p.story_id as id,p.version,p.position,p.status,u.name as actor
+  }>(sql`select p.story_id as id,p.version,p.position,u.name as actor
     from story_priorities p left join users u on u.id=p.actor_id
     where p.connection_id=${connectionId} order by p.position`);
-  return rows;
+  return rows.flatMap((row) => {
+    const status = columns.get(row.id);
+    return status ? [{ ...row, status }] : [];
+  });
 }
 
 export function checkPriority(

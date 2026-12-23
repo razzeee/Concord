@@ -5,7 +5,12 @@ import {
   reviewedChangeUntil,
 } from "./delivery-review.js";
 import { withReviewLease } from "./review-lease.js";
-import { checkPriority, priorityRows } from "./story-priority.js";
+import {
+  checkPriority,
+  priorityRows,
+  maxContextArtifacts,
+  type PriorityColumns,
+} from "./story-priority.js";
 import { configuredWorktreeRoot } from "./worktree-root.js";
 import {
   endedAssignments,
@@ -1789,17 +1794,76 @@ export function registerPlatformExtensionRoutes(
     };
   }
 
+  async function priorityColumns(
+    workspaceId: string,
+    access: WorkspaceAccess,
+    run: typeof contextIndexRuns.$inferSelect,
+    anchor?: string,
+  ) {
+    const stories = await db
+      .select()
+      .from(indexedContextArtifacts)
+      .where(
+        and(
+          eq(indexedContextArtifacts.runId, run.id),
+          arrayContained(
+            indexedContextArtifacts.capabilities,
+            access.capabilities,
+          ),
+          eq(indexedContextArtifacts.authoritative, true),
+          eq(indexedContextArtifacts.type, "story"),
+          sql`${indexedContextArtifacts.status} not in ('archived','deprecated','superseded')`,
+          isNotNull(indexedContextArtifacts.stableId),
+        ),
+      )
+      .limit(maxContextArtifacts + 1);
+    if (stories.length > maxContextArtifacts)
+      throw new ExtensionHttpError(
+        409,
+        "context_artifact_limit",
+        "The context index exceeds its artifact limit",
+      );
+    const implicit = stories.filter(
+      (story) => story.properties.delivery === undefined,
+    );
+    const work = implicit.length
+      ? await storyListWork(workspaceId, access, run, implicit)
+      : undefined;
+    const columns: PriorityColumns = new Map();
+    for (const story of stories) {
+      const id = story.stableId!;
+      const inferred = work?.get(story.path)?.delivery;
+      const status =
+        inferred?.status ??
+        storyDeliverySchema.safeParse(story.properties.delivery).data?.status;
+      if (status && !inferred?.uncertain) columns.set(id, status);
+    }
+    if (
+      anchor &&
+      access.capabilities.includes("delivery") &&
+      (await uncertainStoryObservations(workspaceId, anchor, run.connectionId))
+        .length
+    )
+      columns.delete(anchor);
+    return columns;
+  }
+
+  type Placement = z.infer<typeof acceptedPlacementSchema>["restore"] & {
+    version: string;
+  };
+
   async function preparePlacement(
     tx: Parameters<Parameters<Database["transaction"]>[0]>[0],
     repo: typeof repositoryConnections.$inferSelect,
     delivery: Pick<
       z.infer<typeof deliveryProposalSchema>,
       "storyId" | "event"
-    > & { placement?: z.infer<typeof changeStoryDeliverySchema>["placement"] },
-    anchorStatus: z.infer<typeof storyDeliverySchema>["status"] | undefined,
+    > & { placement?: Placement },
+    columns: PriorityColumns,
   ) {
     if (delivery.placement) {
-      const { version, side, anchor, anchorVersion } = delivery.placement;
+      const { anchorStatus, ...placement } = delivery.placement;
+      const { version, side, anchor, anchorVersion } = placement;
       const conflict = new ExtensionHttpError(
         409,
         "priority_conflict",
@@ -1808,7 +1872,7 @@ export function registerPlatformExtensionRoutes(
       const locked = await tx.execute(sql`select id from context_index_runs
           where connection_id=${repo.id} and current and revision=${repo.currentRevision} for update`);
       if (!locked.rowCount) throw conflict;
-      const rows = await priorityRows(tx, repo.id);
+      const rows = await priorityRows(tx, repo.id, columns);
       const { card, index } = checkPriority(
         rows,
         delivery.storyId,
@@ -1823,20 +1887,27 @@ export function registerPlatformExtensionRoutes(
           !target ||
           target === card ||
           target.version !== anchorVersion ||
-          (delivery.event.cause !== "undo" &&
-            anchorStatus !== delivery.event.to)
+          target.status !== (anchorStatus ?? delivery.event.to)
         )
           throw conflict;
       }
-      const previous = rows[index - 1];
+      const previous = rows
+        .slice(0, index)
+        .findLast((row) => row.status === delivery.event.from);
+      const next = rows
+        .slice(index + 1)
+        .find((row) => row.status === delivery.event.from);
+      const neighbor = previous ?? next ?? rows[index - 1];
       return {
-        ...delivery.placement,
+        ...placement,
         acceptedVersion: crypto.randomUUID(),
-        restore: previous
+        restore: neighbor
           ? {
-              side: "after" as const,
-              anchor: previous.id,
-              anchorVersion: previous.version,
+              side:
+                neighbor === next ? ("before" as const) : ("after" as const),
+              anchorStatus: neighbor.status,
+              anchor: neighbor.id,
+              anchorVersion: neighbor.version,
             }
           : {},
       };
@@ -1870,7 +1941,7 @@ export function registerPlatformExtensionRoutes(
       files: { path: string; content: string }[];
       removeSkills?: string[];
       delivery?: Omit<z.infer<typeof deliveryProposalSchema>, "placement"> & {
-        placement?: z.infer<typeof changeStoryDeliverySchema>["placement"];
+        placement?: Placement;
         review?: {
           sourceTimestamp: string;
           linkId?: string;
@@ -1905,35 +1976,16 @@ export function registerPlatformExtensionRoutes(
       );
     const operationId = crypto.randomUUID();
     const branch = `werkli/${subject}-${operationId}`;
-    let anchorStatus: z.infer<typeof storyDeliverySchema>["status"] | undefined;
-    if (delivery?.placement?.anchor && delivery.event.cause !== "undo") {
+    let columns: PriorityColumns = new Map();
+    if (delivery?.placement) {
       const run = await latestContextRun(ctx.workspaceId);
-      if (run?.connectionId === repo.id && run.revision === revision) {
-        const [anchor] = await db
-          .select()
-          .from(indexedContextArtifacts)
-          .where(
-            and(
-              eq(indexedContextArtifacts.runId, run.id),
-              eq(indexedContextArtifacts.stableId, delivery.placement.anchor),
-              eq(indexedContextArtifacts.type, "story"),
-              eq(indexedContextArtifacts.authoritative, true),
-              arrayContained(
-                indexedContextArtifacts.capabilities,
-                ctx.access.capabilities,
-              ),
-            ),
-          );
-        if (anchor) {
-          const effective = await storyDelivery(
-            ctx.workspaceId,
-            ctx.access,
-            anchor,
-            run,
-          );
-          if (!effective.uncertain) anchorStatus = effective.status;
-        }
-      }
+      if (run?.connectionId === repo.id && run.revision === revision)
+        columns = await priorityColumns(
+          ctx.workspaceId,
+          ctx.access,
+          run,
+          delivery.placement.anchor,
+        );
     }
     const result = await db.transaction(async (tx) => {
       let action: "workspace.setup" | "product.use" | "engineering.use" =
@@ -2023,7 +2075,7 @@ export function registerPlatformExtensionRoutes(
           `Workspace publication settings changed. Reload the ${subject} and retry.`,
         );
       const placement = delivery?.placement
-        ? await preparePlacement(tx, repo, delivery, anchorStatus)
+        ? await preparePlacement(tx, repo, delivery, columns)
         : undefined;
       const proposal = delivery && { ...delivery, placement };
       if (delivery?.review)
@@ -22527,6 +22579,7 @@ export function registerPlatformExtensionRoutes(
     retryImplementationLink,
     inferredDone,
     storyListWork,
+    priorityColumns,
     deliveryAction,
     deliveryReview,
     endStoryAssignments,

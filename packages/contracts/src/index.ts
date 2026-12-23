@@ -2095,7 +2095,9 @@ const boardPlacementSchema = z.strictObject({
 });
 export const acceptedPlacementSchema = boardPlacementSchema.extend({
   acceptedVersion: idSchema,
-  restore: boardPlacementSchema.omit({ version: true }),
+  restore: boardPlacementSchema.omit({ version: true }).extend({
+    anchorStatus: storyDeliverySchema.shape.status.optional(),
+  }),
 });
 export const deliveryProposalSchema = z.object({
   placement: acceptedPlacementSchema.optional(),

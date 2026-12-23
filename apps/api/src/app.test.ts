@@ -17580,6 +17580,148 @@ Merged in 2024. Tracker: completed.
       status: "active",
     });
   }
+  test.each([
+    "middle",
+    "first",
+    "moved neighbor",
+    "stale reorder",
+    "hidden neighbor",
+    "implicit neighbor",
+    "changed column",
+  ])(
+    "Board column Undo with an interleaved %s",
+    async (mode) => {
+      const { index, headers, path, base, workspaceId, adminId } =
+        await deliveryFixture("approved", {
+          alpha: "done",
+          beta: mode === "first" ? "done" : "in-progress",
+          charlie: mode === "hidden neighbor" ? "in-progress" : "done",
+          delta: "done",
+          echo: "in-progress",
+        });
+      await index(pinnedRevision, "delivery: {status: in-progress}");
+      const hideNeighbor = async () => {
+        if (mode === "hidden neighbor")
+          await database.db
+            .update(indexedContextArtifacts)
+            .set({ capabilities: ["design"] })
+            .where(eq(indexedContextArtifacts.stableId, "charlie"));
+      };
+      await hideNeighbor();
+      if (mode === "implicit neighbor") {
+        await database.db
+          .update(indexedContextArtifacts)
+          .set({ properties: {} })
+          .where(eq(indexedContextArtifacts.stableId, "beta"));
+        await activeImplementation(
+          workspaceId,
+          adminId,
+          "context/product/stories/beta.md",
+          "beta",
+        );
+      }
+      const list = async () =>
+        (
+          (
+            await app.inject({
+              headers,
+              url: `${base}/artifacts?type=story&storyWork=true`,
+            })
+          ).json().artifacts as {
+            id: string;
+            delivery: { status: string };
+            priority: { position: number; version: string };
+          }[]
+        ).sort((a, b) => a.priority.position - b.priority.position);
+      const initial = await list();
+      const version = (id: string) =>
+        initial.find((s) => s.id === id)!.priority.version;
+      expect(initial.map((s) => s.id)).toEqual([
+        "alpha",
+        "beta",
+        ...(mode === "hidden neighbor" ? [] : ["charlie"]),
+        "internal-0",
+        "delta",
+        "echo",
+      ]);
+      let writes = 0;
+      publishStory = async (input) => {
+        repositoryFiles = input.files;
+        head = String(++writes).repeat(40);
+        return { revision: head, branch: input.branch, filesWritten: 1 };
+      };
+      const change = (undo = false) =>
+        app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/delivery`,
+          payload: {
+            path,
+            baseRevision: undo ? head : pinnedRevision,
+            action: undo ? "undo" : "done",
+            ...(!undo && {
+              placement: {
+                version: version("internal-0"),
+                side: "before",
+                anchor: "alpha",
+                anchorVersion: version("alpha"),
+              },
+            }),
+          },
+        });
+      const moved = await change();
+      expect(moved.statusCode, moved.body).toBe(200);
+      await index(head, "", true);
+      await hideNeighbor();
+      if (mode === "changed column") {
+        await database.db
+          .update(indexedContextArtifacts)
+          .set({ properties: {} })
+          .where(eq(indexedContextArtifacts.stableId, "beta"));
+        expect((await change(true)).statusCode).toBe(409);
+        expect(writes).toBe(1);
+        return;
+      }
+      const reorder = (id: string, status: string, anchor: string) =>
+        app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/priority`,
+          payload: { id, version: version(id), status, side: "after", anchor },
+        });
+      if (mode === "stale reorder") {
+        const stale = await reorder("internal-0", "in-progress", "echo");
+        expect(stale.statusCode).toBe(409);
+        expect(stale.json().error.message).toMatch(/Administrator.*number 1/);
+        return;
+      }
+      if (mode === "moved neighbor") {
+        expect((await reorder("beta", "in-progress", "echo")).statusCode).toBe(
+          200,
+        );
+        expect((await change(true)).statusCode).toBe(409);
+        expect(writes).toBe(1);
+        return;
+      }
+      expect((await reorder("alpha", "done", "delta")).statusCode).toBe(200);
+      const column = (rows: typeof initial, status: string) =>
+        rows.filter((s) => s.delivery.status === status).map((s) => s.id);
+      const done = column(await list(), "done").filter(
+        (id) => id !== "internal-0",
+      );
+      const undo = await change(true);
+      expect(undo.statusCode, undo.body).toBe(200);
+      await index(head, "", true);
+      await hideNeighbor();
+      const restored = await list();
+      expect(column(restored, "in-progress")).toEqual(
+        column(initial, "in-progress"),
+      );
+      expect(column(restored, "done")).toEqual(done);
+    },
+    60000,
+  );
+
   test.each(["anchor", "reset", "scope"])(
     "Board placement uses an inferred %s",
     async (scenario) => {

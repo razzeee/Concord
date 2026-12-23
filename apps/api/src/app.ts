@@ -3,7 +3,11 @@ import {
   reviewedChangeUntil,
 } from "./delivery-review.js";
 import { withReviewLease } from "./review-lease.js";
-import { checkPriority, priorityRows } from "./story-priority.js";
+import {
+  checkPriority,
+  priorityRows,
+  maxContextArtifacts,
+} from "./story-priority.js";
 import { registerAccountPreferenceRoutes } from "./account-preferences.js";
 import { approveStoryPost } from "./approve-story-post.js";
 import { registerDiscussions } from "./discussions.js";
@@ -531,7 +535,6 @@ class HttpError extends Error {
 type Database = ReturnType<typeof createDatabase>["db"];
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 type SqlExecutor = Database | Transaction;
-const maxContextArtifacts = 500;
 const maxNeighborhoodEdges = 1_000;
 const maxApplicationFiles = 500;
 const deterministicFakeExecutionProvenance = {
@@ -11172,45 +11175,10 @@ export async function createApp(options: AppOptions) {
             "You cannot reorder Stories.",
           );
         const { run } = context;
-        const stories = await db
-          .select()
-          .from(indexedContextArtifacts)
-          .where(
-            and(
-              context.visibleArtifacts,
-              eq(indexedContextArtifacts.authoritative, true),
-              eq(indexedContextArtifacts.type, "story"),
-              sql`${indexedContextArtifacts.status} not in ('archived','deprecated','superseded')`,
-              sql`${indexedContextArtifacts.stableId} is not null`,
-            ),
-          )
-          .limit(maxContextArtifacts + 1);
-        if (stories.length > maxContextArtifacts)
-          throw new HttpError(
-            409,
-            "context_artifact_limit",
-            "The context index exceeds its artifact limit",
-          );
-        const implicit = stories.filter(
-          (story) => story.properties.delivery === undefined,
-        );
-        const work = implicit.length
-          ? await platformExtensions.storyListWork(
-              workspaceId,
-              context.access,
-              run,
-              implicit,
-            )
-          : undefined;
-        const column = new Set(
-          stories
-            .filter(
-              (story) =>
-                (work?.get(story.path)?.delivery.status ??
-                  storyDeliverySchema.safeParse(story.properties.delivery).data
-                    ?.status) === move.status,
-            )
-            .map((story) => story.stableId),
+        const columns = await platformExtensions.priorityColumns(
+          workspaceId,
+          context.access,
+          run,
         );
         return db.transaction(async (tx) => {
           const currentAccess = await authorizeWorkspace(
@@ -11237,15 +11205,11 @@ export async function createApp(options: AppOptions) {
             sql`select id from context_index_runs where id=${run.id} and current for update`,
           );
           if (!locked.rowCount) throw conflict;
-          const cards = (await priorityRows(tx, run.connectionId)).filter(
-            (row) => column.has(row.id),
-          );
-          const { index: from } = checkPriority(
-            cards,
-            move.id,
-            move.version,
-            conflict,
-          );
+          const rows = await priorityRows(tx, run.connectionId, columns);
+          const { card } = checkPriority(rows, move.id, move.version, conflict);
+          if (card.status !== move.status) throw conflict;
+          const cards = rows.filter((row) => row.status === move.status);
+          const from = cards.indexOf(card);
           const order = cards.map((row) => row.id);
           order.splice(from, 1);
           let to: number;
