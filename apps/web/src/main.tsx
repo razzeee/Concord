@@ -4610,8 +4610,19 @@ function StoryDelivery({
 }) {
   const { status, assignees, uncertain } = detail.delivery!;
   const review = detail.deliveryReview;
+  const { list, loadingMembers } = useWorkspaceMembersDirectory(workspaceId);
+  const [selection, setSelection] = useState<string[] | null>(null);
+  const changed =
+    selection &&
+    (selection.length !== assignees.length ||
+      selection.some((handle) => !assignees.includes(handle)));
   const update = werkli.usePostApiWorkspacesWorkspaceIdStoriesDelivery({
-    mutation: { onSuccess: () => refresh() },
+    mutation: {
+      onSuccess: () => {
+        setSelection(null);
+        refresh();
+      },
+    },
   });
   const stale =
     detail.sourceStatus !== "current" || detail.indexStatus !== "current";
@@ -4636,6 +4647,7 @@ function StoryDelivery({
         path: detail.artifact.path,
         baseRevision: detail.indexedRevision,
         action,
+        ...(action === "assign" && selection && { assignees: selection }),
         confirmOpenWork,
       },
     });
@@ -4648,7 +4660,7 @@ function StoryDelivery({
           <NativeSelect
             aria-label="Delivery status"
             size="sm"
-            disabled={disabled}
+            disabled={disabled || !!selection}
             value={status}
             onChange={(event) =>
               change(event.currentTarget.value as keyof typeof deliveryLabels)
@@ -4668,7 +4680,7 @@ function StoryDelivery({
         <Button
           variant="outline"
           size="sm"
-          disabled={disabled}
+          disabled={disabled || !!selection}
           onClick={() => change(status === "done" ? "reopen" : "start")}
         >
           {status === "done" ? "Reopen" : "Start work"}
@@ -4718,15 +4730,104 @@ function StoryDelivery({
           </Button>
         </div>
       ) : null}
-      <div className="flex flex-col gap-1">
+      <div className="flex flex-col gap-2">
         <span className="text-muted-foreground">Assignees</span>
-        {assignees.length
-          ? assignees.map((handle) => (
-              <span className="wrap-anywhere font-medium" key={handle}>
-                {handle}
-              </span>
-            ))
-          : "Unassigned"}
+        {detail.assignedBy && (
+          <p role="status" className="wrap-anywhere">
+            {detail.assignedBy} assigned you to this Story.
+          </p>
+        )}
+        {editable && selection ? (
+          <fieldset className="flex min-w-0 flex-col gap-2">
+            <legend className="sr-only">Choose Assignees</legend>
+            <div className="max-h-60 overflow-y-auto">
+              {list.map(
+                ({ id, name, handle }) =>
+                  handle && (
+                    <label
+                      key={id}
+                      className="flex cursor-pointer items-center gap-3 rounded-md p-2 hover:bg-muted"
+                    >
+                      <Checkbox
+                        checked={selection.includes(handle)}
+                        disabled={disabled}
+                        onCheckedChange={(checked) =>
+                          setSelection(
+                            checked
+                              ? [...selection, handle]
+                              : selection.filter((item) => item !== handle),
+                          )
+                        }
+                      />
+                      <span className="min-w-0 wrap-anywhere">
+                        <span className="block font-medium">{name}</span>
+                        <span className="text-muted-foreground">{handle}</span>
+                      </span>
+                    </label>
+                  ),
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                disabled={disabled || !changed}
+                onClick={() => change("assign")}
+              >
+                Save Assignees
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={update.isPending || !!waiting}
+                onClick={() => {
+                  setSelection(null);
+                  update.reset();
+                }}
+              >
+                Cancel
+              </Button>
+            </div>
+          </fieldset>
+        ) : (
+          <>
+            {assignees.length
+              ? assignees.map((handle) => {
+                  const name = list.find(
+                    (member) => member.handle === handle,
+                  )?.name;
+                  return (
+                    <div key={handle} className="flex items-center gap-2">
+                      <Avatar className="size-7" aria-hidden="true">
+                        <AvatarFallback>
+                          {(name ?? handle.slice(1)).slice(0, 1).toUpperCase()}
+                        </AvatarFallback>
+                      </Avatar>
+                      <span className="min-w-0 wrap-anywhere">
+                        {name && (
+                          <span className="block font-medium">{name}</span>
+                        )}
+                        <span className="text-muted-foreground">{handle}</span>
+                      </span>
+                    </div>
+                  );
+                })
+              : "Unassigned"}
+            {editable && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={
+                  disabled ||
+                  loadingMembers ||
+                  !list.some((member) => member.handle)
+                }
+                onClick={() => setSelection(assignees)}
+              >
+                Edit Assignees
+              </Button>
+            )}
+          </>
+        )}
       </div>
       {review && (
         <div
@@ -4799,11 +4900,13 @@ function StoryDelivery({
                     ? "started coding"
                     : event.cause === "start"
                       ? "started work"
-                      : event.cause === "reopen"
-                        ? "reopened the Story"
-                        : event.from === event.to
-                          ? "changed Assignees"
-                          : `changed ${deliveryLabels[event.from]} to ${deliveryLabels[event.to]}`}
+                      : event.cause === "departure"
+                        ? "removed a workspace member"
+                        : event.cause === "reopen"
+                          ? "reopened the Story"
+                          : event.from === event.to
+                            ? "changed Assignees"
+                            : `changed ${deliveryLabels[event.from]} to ${deliveryLabels[event.to]}`}
                   .
                 </p>
                 {!!event.added.length && (

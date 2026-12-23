@@ -167,6 +167,7 @@ import {
 import { isLastOrganizationOwner } from "./organization-owners.js";
 import {
   documentOwners,
+  personalHandle,
   validateOwnerHandles,
   workspaceAccounts,
 } from "./document-owners.js";
@@ -4195,6 +4196,7 @@ export async function createApp(options: AppOptions) {
             "invalid_retention",
             "Only departing members can keep direct assignments",
           );
+        const departures: { workspaceId: string; memberId: string }[] = [];
         await db.transaction(async (tx) => {
           await tx.execute(
             sql`select pg_advisory_xact_lock(hashtext('admin-users'))`,
@@ -4307,8 +4309,9 @@ export async function createApp(options: AppOptions) {
                   ),
                 )
                 .for("update");
+              if (direct && retained.delete(workspaceId)) continue;
+              departures.push({ workspaceId, memberId: target.id });
               if (!direct) continue;
-              if (retained.delete(workspaceId)) continue;
               await tx
                 .delete(workspaceMemberships)
                 .where(
@@ -4366,6 +4369,13 @@ export async function createApp(options: AppOptions) {
             },
           });
         });
+        for (const { workspaceId, memberId } of departures)
+          await platformExtensions.endStoryAssignments(
+            workspaceId,
+            user,
+            memberId,
+            reply,
+          );
         return { updated: true };
       },
     );
@@ -6219,6 +6229,12 @@ export async function createApp(options: AppOptions) {
             metadata: { oldRoles: current.roles },
           });
         });
+        await platformExtensions.endStoryAssignments(
+          workspaceId,
+          user,
+          memberId,
+          reply,
+        );
         return reply.code(204).send();
       },
     );
@@ -10960,6 +10976,7 @@ export async function createApp(options: AppOptions) {
               .select({
                 action: auditEvents.action,
                 metadata: auditEvents.metadata,
+                actorId: auditEvents.actorId,
               })
               .from(auditEvents)
               .where(
@@ -10987,8 +11004,50 @@ export async function createApp(options: AppOptions) {
           ?.filter((row) => row.action === "story.delivery_reviewed")
           .map(({ metadata }) => [metadata.mergeRevision, metadata.delivery]),
       );
+      const changes = history
+        ?.filter((row) => row.action === "story.delivery")
+        .map(({ metadata, actorId }) => {
+          const event = deliveryEventSchema.parse(metadata);
+          const review = merged.get(metadata.revision);
+          if (!review || event.cause !== "git") return { event, actorId };
+          const { event: proposed, actorId: proposer } =
+            deliveryProposalSchema.parse(review);
+          return proposed.to === event.to &&
+            proposed.removed.every((handle) =>
+              event.removed.includes(handle),
+            ) &&
+            proposed.added.every((handle) => event.added.includes(handle))
+            ? {
+                event: {
+                  ...event,
+                  actor: proposed.actor,
+                  cause: proposed.cause,
+                },
+                actorId: proposer,
+              }
+            : { event, actorId };
+        });
+      let assignedBy: string | undefined;
+      if (delivery?.assignees.length && changes?.length) {
+        const handle = await personalHandle(db, user.id);
+        if (handle && delivery.assignees.some((ref) => ref === handle)) {
+          const change = changes.find(
+            ({ event }) =>
+              event.added.includes(handle) || event.removed.includes(handle),
+          );
+          if (
+            change?.event.cause === "assign" &&
+            change.event.added.includes(handle) &&
+            change.actorId &&
+            change.actorId !== user.id
+          )
+            assignedBy = change.event.actor ?? undefined;
+        }
+      }
       return artifactDetailSchema.parse({
         delivery,
+        assignedBy,
+        deliveryHistory: changes?.map(({ event }) => event),
         deliveryReview:
           delivery && artifact.stableId && context.run.current
             ? await platformExtensions.deliveryReview(
@@ -10999,18 +11058,6 @@ export async function createApp(options: AppOptions) {
                 delivery.status,
               )
             : undefined,
-        deliveryHistory: history
-          ?.filter((row) => row.action === "story.delivery")
-          .map(({ metadata }) => {
-            const event = deliveryEventSchema.parse(metadata);
-            const review = merged.get(metadata.revision);
-            if (!review || event.cause !== "git") return event;
-            const { event: proposed } = deliveryProposalSchema.parse(review);
-            return proposed.to === event.to &&
-              proposed.added.every((handle) => event.added.includes(handle))
-              ? { ...event, actor: proposed.actor, cause: proposed.cause }
-              : event;
-          }),
         historical: !context.run.current,
         connectionId: context.run.connectionId,
         ...context.metadata,

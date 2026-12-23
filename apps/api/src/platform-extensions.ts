@@ -5,7 +5,12 @@ import {
 } from "./code-review-recording.js";
 import { ExtensionHttpError } from "./extension-http-error.js";
 import { lockActiveAccount } from "./account-lock.js";
-import { documentOwners, validateOwnerHandles } from "./document-owners.js";
+import {
+  activeAssignees,
+  documentOwners,
+  personalHandle,
+  validateOwnerHandles,
+} from "./document-owners.js";
 import { preferredRunner, runnerConnection } from "./personal-runner-access.js";
 import {
   confirmRunnerJournal,
@@ -280,7 +285,6 @@ import {
   analysisSessions,
   applicationIndexRuns,
   auditEvents,
-  federationHandles,
   codeReviewFindings,
   codeReviews,
   commandExecutions,
@@ -519,7 +523,6 @@ import {
   WorkbenchAttachmentError,
 } from "./workbench-attachments.js";
 import { DeliveryError, forgeDelivery } from "./delivery.js";
-import { activeAssignees } from "./document-owners.js";
 import {
   createWorkspaceContextLookup,
   loadThreadSystemContext,
@@ -1685,7 +1688,33 @@ export function registerPlatformExtensionRoutes(
           .limit(1);
         if (indexed) return;
       }
-      if (status === proposal.status) return;
+      if (status === proposal.status) {
+        if (delivery.event.from !== delivery.event.to) return;
+        const [current] = await reader
+          .select({ properties: indexedContextArtifacts.properties })
+          .from(indexedContextArtifacts)
+          .innerJoin(
+            contextIndexRuns,
+            eq(contextIndexRuns.id, indexedContextArtifacts.runId),
+          )
+          .where(
+            and(
+              eq(contextIndexRuns.connectionId, connectionId),
+              eq(contextIndexRuns.current, true),
+              eq(indexedContextArtifacts.stableId, storyId),
+              eq(indexedContextArtifacts.type, "story"),
+              eq(indexedContextArtifacts.authoritative, true),
+            ),
+          );
+        const team = storyDeliverySchema.safeParse(current?.properties.delivery)
+          .data?.assignees;
+        if (
+          team &&
+          delivery.event.added.every((handle) => team.includes(handle)) &&
+          delivery.event.removed.every((handle) => !team.includes(handle))
+        )
+          return;
+      }
       return { ...proposal, state: "merged" as const };
     }
     if (pull.state === "closed")
@@ -1769,6 +1798,10 @@ export function registerPlatformExtensionRoutes(
       let action: "workspace.setup" | "product.use" | "engineering.use" =
         "workspace.setup";
       if (!skills) {
+        if (delivery)
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(lower(${ctx.workspaceId})))`,
+          );
         const access = await loadWorkspaceAccess(
           tx,
           ctx.user.id,
@@ -1783,6 +1816,26 @@ export function registerPlatformExtensionRoutes(
             "You cannot edit stories in this workspace.",
           );
         action = allowed;
+        if (
+          delivery?.event.cause === "departure" &&
+          (await activeAssignees(tx, ctx.workspaceId, delivery.event.removed))
+            .length
+        )
+          throw new ExtensionHttpError(
+            409,
+            "membership_changed",
+            "The member has rejoined the workspace.",
+          );
+        if (
+          delivery?.event.added.length &&
+          (await activeAssignees(tx, ctx.workspaceId, delivery.event.added))
+            .length !== delivery.event.added.length
+        )
+          throw new ExtensionHttpError(
+            409,
+            "membership_changed",
+            "Workspace membership changed. Refresh the Story and try again.",
+          );
       }
       const [current] = await tx
         .select({ id: repositoryConnections.id })
@@ -5753,6 +5806,54 @@ export function registerPlatformExtensionRoutes(
     },
   );
 
+  async function endStoryAssignments(
+    workspaceId: string,
+    user: SessionUser,
+    memberId: string,
+    reply: FastifyReply,
+  ) {
+    const handle = await personalHandle(db, memberId);
+    if (!handle || (await activeAssignees(db, workspaceId, [handle])).length)
+      return;
+    const stories = await db
+      .select({
+        path: indexedContextArtifacts.path,
+        baseRevision: contextIndexRuns.revision,
+      })
+      .from(indexedContextArtifacts)
+      .innerJoin(
+        contextIndexRuns,
+        eq(contextIndexRuns.id, indexedContextArtifacts.runId),
+      )
+      .where(
+        and(
+          eq(contextIndexRuns.workspaceId, workspaceId),
+          eq(contextIndexRuns.current, true),
+          eq(indexedContextArtifacts.type, "story"),
+          eq(indexedContextArtifacts.authoritative, true),
+          sql`lower((${indexedContextArtifacts.properties}->'delivery'->'assignees')::text)::jsonb @> ${JSON.stringify([handle])}::jsonb`,
+        ),
+      );
+    if (!stories.length) return;
+    const access = await loadWorkspaceAccess(db, user.id, workspaceId);
+    if (!access || !deliveryAction(access)) return;
+    for (const story of stories) {
+      try {
+        await changeStoryDelivery(
+          { workspaceId, user, access },
+          reply,
+          { ...story, action: "assign" },
+          { departure: handle },
+        );
+      } catch {
+        reply.request.log.warn(
+          { workspaceId, path: story.path },
+          "Could not remove a departing Story Assignee from Git",
+        );
+      }
+    }
+  }
+
   async function changeStoryDelivery(
     ctx: WorkspaceActorContext,
     reply: FastifyReply,
@@ -5761,14 +5862,24 @@ export function registerPlatformExtensionRoutes(
       baseRevision,
       action,
       confirmOpenWork,
+      assignees,
     }: z.infer<typeof changeStoryDeliverySchema>,
-    codingThreadId?: string,
+    {
+      codingThreadId,
+      departure,
+    }: { codingThreadId?: string; departure?: string } = {},
   ) {
     if (!deliveryAction(ctx.access))
       throw new ExtensionHttpError(
         403,
         "role_forbidden",
         "You cannot change delivery in this workspace.",
+      );
+    if (!departure && (action === "assign") !== (assignees !== undefined))
+      throw new ExtensionHttpError(
+        400,
+        "invalid_assignees",
+        "Specify Assignees only when changing the team.",
       );
     const row = await contextRepository(ctx);
     if (!row)
@@ -5847,7 +5958,8 @@ export function registerPlatformExtensionRoutes(
       base.properties.delivery,
     ).data;
     if (
-      current?.status !== previous?.status ||
+      (action !== "assign" && current?.status !== previous?.status) ||
+      (previous && !current) ||
       (!current && story.properties.delivery !== undefined)
     )
       throw conflict;
@@ -5855,9 +5967,13 @@ export function registerPlatformExtensionRoutes(
       current ?? (await storyDelivery(ctx.workspaceId, ctx.access, base, run));
     if ("uncertain" in before && before.uncertain) throw conflict;
     const status =
-      action === "start" || action === "reopen" ? "in-progress" : action;
+      action === "assign"
+        ? before.status
+        : action === "start" || action === "reopen"
+          ? "in-progress"
+          : action;
     if (action === "reopen" && before.status !== "done") throw conflict;
-    if (status === "done" && !confirmOpenWork) {
+    if (action === "done" && !confirmOpenWork) {
       const evidence = await deliveryEvidence(
         ctx.workspaceId,
         ctx.access,
@@ -5873,23 +5989,73 @@ export function registerPlatformExtensionRoutes(
     }
     let starter: string | undefined;
     if (action === "start") {
-      const [identity] = await db
-        .select()
-        .from(federationHandles)
-        .where(eq(federationHandles.userId, ctx.user.id));
-      if (!identity)
+      starter = await personalHandle(db, ctx.user.id);
+      if (!starter)
         throw new ExtensionHttpError(
           409,
           "missing_handle",
           "Set up your personal Handle before starting work.",
         );
-      starter = `@${identity.handle}@${new URL(identity.origin).host}`;
     }
-    const added =
-      starter && !before.assignees.includes(starter) ? [starter] : [];
-    if (before.status === status && !added.length && current)
+    let added = starter && !before.assignees.includes(starter) ? [starter] : [];
+    let removed: string[] = [];
+    let team: string[] | undefined;
+    if (departure) {
+      team = before.assignees.filter(
+        (handle) => handle.toLowerCase() !== departure,
+      );
+      if (team.length === before.assignees.length)
+        return { revision, reviewUrl: null };
+      removed = [departure];
+    } else if (assignees) {
+      const selected = [...new Set(assignees)];
+      const members = new Set(
+        await activeAssignees(db, ctx.workspaceId, [
+          ...before.assignees,
+          ...(previous?.assignees ?? []),
+          ...selected,
+        ]),
+      );
+      const activeHandles = (refs: string[]) =>
+        new Set(
+          refs
+            .map((ref) => ref.toLowerCase())
+            .filter((ref) => members.has(ref)),
+        );
+      const active = activeHandles(before.assignees);
+      const original = activeHandles(previous?.assignees ?? []);
+      if (
+        active.size !== original.size ||
+        [...original].some((handle) => !active.has(handle))
+      )
+        throw conflict;
+      if (selected.some((handle) => !members.has(handle)))
+        throw new ExtensionHttpError(
+          422,
+          "invalid_assignees",
+          "Choose current workspace members by their full Handles.",
+        );
+      added = selected.filter((handle) => !active.has(handle));
+      removed = [...active].filter((handle) => !selected.includes(handle));
+      team = [
+        ...before.assignees.filter(
+          (handle) => !removed.includes(handle.toLowerCase()),
+        ),
+        ...added,
+      ];
+    }
+    if (
+      before.status === status &&
+      !added.length &&
+      !removed.length &&
+      (current || assignees)
+    )
       return { revision, reviewUrl: null };
-    const content = renderStoryDelivery(source.content, status, starter);
+    const content = renderStoryDelivery(
+      source.content,
+      status,
+      team ?? starter,
+    );
     return publishContextBatch(ctx, reply, repo, {
       subject: "stories",
       mode: row.mode,
@@ -5897,19 +6063,26 @@ export function registerPlatformExtensionRoutes(
       ref,
       auth,
       revision,
-      message: `Set Story delivery to ${status}`,
+      message:
+        action === "assign"
+          ? "Change Story Assignees"
+          : `Set Story delivery to ${status}`,
       files: [{ path, content }],
       delivery: {
         storyId: base.stableId,
-        proposal: { status, assignees: [...before.assignees, ...added] },
+        actorId: ctx.user.id,
+        proposal: {
+          status,
+          assignees: team ?? [...before.assignees, ...added],
+        },
         ...(codingThreadId && { threadId: codingThreadId }),
         event: {
-          cause: codingThreadId ? "coding" : action,
+          cause: departure ? "departure" : codingThreadId ? "coding" : action,
           actor: ctx.user.name,
           from: before.status,
           to: status,
           added,
-          removed: [],
+          removed,
         },
       },
     });
@@ -11266,7 +11439,7 @@ export function registerPlatformExtensionRoutes(
                 baseRevision: created.storyRevision,
                 action: "start",
               },
-              created.id,
+              { codingThreadId: created.id },
             );
             deliveryReviewUrl = result.reviewUrl ?? undefined;
           }
@@ -19780,6 +19953,7 @@ export function registerPlatformExtensionRoutes(
     notifyThreadUpdated,
     storyDelivery,
     deliveryReview,
+    endStoryAssignments,
   };
 }
 import { readPage } from "./workbench-text.js";

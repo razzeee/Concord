@@ -14189,6 +14189,97 @@ Merged in 2024. Tracker: completed.
     return forge!;
   }
 
+  test("Story Assignees change independently of progress and ownership", async () => {
+    const { index, headers, workspaceId, path, base, read } =
+      await deliveryFixture();
+    await index(
+      pinnedRevision,
+      `delivery: {status: not-started, assignees: ["@lin@remote.example"]}`,
+    );
+    const viewer = { origin, cookie: await signIn("other@example.com") };
+    const [member] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.email, "other@example.com"));
+    const userId = member!.id;
+    await database.db.insert(federationHandles).values({
+      handle: "sam",
+      userId,
+      personalActorId: crypto.randomUUID(),
+      origin: "https://team.example",
+      enabled: false,
+      signingKeyEncrypted: "",
+    });
+    const ada = "@ada@team.example";
+    const sam = "@sam@team.example";
+    const assign = (
+      assignees: string[],
+      actor = headers,
+      baseRevision = head,
+    ) =>
+      app.inject({
+        method: "POST",
+        url: `${base}/stories/delivery`,
+        headers: actor,
+        payload: { path, action: "assign", assignees, baseRevision },
+      });
+    expect((await assign([sam])).statusCode).toBe(422);
+    await database.db
+      .insert(workspaceMemberships)
+      .values({ workspaceId, userId, roles: ["viewer"] });
+    let pushes = 0;
+    publishStory = async (input) => {
+      repositoryFiles = input.files;
+      head = String(++pushes).repeat(40);
+      return {
+        revision: head,
+        branch: input.branch,
+        filesWritten: input.files.length,
+      };
+    };
+    const result = await assign([ada, sam]);
+    expect(result.statusCode, result.body).toBe(200);
+    expect(repositoryFiles[0]!.content).toContain("@lin@remote.example");
+    await index(head, "", true);
+    expect(await read()).toMatchObject({
+      delivery: { status: "not-started", assignees: [ada, sam] },
+      artifact: { owners: ["Product"] },
+      deliveryHistory: [
+        {
+          actor: "Administrator",
+          cause: "assign",
+          at: expect.any(String),
+          added: [ada, sam],
+          removed: [],
+        },
+      ],
+    });
+    const asViewer = async () =>
+      (
+        await app.inject({
+          url: `${base}/artifact?path=${path}`,
+          headers: viewer,
+        })
+      ).json();
+    expect((await asViewer()).assignedBy).toBe("Administrator");
+    expect((await read()).assignedBy).toBeUndefined();
+    expect((await assign([], viewer)).statusCode).toBe(403);
+    expect((await assign([ada], headers, pinnedRevision)).statusCode).toBe(409);
+    expect((await assign([sam, ada])).statusCode).toBe(200);
+    expect(pushes).toBe(1);
+    expect((await assign([sam])).statusCode).toBe(200);
+    expect(repositoryFiles[0]!.content).not.toContain(ada);
+    await index(head, "", true);
+    expect((await read()).deliveryHistory[0]).toMatchObject({
+      removed: [ada],
+      added: [],
+    });
+    expect((await asViewer()).assignedBy).toBe("Administrator");
+    expect((await assign([])).statusCode).toBe(200);
+    await index(head, "", true);
+    expect((await asViewer()).assignedBy).toBeUndefined();
+  }, 45000);
+
   test.each([
     "Start work",
     "Start coding",
@@ -14453,16 +14544,80 @@ Merged in 2024. Tracker: completed.
       });
       expect((await read()).delivery).toEqual(result.delivery);
       expect((await change("done")).statusCode).toBe(409);
+      if (coding) return;
+      await signIn("other@example.com");
+      const [member] = await database.db
+        .select()
+        .from(users)
+        .where(eq(users.email, "other@example.com"));
+      const userId = member!.id;
+      await database.db
+        .insert(workspaceMemberships)
+        .values({ workspaceId, userId, roles: ["viewer"] });
+      await database.db.insert(federationHandles).values({
+        handle: "sam",
+        userId,
+        personalActorId: crypto.randomUUID(),
+        origin: "https://team.example",
+        enabled: false,
+        signingKeyEncrypted: "",
+      });
+      const sam = "@sam@team.example";
+      const assigned = await app.inject({
+        method: "POST",
+        url: `${base}/stories/delivery`,
+        headers,
+        payload: {
+          path,
+          action: "assign",
+          assignees: ["@ada@team.example", sam],
+          baseRevision: head,
+        },
+      });
+      expect(assigned.statusCode, assigned.body).toBe(200);
+      await index(head, "", true);
+      expect(git("--git-dir=origin.git", "show", `main:${path}`)).toContain(
+        sam,
+      );
+      const removed = await app.inject({
+        method: "DELETE",
+        url: `${base}/members/${userId}`,
+        headers,
+      });
+      expect(removed.statusCode, removed.body).toBe(204);
+      const published = git("--git-dir=origin.git", "show", `main:${path}`);
+      expect(published).not.toContain(sam);
+      expect(published).toContain("@lin@remote.example");
+      await index(head, "", true);
+      expect(await read()).toMatchObject({
+        delivery: result.delivery,
+        deliveryHistory: [
+          { cause: "departure", actor: "Administrator", removed: [sam] },
+          { cause: "assign", added: [sam] },
+          { cause: "start" },
+        ],
+      });
     },
-    30000,
+    60000,
   );
 
-  test.each(["direct", "forge_review"] as const)(
-    "delivery respects %s policy and protected branches across sessions",
-    async (mode) => {
+  test.each([
+    ["direct", "start"],
+    ["forge_review", "start"],
+    ["forge_review", "assign"],
+  ] as const)(
+    "delivery respects %s policy and protected branches across sessions for %s",
+    async (mode, action) => {
       const { index, workspaceId, headers, path, base, read } =
         await deliveryFixture();
-      await index(pinnedRevision, "delivery: {status: not-started}");
+      const assigning = action === "assign";
+      const nextStatus = assigning ? "not-started" : "in-progress";
+      await index(
+        pinnedRevision,
+        assigning
+          ? `delivery: {status: not-started, assignees: ["@ada@team.example"]}`
+          : "delivery: {status: not-started}",
+      );
       const second = { origin, cookie: await signIn() };
       const forge = await connectDeliveryForge(workspaceId);
       await database.db
@@ -14474,7 +14629,12 @@ Merged in 2024. Tracker: completed.
           method: "POST",
           url: `${base}/stories/delivery`,
           headers,
-          payload: { path, action: "start", baseRevision: pinnedRevision },
+          payload: {
+            path,
+            action,
+            baseRevision: pinnedRevision,
+            ...(assigning && { assignees: [] }),
+          },
         });
       let protectedBranch = mode === "direct";
       let offline = true;
@@ -14536,8 +14696,10 @@ Merged in 2024. Tracker: completed.
         expect(input.advanceSource).toBe(!protectedBranch && mode === "direct");
         expect(input.files).toHaveLength(1);
         expect(input.files[0]!.content).toContain("Independent Git edit");
-        expect(input.files[0]!.content).toContain("status: in-progress");
-        expect(input.files[0]!.content).toContain("@ada@team.example");
+        expect(input.files[0]!.content).toContain(`status: ${nextStatus}`);
+        expect(input.files[0]!.content.includes("@ada@team.example")).toBe(
+          !assigning,
+        );
         return { revision, branch: input.branch, filesWritten: 1 };
       };
       if (mode === "direct") {
@@ -14561,11 +14723,14 @@ Merged in 2024. Tracker: completed.
           })
         ).json();
       expect(await other()).toMatchObject({
-        delivery: { status: "not-started", assignees: [] },
+        delivery: {
+          status: "not-started",
+          assignees: assigning ? ["@ada@team.example"] : [],
+        },
         deliveryReview: {
           state: "pending",
-          status: "in-progress",
-          assignees: ["@ada@team.example"],
+          status: nextStatus,
+          assignees: assigning ? [] : ["@ada@team.example"],
           url: reviewUrl,
         },
         deliveryHistory: [],
@@ -14629,17 +14794,19 @@ Merged in 2024. Tracker: completed.
         await notify(true);
         await index(
           acceptedRevision,
-          `delivery: {status: in-progress, assignees: ["@ada@team.example"]}`,
+          assigning
+            ? `delivery: {status: not-started, assignees: []}`
+            : `delivery: {status: in-progress, assignees: ["@ada@team.example"]}`,
         );
         for (const client of [read, other]) {
           const accepted = await client();
           expect(accepted.deliveryReview).toBeUndefined();
           expect(accepted.delivery).toEqual({
-            status: "in-progress",
-            assignees: ["@ada@team.example"],
+            status: nextStatus,
+            assignees: assigning ? [] : ["@ada@team.example"],
           });
           expect(accepted.deliveryHistory).toMatchObject([
-            { cause: "start", actor: "Administrator" },
+            { cause: action, actor: "Administrator" },
           ]);
         }
       }

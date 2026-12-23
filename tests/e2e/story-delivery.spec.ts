@@ -34,8 +34,12 @@ async function trackWork(page: Page, browser: Browser, mode: string) {
             review = {
               state: "pending",
               url: "https://git.example/team/context/pulls/1",
-              status: "in-progress",
-              assignees: [...delivery.assignees, "@sam@team.example"],
+              status:
+                body.action === "assign" ? delivery.status : "in-progress",
+              assignees: body.assignees ?? [
+                ...delivery.assignees,
+                "@sam@team.example",
+              ],
             };
             return route.fulfill({
               json: { revision: "b".repeat(40), reviewUrl: review.url },
@@ -60,10 +64,23 @@ async function trackWork(page: Page, browser: Browser, mode: string) {
                 error: { code: "open_work", message: "There is open work." },
               },
             });
-          const status = ["reopen", "start"].includes(body.action)
-            ? "in-progress"
-            : body.action;
-          const added = body.action === "start" ? ["@sam@team.example"] : [];
+          const status =
+            body.action === "assign"
+              ? delivery.status
+              : ["reopen", "start"].includes(body.action)
+                ? "in-progress"
+                : body.action;
+          const next: string[] =
+            body.assignees ??
+            (body.action === "start"
+              ? [...delivery.assignees, "@sam@team.example"]
+              : delivery.assignees);
+          const added = next.filter(
+            (handle) => !delivery.assignees.includes(handle),
+          );
+          const removed = delivery.assignees.filter(
+            (handle) => !next.includes(handle),
+          );
           history = [
             {
               cause: body.action,
@@ -72,11 +89,11 @@ async function trackWork(page: Page, browser: Browser, mode: string) {
               from: delivery.status,
               to: status,
               added,
-              removed: [],
+              removed,
             },
             ...history,
           ];
-          delivery = { status, assignees: [...delivery.assignees, ...added] };
+          delivery = { status, assignees: next };
           revision = (history.length + "").repeat(40);
           return route.fulfill({ json: { revision, reviewUrl: null } });
         }
@@ -102,6 +119,10 @@ async function trackWork(page: Page, browser: Browser, mode: string) {
             },
           ],
           "/api/account/theme": { themePreference: "system" },
+          [`${base}/member-identities`]: [
+            { id: "reader", name: "Ada Jones", handle: "@ada@team.example" },
+            { id: "editor", name: "Sam Lee", handle: "@sam@team.example" },
+          ],
           [`${base}/artifact`]: {
             artifact: {
               id: "refunds",
@@ -121,6 +142,10 @@ async function trackWork(page: Page, browser: Browser, mode: string) {
             delivery,
             deliveryReview:
               review?.state === "rejected" ? { ...review, url: null } : review,
+            assignedBy:
+              !editor && delivery.assignees.includes("@ada@team.example")
+                ? "Sam"
+                : undefined,
             deliveryHistory: history,
             indexedRevision: revision,
             sourceRevision: revision,
@@ -214,6 +239,18 @@ async function trackWork(page: Page, browser: Browser, mode: string) {
     await expect(
       reader.getByText("In progress", { exact: true }),
     ).toBeVisible();
+    await page.getByRole("button", { name: "Edit Assignees" }).click();
+    await page.getByRole("checkbox", { name: /Ada Jones/ }).click();
+    await page.getByRole("button", { name: "Save Assignees" }).click();
+    await expect(
+      page.getByText("Proposed Assignees: @sam@team.example"),
+    ).toBeVisible();
+    await expect(
+      page.getByText("@ada@team.example", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Edit Assignees" }),
+    ).toBeDisabled();
     await reader.close();
     return;
   }
@@ -248,5 +285,33 @@ async function trackWork(page: Page, browser: Browser, mode: string) {
   await status.selectOption("not-started");
   await expect(status).toHaveValue("not-started");
   await expect(page.getByRole("button", { name: "Start work" })).toBeEnabled();
+  await expect(reader.getByText("Edit Assignees")).toHaveCount(0);
+  await expect(
+    reader.getByText("Sam assigned you to this Story."),
+  ).toBeVisible();
+  const edit = page.getByText("Edit Assignees", { exact: true });
+  await edit.focus();
+  await page.keyboard.press("Enter");
+  const ada = page.getByRole("checkbox", {
+    name: /Ada Jones.*@ada@team.example/,
+  });
+  await expect(ada).toBeChecked();
+  await ada.press("Space");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await edit.click();
+  await expect(ada).toBeChecked();
+  await ada.click();
+  const save = page.getByRole("button", { name: "Save Assignees" });
+  await save.click();
+  await expect(page.getByText("Ada Jones", { exact: true })).toBeHidden();
+  await page.reload();
+  await expect(status).toHaveValue("not-started");
+  await page.getByText("Delivery history", { exact: true }).click();
+  await expect(page.getByText("Removed: @ada@team.example")).toBeVisible();
+  await edit.click();
+  await ada.click();
+  await save.click();
+  await expect(page.getByText("Ada Jones", { exact: true })).toBeVisible();
+  await expect(status).toHaveValue("not-started");
   await reader.close();
 }

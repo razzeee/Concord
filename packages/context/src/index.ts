@@ -130,7 +130,7 @@ function frontMatter(content: string, errors: ArtifactValidationError[]) {
 export function renderStoryDelivery(
   content: string,
   status: ReturnType<typeof storyDeliverySchema.parse>["status"],
-  starter?: string,
+  assignment?: string | string[],
 ) {
   const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content);
   if (!match) throw new Error("Missing Story front matter");
@@ -142,10 +142,14 @@ export function renderStoryDelivery(
     fields.delivery === undefined
       ? []
       : storyDeliverySchema.parse(fields.delivery).assignees;
-  if (starter && !assignees.includes(starter)) assignees.push(starter);
+  if (typeof assignment === "string" && !assignees.includes(assignment))
+    assignees.push(assignment);
   document.setIn(["delivery", "status"], status);
-  if (starter || fields.delivery === undefined)
-    document.setIn(["delivery", "assignees"], assignees);
+  if (assignment || fields.delivery === undefined)
+    document.setIn(
+      ["delivery", "assignees"],
+      Array.isArray(assignment) ? assignment : assignees,
+    );
   return `---\n${document.toString({ lineWidth: 0 })}---\n${content.slice(match[0].length)}`;
 }
 

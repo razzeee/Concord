@@ -72,6 +72,17 @@ export function workspaceAccounts(db: SqlExecutor, workspaceId: string) {
   );
 }
 
+export async function personalHandle(db: SqlExecutor, userId: string) {
+  const [identity] = await db
+    .select({
+      handle: federationHandles.handle,
+      origin: federationHandles.origin,
+    })
+    .from(federationHandles)
+    .where(eq(federationHandles.userId, userId));
+  return identity && `@${identity.handle}@${new URL(identity.origin).host}`;
+}
+
 export async function activeAssignees(
   db: SqlExecutor,
   workspaceId: string,

@@ -9,6 +9,7 @@ export type PostApiWorkspacesWorkspaceIdStoriesDeliveryBodyAction = typeof PostA
 
 
 export const PostApiWorkspacesWorkspaceIdStoriesDeliveryBodyAction = {
+  assign: 'assign',
   start: 'start',
   reopen: 'reopen',
   'not-started': 'not-started',

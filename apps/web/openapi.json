@@ -16362,6 +16362,7 @@
                   "action": {
                     "type": "string",
                     "enum": [
+                      "assign",
                       "start",
                       "reopen",
                       "not-started",
@@ -16369,6 +16370,13 @@
                       "in-review",
                       "done"
                     ]
+                  },
+                  "assignees": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
                   },
                   "confirmOpenWork": {
                     "type": "boolean"
@@ -74739,6 +74747,8 @@
                             "enum": [
                               "git",
                               "coding",
+                              "departure",
+                              "assign",
                               "start",
                               "reopen",
                               "not-started",
@@ -74800,6 +74810,9 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "assignedBy": {
+                      "type": "string"
                     },
                     "delivery": {
                       "type": "object",

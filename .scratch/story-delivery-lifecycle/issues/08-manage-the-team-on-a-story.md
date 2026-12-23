@@ -6,9 +6,9 @@
 
 **Classification:** local-acceptance
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] Add and remove multiple current members of any role through an accessible picker. Show full Handles and names. Assignment grants no permissions and changes neither Story owner nor Delivery status.
-- [ ] Preserve assignments on completion, reopening and archival. When a member leaves, end active assignment, preserve history and reconcile Git under workspace policy.
-- [ ] Record accepted changes with actor, time and cause. Use existing notifications where available for assignment by someone else. Avoid duplicates, self-assignment notices and notifications for reordering or routine automation.
-- [ ] Verify authorized and denied requests, departure and concurrent edits through the API. Check the picker, history and persisted Git result before and after removal.
+- [x] Add and remove multiple current members of any role through an accessible picker. Show full Handles and names. Assignment grants no permissions and changes neither Story owner nor Delivery status.
+- [x] Preserve assignments on completion, reopening and archival. When a member leaves, end active assignment, preserve history and reconcile Git under workspace policy.
+- [x] Record accepted changes with actor, time and cause. Use existing notifications where available for assignment by someone else. Avoid duplicates, self-assignment notices and notifications for reordering or routine automation.
+- [x] Verify authorized and denied requests, departure and concurrent edits through the API. Check the picker, history and persisted Git result before and after removal.

@@ -2016,12 +2016,18 @@ export const storyDeliverySchema = z.object({
   assignees: z.array(z.string()).default([]),
 });
 const deliveryActionSchema = z.enum([
+  "assign",
   "start",
   "reopen",
   ...storyDeliverySchema.shape.status.options,
 ]);
 export const deliveryEventSchema = z.object({
-  cause: z.enum(["git", "coding", ...deliveryActionSchema.options]),
+  cause: z.enum([
+    "git",
+    "coding",
+    "departure",
+    ...deliveryActionSchema.options,
+  ]),
   actor: z.string().nullable(),
   at: z.string().datetime(),
   from: storyDeliverySchema.shape.status,
@@ -2031,6 +2037,7 @@ export const deliveryEventSchema = z.object({
 });
 export const deliveryProposalSchema = z.object({
   storyId: z.string(),
+  actorId: idSchema.optional(),
   threadId: z.string().optional(),
   proposal: storyDeliverySchema,
   event: deliveryEventSchema.omit({ at: true }),
@@ -2052,6 +2059,7 @@ export const artifactDetailSchema = artifactIndexMetadataSchema
       })
       .optional(),
     deliveryHistory: z.array(deliveryEventSchema).optional(),
+    assignedBy: z.string().optional(),
     delivery: storyDeliverySchema
       .extend({ uncertain: z.boolean().optional() })
       .optional(),
@@ -2176,6 +2184,7 @@ export const changeStoryDeliverySchema = z
     baseRevision: runnerCheckoutSchema.shape.revision,
     path: contextDraftPathSchema,
     action: deliveryActionSchema,
+    assignees: z.array(z.string().min(1)).optional(),
     confirmOpenWork: z.boolean().optional(),
   })
   .strict();

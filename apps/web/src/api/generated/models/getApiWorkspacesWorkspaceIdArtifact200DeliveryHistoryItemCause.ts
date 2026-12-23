@@ -11,6 +11,8 @@ export type GetApiWorkspacesWorkspaceIdArtifact200DeliveryHistoryItemCause = typ
 export const GetApiWorkspacesWorkspaceIdArtifact200DeliveryHistoryItemCause = {
   git: 'git',
   coding: 'coding',
+  departure: 'departure',
+  assign: 'assign',
   start: 'start',
   reopen: 'reopen',
   'not-started': 'not-started',
