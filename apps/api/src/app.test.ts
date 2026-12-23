@@ -17837,6 +17837,131 @@ Merged in 2024. Tracker: completed.
     });
   }
   test.each([
+    "appears",
+    "disappears",
+    "becomes uncertain",
+    "loses its neighbor",
+  ])(
+    "priority Undo when an implicit Story %s without a new revision",
+    async (mode) => {
+      const { index, workspaceId, adminId, headers, base } =
+        await deliveryFixture("approved", {
+          alpha: "not-started",
+          beta: "not-started",
+          delta: "not-started",
+        });
+      await index(pinnedRevision, "delivery: {status: not-started}");
+      await database.db
+        .update(indexedContextArtifacts)
+        .set({ properties: {} })
+        .where(eq(indexedContextArtifacts.stableId, "alpha"));
+      const activate = () =>
+        activeImplementation(
+          workspaceId,
+          adminId,
+          "context/product/stories/alpha.md",
+          "alpha",
+        );
+      if (mode === "appears") await activate();
+      let offline = false;
+      if (mode === "becomes uncertain") {
+        const forge = await connectDeliveryForge(workspaceId);
+        await database.db
+          .update(workspaces)
+          .set({ capabilities: ["core", "product", "delivery"] })
+          .where(eq(workspaces.id, workspaceId));
+        await database.db.insert(repositoryConnections).values({
+          workspaceId,
+          gitForgeConnectionId: forge.id,
+          externalRepositoryId: 8,
+          kind: "primary_application",
+          fullName: "team/app",
+          url: "https://git.example/team/app.git",
+          defaultBranch: "main",
+          status: "current",
+          currentRevision: pinnedRevision,
+        });
+        vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+          offline ? new Response(null, { status: 503 }) : Response.json([]),
+        );
+      }
+      const list = async () =>
+        (
+          (
+            await app.inject({
+              headers,
+              url: `${base}/artifacts?type=story&storyWork=true`,
+            })
+          ).json().artifacts as {
+            id: string;
+            priority: { version: string; position: number };
+            delivery: { status: string; uncertain?: boolean };
+          }[]
+        )
+          .filter((row) => row.delivery.status === "not-started")
+          .sort((a, b) => a.priority.position - b.priority.position);
+      const initial = await list();
+      const move = (payload: object) =>
+        app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/priority`,
+          payload: { id: "internal-0", status: "not-started", ...payload },
+        });
+      const moved = await move({
+        version: initial.find((row) => row.id === "internal-0")!.priority
+          .version,
+        side: "before",
+        anchor: initial[0]!.id,
+      });
+      expect(moved.statusCode, moved.body).toBe(200);
+      if (mode === "appears")
+        await database.db
+          .delete(interactiveThreads)
+          .where(eq(interactiveThreads.workspaceId, workspaceId));
+      else if (mode === "becomes uncertain") {
+        offline = true;
+        expect(
+          (await list()).find((row) => row.id === "alpha")?.delivery.uncertain,
+        ).toBe(true);
+      } else if (mode === "loses its neighbor") {
+        await database.db
+          .update(indexedContextArtifacts)
+          .set({ properties: {} })
+          .where(eq(indexedContextArtifacts.stableId, "beta"));
+        await activeImplementation(
+          workspaceId,
+          adminId,
+          "context/product/stories/beta.md",
+          "beta",
+        );
+      } else await activate();
+      const undo = await move({ version: moved.json().version, side: "undo" });
+      if (mode === "loses its neighbor") {
+        expect(undo.statusCode, undo.body).toBe(409);
+        expect((await list()).map((row) => row.id)).toEqual([
+          "internal-0",
+          "alpha",
+          "delta",
+        ]);
+        return;
+      }
+      expect(undo.statusCode, undo.body).toBe(200);
+      expect(
+        (await list())
+          .filter((row) => !row.delivery.uncertain)
+          .map((row) => row.id),
+      ).toEqual([
+        ...(mode === "appears" ? ["alpha"] : []),
+        "beta",
+        "internal-0",
+        "delta",
+      ]);
+    },
+    60000,
+  );
+
+  test.each([
     "middle",
     "first",
     "moved neighbor",

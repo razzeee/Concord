@@ -11232,11 +11232,17 @@ export async function createApp(options: AppOptions) {
               event.metadata.version !== move.version ||
               event.metadata.side === "undo" ||
               event.metadata.runId !== run.id ||
-              typeof event.metadata.from !== "number" ||
+              event.targetId !== move.id ||
               Date.now() - event.createdAt.getTime() > 30000
             )
               throw conflict;
-            to = event.metadata.from;
+            const { previous, next } = event.metadata;
+            if (!previous && !next) throw conflict;
+            to = previous
+              ? order.findIndex((id) => id === previous) + 1
+              : order.findIndex((id) => id === next);
+            if ((previous && !to) || to < 0 || (next && order[to] !== next))
+              throw conflict;
           } else {
             const anchor = order.findIndex((id) => id === move.anchor);
             if (anchor === -1) throw conflict;
@@ -11270,6 +11276,8 @@ export async function createApp(options: AppOptions) {
               version,
               from,
               to,
+              previous: cards[from - 1]?.id,
+              next: cards[from + 1]?.id,
               runId: run.id,
             },
           });
