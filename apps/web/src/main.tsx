@@ -177,6 +177,9 @@ import {
 import { StoryBoard, deliveryLabels } from "@/components/story-board";
 import {
   boardTransition,
+  DeliveryUndoContext,
+  type DeliveryUndoConfirmation,
+  useDeliveryUndo,
   useBoardMoves,
   useDeliveryCache,
 } from "@/components/board-moves";
@@ -4630,28 +4633,51 @@ function ReviewedDeliveryUndo({
   );
 }
 
-type DeliveryUndoConfirmation = { title: string; confirm: () => void };
-const DeliveryUndoContext = createContext<
-  (request: DeliveryUndoConfirmation) => void
->(() => {});
+function currentUndoWorkspace(workspaceId: string) {
+  return router.state.matches.some(
+    (match) =>
+      "workspaceId" in match.context &&
+      match.context.workspaceId === workspaceId,
+  );
+}
+function canUndo(workspaceId: string) {
+  if (currentUndoWorkspace(workspaceId)) return true;
+  toast.error("Open the original workspace to undo this change.");
+  return false;
+}
 
 function DeliveryUndoProvider({ children }: { children: React.ReactNode }) {
   const [request, setRequest] = useState<DeliveryUndoConfirmation | null>(null);
+  useEffect(
+    () =>
+      router.subscribe("onResolved", () => {
+        setRequest((current) =>
+          current && !currentUndoWorkspace(current.workspaceId)
+            ? null
+            : current,
+        );
+      }),
+    [],
+  );
   return (
-    <DeliveryUndoContext.Provider value={setRequest}>
+    <DeliveryUndoContext.Provider value={{ canUndo, prompt: setRequest }}>
       {children}
       <ConfirmDialog
         open={!!request}
         onOpenChange={(open) => {
           if (!open) setRequest(null);
         }}
-        title="Mark this Story as Done?"
-        description={`${request?.title} may still have open work.`}
-        confirmLabel="Mark Done anyway"
+        title={
+          request?.retry
+            ? "Could not undo delivery change"
+            : "Mark this Story as Done?"
+        }
+        description={request?.description}
+        confirmLabel={request?.retry ? "Retry" : "Mark Done anyway"}
         variant="default"
         onConfirm={() => {
           setRequest(null);
-          request?.confirm();
+          if (request && canUndo(request.workspaceId)) request.confirm();
         }}
       />
     </DeliveryUndoContext.Provider>
@@ -4685,7 +4711,7 @@ function StoryDelivery({
       onError: (error) => toast.error(error.message),
     },
   });
-  const confirmUndo = useContext(DeliveryUndoContext);
+  const confirmation = useDeliveryUndo(workspaceId);
   const undo = werkli.usePostApiWorkspacesWorkspaceIdStoriesDelivery({
     mutation: {
       onSettled: () => invalidate(path),
@@ -4697,16 +4723,16 @@ function StoryDelivery({
         });
       },
       onError: (error, variables) => {
-        if (error.code === "open_work" && !variables.data.confirmOpenWork)
-          confirmUndo({
-            title: detail.artifact.title ?? "This Story",
-            confirm: () =>
-              undo.mutate({
-                ...variables,
-                data: { ...variables.data, confirmOpenWork: true },
-              }),
-          });
-        else if (error.status === 409) void showConflict();
+        if (
+          confirmation.prompt(
+            error,
+            variables,
+            detail.artifact.title ?? "This Story",
+            undo.mutate,
+          )
+        )
+          return;
+        if (error.status === 409) void showConflict();
         else toast.error(error.message);
       },
     },
@@ -4757,6 +4783,7 @@ function StoryDelivery({
             label: "Undo",
             onAction: () => {
               toast.dismiss(notice);
+              if (!confirmation.canUndo()) return;
               undo.mutate({
                 workspaceId,
                 data: { path, baseRevision: revision, action: "undo" },

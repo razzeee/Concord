@@ -1,6 +1,6 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 
-async function boards(page: Page, browser: Browser) {
+async function boards(page: Page, browser: Browser, done = false) {
   test.setTimeout(60_000);
   const peer = await browser.newPage({ viewport: page.viewportSize() });
   const id = "11111111-2222-4333-8444-555555555555";
@@ -29,6 +29,7 @@ async function boards(page: Page, browser: Browser) {
     },
   }));
   const refund = stories[0]!;
+  if (done) refund.delivery.status = "done";
   const receipts = stories[1]!;
   const state = {
     offline: false,
@@ -36,6 +37,7 @@ async function boards(page: Page, browser: Browser) {
     reviewer: undefined as string | undefined,
     pause: false,
     placementVersion: crypto.randomUUID(),
+    undos: [] as unknown[],
   };
   const initial = structuredClone(stories);
   let reviewedUntil: string | undefined;
@@ -66,6 +68,7 @@ async function boards(page: Page, browser: Browser) {
             const body = request.postDataJSON();
             const story = stories.find((item) => item.path === body.path)!;
             const last = history.get(body.path);
+            if (body.action === "undo") state.undos.push(body);
             if (state.offline)
               return route.fulfill({
                 status: 503,
@@ -89,7 +92,11 @@ async function boards(page: Page, browser: Browser) {
               });
             }
             const before = story.delivery;
-            if (body.action === "done" && !body.confirmOpenWork)
+            if (
+              (body.action === "done" ||
+                (body.action === "undo" && last?.before.status === "done")) &&
+              !body.confirmOpenWork
+            )
               return route.fulfill({
                 status: 409,
                 json: {
@@ -255,7 +262,9 @@ async function boards(page: Page, browser: Browser) {
       );
       await client.goto("/atlas/product");
       await expect(
-        client.getByText("Refund a payment", { exact: true }),
+        client.getByText(done ? "Export receipts" : "Refund a payment", {
+          exact: true,
+        }),
       ).toBeVisible();
     }),
   );
@@ -265,11 +274,11 @@ async function boards(page: Page, browser: Browser) {
     client.getByRole("button", { name: `Actions for ${title}` });
   const move = (client: Page, target: string) =>
     client.getByRole("menuitem", { name: `Move to ${target}` });
-  function acceptReview() {
+  function acceptReview(status = "in-review") {
     reviewedUntil = new Date(Date.now() + 60_000).toISOString();
     state.review = false;
     const before = { ...refund.delivery, pending: false };
-    refund.delivery = { ...before, status: "in-review" };
+    refund.delivery = { ...before, status };
     refund.priority.version = state.placementVersion;
     version++;
     history.set(refund.path, {
@@ -425,6 +434,94 @@ for (const entry of ["Choose position", "Drop", "Confirm Done"]) {
       page.getByText("Not started. Last change by Ada."),
     ).toBeVisible();
     expect(refund.delivery.status).toBe("not-started");
+    await peer.close();
+  });
+}
+
+for (const mode of [
+  "direct",
+  "review",
+  "cancel",
+  "stale",
+  "retry",
+  "leave",
+  "mounted",
+]) {
+  test(`Board Undo after navigation: ${mode}`, async ({ page, browser }) => {
+    const { peer, refund, menu, state, acceptReview, revision, editCriteria } =
+      await boards(page, browser, true);
+    state.review = mode === "review";
+    await page.getByRole("button", { name: "Show done (1)" }).click();
+    await menu(page, refund.title).click();
+    await page.getByRole("menuitem", { name: "Reopen" }).click();
+    if (state.review) {
+      await expect(page.getByText("Pending delivery review")).toBeVisible();
+      acceptReview("in-progress");
+      state.review = true;
+    }
+    const undo = page.getByRole("button", { name: "Undo", exact: true });
+    await expect(undo).toBeVisible();
+    const original = {
+      action: "undo",
+      path: refund.path,
+      baseRevision: revision(),
+      placement: { version: refund.priority.version },
+    };
+    if (mode !== "mounted") {
+      await page.getByRole("link", { name: refund.title, exact: true }).click();
+      await expect(
+        page.getByRole("heading", { name: refund.title }),
+      ).toBeVisible();
+    }
+    if (mode === "leave") {
+      await page.getByRole("link", { name: "Werkli", exact: true }).click();
+      await expect(page).not.toHaveURL(/atlas/);
+      await undo.click();
+      await expect(
+        page.getByText("Open the original workspace to undo this change."),
+      ).toBeVisible();
+      expect(state.undos).toEqual([]);
+      await peer.close();
+      return;
+    }
+    await undo.click();
+    const confirm = page.getByRole("button", { name: "Mark Done anyway" });
+    await expect(confirm).toBeVisible();
+    expect(state.undos).toEqual([original]);
+    if (mode === "cancel") {
+      await page.getByRole("button", { name: "Cancel", exact: true }).click();
+      await expect(confirm).toBeHidden();
+      expect(state.undos).toEqual([original]);
+    } else {
+      if (mode === "stale") editCriteria();
+      state.offline = mode === "retry";
+      await confirm.click();
+      if (mode === "retry") {
+        await expect(page.getByText("Git is unavailable.")).toBeVisible();
+        state.offline = false;
+        await page.getByRole("button", { name: "Retry", exact: true }).click();
+      }
+      if (mode === "stale")
+        await expect(
+          page.getByText("In progress. Last change by Ada."),
+        ).toBeVisible();
+      else if (mode === "review")
+        await expect(
+          page.getByText("Undo submitted for review", { exact: true }),
+        ).toBeVisible();
+      else if (mode === "mounted")
+        await expect(
+          page.getByText("Move undone", { exact: true }),
+        ).toBeVisible();
+      else
+        await expect(
+          page.getByRole("combobox", { name: "Delivery status", exact: true }),
+        ).toHaveValue("done");
+      expect(state.undos.at(-1)).toEqual({
+        ...original,
+        confirmOpenWork: true,
+      });
+    }
     await peer.close();
   });
 }

@@ -1,11 +1,12 @@
 import type { PostApiWorkspacesWorkspaceIdStoriesDeliveryBodyPlacementSide } from "@/api/generated/models";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { createContext, useContext, useEffect, useRef } from "react";
 import {
   storyDeliverySchema,
   type ArtifactCollection,
 } from "@werkli/contracts";
 import { storyTitle } from "@/story-order";
+import type { ApiError } from "@/lib/api-client";
 import * as werkli from "@/api/generated/werkli";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,6 +22,58 @@ import { deliveryLabels } from "./story-board";
 
 type Status = keyof typeof deliveryLabels;
 type Story = ArtifactCollection["artifacts"][number];
+export type DeliveryUndoConfirmation = {
+  workspaceId: string;
+  description: string;
+  retry: boolean;
+  confirm: () => void;
+};
+export const DeliveryUndoContext = createContext<{
+  canUndo: (workspaceId: string) => boolean;
+  prompt: (request: DeliveryUndoConfirmation) => void;
+} | null>(null);
+
+type DeliveryChange =
+  werkli.PostApiWorkspacesWorkspaceIdStoriesDeliveryMutationVariables;
+
+export function useDeliveryUndo(workspaceId: string) {
+  const context = useContext(DeliveryUndoContext);
+  if (!context) throw new Error("Missing delivery Undo provider");
+  return {
+    canUndo: () => context.canUndo(workspaceId),
+    prompt: (
+      error: ApiError,
+      variables: DeliveryChange,
+      description: string,
+      submit: (change: DeliveryChange) => void,
+    ) => {
+      const retry = error.status === 503;
+      if (
+        !retry &&
+        (error.code !== "open_work" || variables.data.confirmOpenWork)
+      )
+        return false;
+      if (context.canUndo(variables.workspaceId))
+        context.prompt({
+          workspaceId: variables.workspaceId,
+          retry,
+          description: retry
+            ? error.message
+            : `${description} may still have open work.`,
+          confirm: () =>
+            submit(
+              retry
+                ? variables
+                : {
+                    ...variables,
+                    data: { ...variables.data, confirmOpenWork: true },
+                  },
+            ),
+        });
+      return true;
+    },
+  };
+}
 export type Destination = {
   anchor: Story;
   side: PostApiWorkspacesWorkspaceIdStoriesDeliveryBodyPlacementSide;
@@ -66,6 +119,7 @@ export function useBoardMoves(
   collection?: ArtifactCollection,
 ) {
   const { invalidate, latestDelivery } = useDeliveryCache(workspaceId);
+  const undo = useDeliveryUndo(workspaceId);
   const shown = useRef(new Set<string>());
   const pending = useRef(
     new Map<
@@ -120,8 +174,29 @@ export function useBoardMoves(
           pending.current.set(id, { version: placementVersion, accepted });
         else accepted(revision);
       },
-      onError: async (error, { data }) => {
-        if (error.code !== "delivery_conflict" && error.code !== "stale_base")
+      onError: async (error, variables) => {
+        const { data } = variables;
+        if (data.action === "undo") {
+          const story = collection?.artifacts.find(
+            (item) => item.path === data.path,
+          );
+          if (
+            undo.prompt(
+              error,
+              variables,
+              story ? storyTitle(story) : data.path,
+              move.mutate,
+            )
+          )
+            return;
+          if (error.status !== 409) {
+            toast.error(error.message);
+            return;
+          }
+        } else if (
+          error.code !== "delivery_conflict" &&
+          error.code !== "stale_base"
+        )
           return;
         const latest = await latestDelivery(data.path);
         toast({
@@ -155,6 +230,7 @@ export function useBoardMoves(
         label: "Undo",
         onAction: () => {
           toast.dismiss(id);
+          if (!undo.canUndo()) return;
           move.mutate({
             workspaceId,
             data: {
@@ -245,6 +321,7 @@ export function useBoardMoves(
           }
         : undefined,
     feedback: move.error &&
+      move.variables?.data.action !== "undo" &&
       move.error.code !== "delivery_conflict" &&
       move.error.code !== "stale_base" && (
         <Dialog
@@ -268,7 +345,7 @@ export function useBoardMoves(
                 <Button
                   onClick={() =>
                     move.mutate({
-                      workspaceId,
+                      workspaceId: move.variables!.workspaceId,
                       data: {
                         ...move.variables!.data,
                         ...(warning && { confirmOpenWork: true }),
