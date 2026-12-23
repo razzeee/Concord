@@ -658,7 +658,7 @@ async function readStoryDates(
       "log",
       "--first-parent",
       "--no-renames",
-      "--format=%ct",
+      "--format=%ct:%H",
       "--name-status",
       "-z",
       "--diff-filter=AMT",
@@ -669,9 +669,16 @@ async function readStoryDates(
     { env: gitEnvironment(), stdio: ["ignore", "pipe", "ignore"] },
   );
   const closed = once(child, "close");
-  const dates = new Map<string, { createdAt: string; updatedAt: string }>();
-  const updated = new Map<string, string>();
+  const dates = new Map<
+    string,
+    { createdAt: string; updatedAt: string; storyRevision: string }
+  >();
+  const updated = new Map<
+    string,
+    { updatedAt: string; storyRevision: string }
+  >();
   let timestamp = "";
+  let storyRevision = "";
   let status = "";
   let remainder = "";
   try {
@@ -681,17 +688,20 @@ async function readStoryDates(
       for (const field of fields) {
         if (!status) {
           const value = field.trim();
-          if (/^\d+$/.test(value))
-            timestamp = new Date(Number(value) * 1000).toISOString();
-          else status = value;
+          const commit = /^(\d+):([0-9a-f]{40,64})$/.exec(value);
+          if (commit) {
+            timestamp = new Date(Number(commit[1]) * 1000).toISOString();
+            storyRevision = commit[2]!;
+          } else status = value;
           continue;
         }
         if (paths.has(field) && !dates.has(field)) {
-          if (!updated.has(field)) updated.set(field, timestamp);
+          if (!updated.has(field))
+            updated.set(field, { updatedAt: timestamp, storyRevision });
           if (status === "A")
             dates.set(field, {
               createdAt: timestamp,
-              updatedAt: updated.get(field)!,
+              ...updated.get(field)!,
             });
         }
         status = "";
@@ -818,7 +828,13 @@ async function readContextSnapshot(
     files.push({
       path: entry.path,
       content,
-      ...(storyDates && { storyDates }),
+      ...(storyDates && {
+        storyDates: {
+          createdAt: storyDates.createdAt,
+          updatedAt: storyDates.updatedAt,
+        },
+        storyRevision: storyDates.storyRevision,
+      }),
     });
   }
   return { revision, files };

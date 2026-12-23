@@ -6846,11 +6846,14 @@ export async function processContextIndex(
     );
     const index = deriveContextIndex(parsed.artifacts);
     const storyDates = new Map(
-      snapshot.files.map(({ path, storyDates }) => [
+      snapshot.files.map(({ path, storyDates, storyRevision }) => [
         path,
-        storyDates && {
-          storyCreatedAt: new Date(storyDates.createdAt),
-          storyUpdatedAt: new Date(storyDates.updatedAt),
+        {
+          storyRevision,
+          ...(storyDates && {
+            storyCreatedAt: new Date(storyDates.createdAt),
+            storyUpdatedAt: new Date(storyDates.updatedAt),
+          }),
         },
       ]),
     );

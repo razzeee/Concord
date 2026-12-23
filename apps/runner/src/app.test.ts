@@ -248,6 +248,9 @@ describe("repository runner", () => {
     await writeFile(join(directory, path, "receipt.md"), "first");
     await writeFile(join(directory, path, "payments.md"), "payments");
     await commit(createdAt);
+    const first = (
+      await exec("git", ["rev-parse", "HEAD"], { cwd: directory })
+    ).stdout.trim();
     await writeFile(join(directory, path, "receipt.md"), "second");
     await commit(updatedAt);
     const revision = (
@@ -272,11 +275,13 @@ describe("repository runner", () => {
         {
           path: `${path}/receipt.md`,
           content: "second",
+          storyRevision: revision,
           storyDates: { createdAt, updatedAt },
         },
         {
           path: `${path}/payments.md`,
           content: "payments",
+          storyRevision: first,
           storyDates: { createdAt, updatedAt: createdAt },
         },
       ]),
@@ -324,6 +329,7 @@ describe("repository runner", () => {
       {
         path,
         content: "x",
+        storyRevision: expect.stringMatching(/^[0-9a-f]{40}$/),
         storyDates: {
           createdAt: "2023-11-14T22:13:20.000Z",
           updatedAt: "2023-11-14T22:13:20.000Z",
