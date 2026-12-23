@@ -8808,6 +8808,7 @@ export function registerPlatformExtensionRoutes(
         ],
         delivery: {
           storyId,
+          scopeRevision: run.revision,
           proposal: { status: target, assignees: before.assignees },
           review: {
             sourceTimestamp,

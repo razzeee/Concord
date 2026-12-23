@@ -20266,6 +20266,9 @@ Merged in 2024. Tracker: completed.
     ["forge_review", "start", "skipped"],
     ["forge_review", "start", "scope"],
     ["forge_review", "start", "scope skipped"],
+    ["forge_review", "done", "scope"],
+    ["forge_review", "done", "scope skipped"],
+    ["forge_review", "done", "delayed"],
     ["forge_review", "start", "stale"],
     ["forge_review", "assign", ""],
     ["forge_review", "assign", "unplaced"],
@@ -20280,6 +20283,7 @@ Merged in 2024. Tracker: completed.
     "delivery respects %s policy and protected branches across sessions for %s %s",
     async (mode, action, timing) => {
       const implicit = timing === "implicit";
+      const completing = action === "done";
       const placed =
         !implicit &&
         timing &&
@@ -20292,7 +20296,11 @@ Merged in 2024. Tracker: completed.
           "approved",
           placed || implicit
             ? {
-                alpha: reset ? "not-started" : "in-progress",
+                alpha: completing
+                  ? "done"
+                  : reset
+                    ? "not-started"
+                    : "in-progress",
                 beta: reset ? "not-started" : "in-progress",
               }
             : {},
@@ -20323,8 +20331,11 @@ Merged in 2024. Tracker: completed.
         });
       }
       const departing = action === "reconcile";
-      const nextStatus =
-        action === "start" || implicit ? "in-progress" : "not-started";
+      const nextStatus = completing
+        ? "done"
+        : action === "start" || implicit
+          ? "in-progress"
+          : "not-started";
       await index(
         pinnedRevision,
         reset || implicit
@@ -20386,7 +20397,8 @@ Merged in 2024. Tracker: completed.
       let submissions = 0;
       let lostLookup = mode === "forge_review";
       let writes = 0;
-      repositoryFiles[0]!.content += "\nIndependent Git edit\n";
+      if (!completing)
+        repositoryFiles[0]!.content += "\nIndependent Git edit\n";
       const reviewUrl = "https://git.example/team/context/pulls/1";
       const revision = "d".repeat(40);
       let proposal: { head: string; body: string } | undefined;
@@ -20449,7 +20461,8 @@ Merged in 2024. Tracker: completed.
         writes++;
         expect(input.advanceSource).toBe(!protectedBranch && mode === "direct");
         expect(input.files).toHaveLength(1);
-        expect(input.files[0]!.content).toContain("Independent Git edit");
+        if (!completing)
+          expect(input.files[0]!.content).toContain("Independent Git edit");
         expect(input.files[0]!.content).toContain(`status: ${nextStatus}`);
         expect(input.files[0]!.content.includes("@ada@team.example")).toBe(
           action === "start" || implicit,
@@ -20584,7 +20597,10 @@ Merged in 2024. Tracker: completed.
         deliveryReview: {
           state: "pending",
           status: nextStatus,
-          assignees: assigning || reset ? proposedTeam : ["@ada@team.example"],
+          assignees:
+            assigning || reset || completing
+              ? proposedTeam
+              : ["@ada@team.example"],
           url: reviewUrl,
         },
         deliveryHistory: [],
@@ -20648,6 +20664,40 @@ Merged in 2024. Tracker: completed.
           expect(reordered.statusCode, reordered.body).toBe(200);
         }
         if (timing !== "late" && timing !== "delayed") await notify(true);
+        if (completing) {
+          await index(
+            acceptedRevision,
+            "delivery: {status: done}",
+            false,
+            "Refunded",
+          );
+          if (timing === "delayed") await notify(true);
+          const detail = await read();
+          expect(detail.delivery).toMatchObject({
+            status: "done",
+            scopeChanged: true,
+          });
+          expect(detail.reviewedUndoUntil).toBeUndefined();
+          expect(detail.deliveryHistory).toMatchObject([
+            { cause: "git", from: "done", to: "done", scopeChanged: true },
+            { cause: "done", actor: "Administrator", to: "done" },
+          ]);
+          const list = await app.inject({
+            headers,
+            url: `${base}/artifacts?type=story&storyWork=true`,
+          });
+          expect(
+            list
+              .json()
+              .artifacts.find((row: { id: string }) => row.id === "internal-0")
+              .scopeChanged,
+          ).toBe(true);
+          await notify(true);
+          expect((await read()).deliveryHistory).toEqual(
+            detail.deliveryHistory,
+          );
+          return;
+        }
         if (timing.startsWith("scope")) {
           await index(
             acceptedRevision,

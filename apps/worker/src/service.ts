@@ -183,6 +183,8 @@ import {
   workspaceImports,
   workspaces,
   storyScopeProperties,
+  indexedReviewRevision,
+  sameReviewedHandles,
   storyFingerprint,
   activeStoryObservation,
   storyObservationKey,
@@ -3469,7 +3471,7 @@ async function processForgejoReviewWebhookDelivery(
         const mergeRevision = pullRequest.merged
           ? pullRequest.mergeRevision
           : null;
-        if (proposal.placement && mergeRevision)
+        if ((proposal.placement || proposal.scopeRevision) && mergeRevision)
           await tx.execute(
             sql`select id from repository_connections where id=${repository.id} for update`,
           );
@@ -3486,6 +3488,7 @@ async function processForgejoReviewWebhookDelivery(
             decision: event.action,
             sourceTimestamp: event.sourceTimestamp,
             requestedAt: request.createdAt.toISOString(),
+            sourceGeneration: repository.sourceGeneration,
             mergeRevision,
             delivery: request.metadata.delivery,
           },
@@ -3494,6 +3497,15 @@ async function processForgejoReviewWebhookDelivery(
           await tx.execute(sql`select reconcile_story_placements(connection_id, workspace_id, revision)
             from context_index_runs where connection_id=${repository.id} and current for update`);
         }
+        if (proposal.scopeRevision && mergeRevision)
+          await recordReviewedScopeChanges(
+            tx,
+            repository.id,
+            repository.sourceGeneration,
+            connection.workspaceId,
+            jobId,
+            [proposal.storyId],
+          );
         await tx
           .update(gitForgeWebhookDeliveries)
           .set({
@@ -6195,6 +6207,77 @@ function pendingDepartures(
 
 type DepartureSnapshots = Map<string, Map<string, Set<string>>>;
 
+async function recordReviewedScopeChanges(
+  tx: Transaction,
+  connectionId: string,
+  sourceGeneration: number,
+  workspaceId: string,
+  requestId: string,
+  storyIds: string[],
+) {
+  if (!storyIds.length) return;
+  const { rows } = await tx.execute<{
+    id: string;
+    revision: string;
+    status: string;
+  }>(sql`
+    select distinct on (s.stable_id) s.stable_id as id,r.revision,d.metadata->>'to' as status
+    from context_index_runs r join indexed_context_artifacts s on s.run_id=r.id
+    join lateral (
+      select metadata from audit_events where workspace_id=${workspaceId} and target_id=s.stable_id
+        and action='story.delivery' and metadata->>'connectionId'=${connectionId}
+        and (metadata ? 'scopeChanged' or metadata->>'from'<>metadata->>'to')
+      order by id desc limit 1
+    ) d on d.metadata->>'cause'='git' and not (d.metadata ? 'scopeChanged')
+      and d.metadata->>'revision'=r.revision and d.metadata->>'sourceGeneration'=${String(sourceGeneration)}
+    join audit_events a on a.workspace_id=${workspaceId} and a.target_id=${connectionId}
+      and a.action='story.delivery_reviewed' and a.metadata->>'mergeRevision' is not null
+      and a.metadata->>'sourceGeneration'=${String(sourceGeneration)}
+      and a.metadata#>>'{delivery,storyId}'=s.stable_id
+      and a.metadata#>>'{delivery,event,from}'=d.metadata->>'from'
+      and a.metadata#>>'{delivery,event,to}'=d.metadata->>'to'
+      and ${sameReviewedHandles(sql`a.metadata#>'{delivery,event,added}'`, sql`d.metadata->'added'`)}
+      and ${sameReviewedHandles(sql`a.metadata#>'{delivery,event,removed}'`, sql`d.metadata->'removed'`)}
+    join context_index_runs original on original.connection_id=r.connection_id and original.status='completed'
+      and original.revision=a.metadata#>>'{delivery,scopeRevision}'
+    join indexed_context_artifacts b on b.run_id=original.id and b.authoritative and b.stable_id=s.stable_id and b.path=s.path
+    where r.connection_id=${connectionId} and r.current and s.authoritative and s.type='story'
+      and s.stable_id=any(array[${sql.join(
+        storyIds.map((id) => sql`${id}`),
+        sql`, `,
+      )}]::text[])
+      and d.metadata->>'to' in ('done','in-progress','in-review')
+      and (b.markdown<>s.markdown or ${storyScopeProperties(sql`b.properties`)}<>${storyScopeProperties(sql`s.properties`)})
+      and (r.revision=${indexedReviewRevision(connectionId, sql`a.metadata`, sql`a.created_at`)} or exists (
+        select from story_placement_results p where p.connection_id=r.connection_id and p.story_id=s.stable_id
+          and p.indexed_revision=r.revision and p.accepted_revision=a.metadata->>'mergeRevision'
+          and p.requested_version::text=a.metadata#>>'{delivery,placement,acceptedVersion}'))
+    order by s.stable_id,a.id desc`);
+  for (const { id, revision, status } of rows)
+    await recordAudit(tx, {
+      workspaceId,
+      actorId: null,
+      action: "story.delivery",
+      targetType: "story",
+      targetId: id,
+      requestId,
+      outcome: "succeeded",
+      metadata: {
+        connectionId,
+        sourceGeneration,
+        revision,
+        cause: "git",
+        scopeChanged: true,
+        actor: null,
+        at: new Date().toISOString(),
+        from: status,
+        to: status,
+        added: [],
+        removed: [],
+      },
+    });
+}
+
 async function recordExternalDelivery(
   tx: Transaction,
   data: ContextReindexJob,
@@ -6212,7 +6295,8 @@ async function recordExternalDelivery(
         eq(contextIndexRuns.current, true),
       ),
     );
-  if (previous?.id === runId) return;
+  const transitions: string[] = [];
+  if (previous?.id === runId) return transitions;
   const departures = await pendingDepartures(tx, data, sourceGeneration);
   if (departures.length)
     await recordAudit(tx, {
@@ -6225,7 +6309,7 @@ async function recordExternalDelivery(
       outcome: "succeeded",
       metadata: { revision: data.revision, sourceGeneration },
     });
-  if (!previous && !departures.length) return;
+  if (!previous && !departures.length) return transitions;
   const stories = await tx
     .select({
       run: indexedContextArtifacts.runId,
@@ -6607,6 +6691,13 @@ async function recordExternalDelivery(
               .orderBy(desc(auditEvents.id))
               .limit(1)
           : [];
+      if (
+        !publication &&
+        !scopeChanged &&
+        before.status !== after.status &&
+        after.status !== "not-started"
+      )
+        transitions.push(story.id);
       await recordAudit(tx, {
         workspaceId: data.workspaceId,
         actorId: publication?.actorId ?? null,
@@ -6618,6 +6709,7 @@ async function recordExternalDelivery(
         metadata: {
           connectionId: data.connectionId,
           revision: data.revision,
+          sourceGeneration,
           cause: publication
             ? after.status === "done"
               ? "done"
@@ -6668,6 +6760,7 @@ async function recordExternalDelivery(
     await tx.execute(sql`update story_priorities p set status = s.status
       from (values ${sql.join(materialized, sql`, `)}) as s(id,status)
       where p.connection_id=${data.connectionId} and p.story_id=s.id and p.status='not-started'`);
+  return transitions;
 }
 
 export async function processContextIndex(
@@ -6777,7 +6870,7 @@ export async function processContextIndex(
     }
     if (latestRun?.status === "completed" && !failedSnapshot) {
       if (current && revision && !latestRun.current) {
-        await recordExternalDelivery(
+        const transitions = await recordExternalDelivery(
           tx,
           data,
           latestRun.id,
@@ -6798,6 +6891,14 @@ export async function processContextIndex(
           .update(contextIndexRuns)
           .set({ current: true })
           .where(eq(contextIndexRuns.id, latestRun.id));
+        await recordReviewedScopeChanges(
+          tx,
+          connection.id,
+          connection.sourceGeneration,
+          data.workspaceId,
+          jobId,
+          transitions,
+        );
       }
       return null;
     }
@@ -7071,15 +7172,16 @@ export async function processContextIndex(
           })),
         );
       const completedAt = new Date();
-      if (current)
-        await recordExternalDelivery(
-          tx,
-          data,
-          run.id,
-          jobId,
-          connection.sourceGeneration,
-          snapshots,
-        );
+      const transitions = current
+        ? await recordExternalDelivery(
+            tx,
+            data,
+            run.id,
+            jobId,
+            connection.sourceGeneration,
+            snapshots,
+          )
+        : [];
       if (current)
         await tx
           .update(contextIndexRuns)
@@ -7103,6 +7205,15 @@ export async function processContextIndex(
           updatedAt: completedAt,
         })
         .where(eq(contextIndexRuns.id, run.id));
+      if (current)
+        await recordReviewedScopeChanges(
+          tx,
+          connection.id,
+          connection.sourceGeneration,
+          data.workspaceId,
+          jobId,
+          transitions,
+        );
       await tx
         .insert(sessionEvents)
         .values({
