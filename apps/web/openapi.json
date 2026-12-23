@@ -74742,6 +74742,15 @@
                       "items": {
                         "type": "object",
                         "properties": {
+                          "mergeOutcome": {
+                            "type": "string",
+                            "enum": [
+                              "open-work",
+                              "unverified",
+                              "requires-review",
+                              "write-failed"
+                            ]
+                          },
                           "cause": {
                             "type": "string",
                             "enum": [

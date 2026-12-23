@@ -2021,6 +2021,9 @@ const deliveryActionSchema = z.enum([
   ...storyDeliverySchema.shape.status.options,
 ]);
 export const deliveryEventSchema = z.object({
+  mergeOutcome: z
+    .enum(["open-work", "unverified", "requires-review", "write-failed"])
+    .optional(),
   cause: z.enum([
     "git",
     "coding",
@@ -2038,7 +2041,7 @@ export const deliveryProposalSchema = z.object({
   storyId: z.string(),
   threadId: z.string().optional(),
   proposal: storyDeliverySchema,
-  event: deliveryEventSchema.omit({ at: true }),
+  event: deliveryEventSchema.omit({ at: true, mergeOutcome: true }),
 });
 export const artifactDetailSchema = artifactIndexMetadataSchema
   .extend({

@@ -10978,7 +10978,10 @@ export async function createApp(options: AppOptions) {
                   eq(auditEvents.workspaceId, workspaceId),
                   or(
                     and(
-                      eq(auditEvents.action, "story.delivery"),
+                      inArray(auditEvents.action, [
+                        "story.delivery",
+                        "story.merge_observed",
+                      ]),
                       eq(auditEvents.targetId, artifact.stableId),
                       sql`${auditEvents.metadata}->>'connectionId' = ${context.run.connectionId}`,
                     ),
@@ -11011,7 +11014,7 @@ export async function createApp(options: AppOptions) {
               )
             : undefined,
         deliveryHistory: history
-          ?.filter((row) => row.action === "story.delivery")
+          ?.filter((row) => row.action !== "story.delivery_reviewed")
           .map(({ metadata }) => {
             const event = deliveryEventSchema.parse(metadata);
             const review = merged.get(metadata.revision);

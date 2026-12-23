@@ -287,6 +287,7 @@ export * from './getApiWorkspacesWorkspaceIdArtifact200Delivery';
 export * from './getApiWorkspacesWorkspaceIdArtifact200DeliveryHistoryItem';
 export * from './getApiWorkspacesWorkspaceIdArtifact200DeliveryHistoryItemCause';
 export * from './getApiWorkspacesWorkspaceIdArtifact200DeliveryHistoryItemFrom';
+export * from './getApiWorkspacesWorkspaceIdArtifact200DeliveryHistoryItemMergeOutcome';
 export * from './getApiWorkspacesWorkspaceIdArtifact200DeliveryHistoryItemTo';
 export * from './getApiWorkspacesWorkspaceIdArtifact200DeliveryReview';
 export * from './getApiWorkspacesWorkspaceIdArtifact200DeliveryReviewState';
