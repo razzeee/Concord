@@ -49,7 +49,9 @@ export function matchesReviewedChange(
 export function reviewedChangeUntil(
   userId: string | undefined,
   revision: string,
-  proposal: z.infer<typeof deliveryProposalSchema> | undefined,
+  proposal:
+    | Pick<z.infer<typeof deliveryProposalSchema>, "actorId" | "event">
+    | undefined,
   change: Record<string, unknown> | undefined,
 ) {
   if (
@@ -57,10 +59,14 @@ export function reviewedChangeUntil(
     proposal?.actorId !== userId ||
     !manualDeliveryActionSchema.safeParse(proposal.event.cause).success ||
     change?.revision !== revision ||
-    typeof change.at !== "string" ||
     !matchesReviewedChange(proposal.event, change)
   )
     return;
-  const until = Date.parse(change.at) + 60_000;
+  return undoUntil(change.at);
+}
+
+export function undoUntil(at: unknown) {
+  if (typeof at !== "string") return;
+  const until = Date.parse(at) + 60_000;
   return until > Date.now() ? new Date(until).toISOString() : undefined;
 }

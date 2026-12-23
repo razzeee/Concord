@@ -3,11 +3,14 @@ import {
   sameHandles,
   reviewReachedIndex,
   reviewedChangeUntil,
+  undoUntil,
 } from "./delivery-review.js";
 import { withReviewLease } from "./review-lease.js";
 import {
   checkPriority,
+  hasStoryPriority,
   priorityRows,
+  unchangedPlacementScope,
   maxContextArtifacts,
   type PriorityColumns,
 } from "./story-priority.js";
@@ -1854,11 +1857,7 @@ export function registerPlatformExtensionRoutes(
     anchor?: string,
   ) {
     const stories = await visibleDeliveryStories(access, run);
-    const active = stories.filter(
-      (story) =>
-        story.status &&
-        !["archived", "deprecated", "superseded"].includes(story.status),
-    );
+    const active = stories.filter(hasStoryPriority);
     const hasImplicit = active.some(
       (story) => story.properties.delivery === undefined,
     );
@@ -6303,11 +6302,21 @@ export function registerPlatformExtensionRoutes(
       if (placement && placement.version !== original?.acceptedVersion)
         throw conflict;
       if (original) {
+        if (
+          storyScopeChanged(base, story) ||
+          (baseRevision !== run.revision &&
+            !(
+              await db.execute<{ ok: boolean }>(
+                sql`select ${unchangedPlacementScope(run, sql`${base.stableId}`, sql`${baseRevision}`)} as ok`,
+              )
+            ).rows[0]?.ok)
+        )
+          throw conflict;
         placement = { version: original.acceptedVersion, ...original.restore };
       }
       if (
         !manualDeliveryActionSchema.safeParse(reversal.cause).success ||
-        Date.now() - Date.parse(reversal.at) > 60_000 ||
+        !undoUntil(reversal.at) ||
         reversal.scopeChanged !== undefined ||
         current.status !== reversal.to ||
         reversal.added.some(
@@ -9144,7 +9153,9 @@ export function registerPlatformExtensionRoutes(
         indexed_revision: string | null;
         failed: string | null;
       }>(sql`
-        select story_id, position, version, accepted_revision, indexed_revision, case when not applied then requested_version end as failed from story_priorities left join story_placement_results using(connection_id,story_id)
+        select story_id, position, version, accepted_revision,
+          case when indexed_revision is not null and ${unchangedPlacementScope(run, sql`p.story_id`, sql`r0.indexed_revision`)} then indexed_revision end as indexed_revision,
+          case when not applied then requested_version end as failed from story_priorities p left join story_placement_results r0 using(connection_id,story_id)
         where connection_id = ${run.connectionId} and story_id = any(array[${sql.join(
           ids.map((id) => sql`${id}`),
           sql`, `,
@@ -9188,6 +9199,7 @@ export function registerPlatformExtensionRoutes(
           id: sql<string>`coalesce(${reviewStory}, ${auditEvents.targetId})`,
           indexedAfter: sql<boolean>`case when ${auditEvents.action}='story.delivery_reviewed' then ${reviewMergedAt(sql`${auditEvents.metadata}`, sql`${auditEvents.createdAt}`)} <= ${run.createdAt.toISOString()}::timestamptz end`,
           action: auditEvents.action,
+          actorId: auditEvents.actorId,
           metadata: auditEvents.metadata,
           legacyEvent: legacyDeliveryEvent(),
           removed: removedCompletedDelivery(),
@@ -9332,12 +9344,16 @@ export function registerPlatformExtensionRoutes(
     );
     const retained = new Map<string, Record<string, unknown>>();
     const changes = new Map<string, Record<string, unknown>>();
-    const reviewed = new Map<string, z.infer<typeof deliveryProposalSchema>>();
+    const reviewed = new Map<
+      string,
+      Pick<z.infer<typeof deliveryProposalSchema>, "actorId" | "event">
+    >();
     for (const {
       id,
       action,
       metadata,
       indexedAfter,
+      actorId,
       legacyEvent,
       removed,
       eventId,
@@ -9382,6 +9398,11 @@ export function registerPlatformExtensionRoutes(
       if (action === "story.delivery" || action === "story.assignment_ended") {
         changes.set(id, metadata);
         const event = deliveryEventSchema.parse(metadata);
+        const placement = acceptedPlacementSchema.safeParse(
+          metadata.placement,
+        ).data;
+        if (placement && actorId && action === "story.delivery")
+          reviewed.set(placement.acceptedVersion, { actorId, event });
         const removed = ended.get(id) ?? new Set<string>();
         updateEndedAssignments(removed, action, event);
         ended.set(id, removed);
@@ -9411,15 +9432,22 @@ export function registerPlatformExtensionRoutes(
     const priority = new Map(
       ranks.rows.map((row) => {
         const version = row.failed ?? row.version;
+        const change = changes.get(row.story_id);
+        const proposal = reviewed.get(version);
+        const revision = row.indexed_revision;
         const until =
-          row.indexed_revision === run.revision && deliveryAction(access)
-            ? reviewedChangeUntil(
-                userId,
-                run.revision,
-                reviewed.get(version),
-                changes.get(row.story_id),
-              )
-            : undefined;
+          revision &&
+          userId &&
+          deliveryAction(access) &&
+          proposal?.actorId === userId &&
+          change?.revision === revision &&
+          (change.cause === "git"
+            ? reviewedChangeUntil(userId, revision, proposal, change)
+            : manualDeliveryActionSchema.safeParse(change.cause).success &&
+              change.scopeChanged === undefined &&
+              acceptedPlacementSchema.safeParse(change.placement).data
+                ?.acceptedVersion === version &&
+              undoUntil(change.at));
         return [
           row.story_id,
           {
@@ -9427,7 +9455,12 @@ export function registerPlatformExtensionRoutes(
             version: row.version,
             ...(row.failed && { failedPlacement: row.failed }),
             ...(until && {
-              reviewedPlacement: { version, applied: !row.failed, until },
+              reviewedPlacement: {
+                version,
+                applied: !row.failed,
+                until,
+                revision,
+              },
             }),
           },
         ] as const;

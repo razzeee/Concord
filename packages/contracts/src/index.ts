@@ -1995,6 +1995,7 @@ export const storyPrioritySchema = z.object({
   reviewedPlacement: z
     .object({
       version: idSchema,
+      revision: runnerCheckoutSchema.shape.revision,
       applied: z.boolean(),
       until: z.string().datetime(),
     })
@@ -2125,6 +2126,9 @@ export const artifactDetailSchema = artifactIndexMetadataSchema
       .optional(),
     deliveryHistory: z.array(deliveryEventSchema).optional(),
     reviewedUndoUntil: z.string().datetime().optional(),
+    reviewedUndoRevision: runnerCheckoutSchema.shape.revision.optional(),
+    reviewedUndoPlacementVersion: idSchema.optional(),
+    priorityVersion: idSchema.optional(),
     deliveryCleanup: z.array(z.string()).optional(),
     assignedBy: z.string().optional(),
     delivery: storyDeliverySchema

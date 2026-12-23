@@ -18241,6 +18241,10 @@ Merged in 2024. Tracker: completed.
     "implicit neighbor",
     "changed column",
     "newer assignment",
+    "unrelated revision",
+    "destination reorder",
+    "expired placement",
+    "changed criteria after reset",
   ])(
     "Board column Undo with an interleaved %s",
     async (mode) => {
@@ -18289,6 +18293,13 @@ Merged in 2024. Tracker: completed.
       const initial = await list();
       const version = (id: string) =>
         initial.find((s) => s.id === id)!.priority.version;
+      if (mode === "unrelated revision") {
+        expect(
+          (
+            await app.inject({ headers, url: `${base}/artifact?path=${path}` })
+          ).json().priorityVersion,
+        ).toBe(version("internal-0"));
+      }
       expect(initial.map((s) => s.id)).toEqual([
         "alpha",
         "beta",
@@ -18311,13 +18322,23 @@ Merged in 2024. Tracker: completed.
           payload: {
             path,
             baseRevision: undo ? head : pinnedRevision,
-            action: undo ? "undo" : "done",
+            action: undo
+              ? "undo"
+              : mode === "changed criteria after reset"
+                ? "not-started"
+                : "done",
             ...(!undo && {
               placement: {
                 version: version("internal-0"),
-                side: "before",
-                anchor: "alpha",
-                anchorVersion: version("alpha"),
+                ...(![
+                  "unrelated revision",
+                  "destination reorder",
+                  "changed criteria after reset",
+                ].includes(mode) && {
+                  side: "before",
+                  anchor: "alpha",
+                  anchorVersion: version("alpha"),
+                }),
               },
             }),
           },
@@ -18326,6 +18347,71 @@ Merged in 2024. Tracker: completed.
       expect(moved.statusCode, moved.body).toBe(200);
       await index(head, "", true);
       await hideNeighbor();
+      const accepted = head;
+      if (mode === "changed criteria after reset") {
+        await index(
+          "b".repeat(40),
+          "delivery: {status: not-started}",
+          false,
+          "Refunded",
+        );
+        const undo = await app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/delivery`,
+          payload: {
+            path,
+            baseRevision: accepted,
+            action: "undo",
+            placement: { version: moved.json().placementVersion },
+          },
+        });
+        expect(undo.statusCode, undo.body).toBe(409);
+        expect(writes).toBe(1);
+        return;
+      }
+      if (mode === "expired placement") {
+        await database.db
+          .execute(sql`update audit_events set metadata=jsonb_set(metadata,'{at}',to_jsonb(${new Date(Date.now() - 61000).toISOString()}::text))
+          where workspace_id=${workspaceId} and action='story.delivery' and metadata->>'revision'=${head}`);
+        expect(
+          (await list()).find((s) => s.id === "internal-0")?.priority,
+        ).not.toHaveProperty("reviewedPlacement");
+        expect((await change(true)).statusCode).toBe(409);
+        expect(writes).toBe(1);
+        return;
+      }
+      if (mode === "unrelated revision") {
+        await index("b".repeat(40), "delivery: {status: done}");
+        expect(
+          (await list()).find((s) => s.id === "internal-0")?.priority,
+        ).toMatchObject({
+          reviewedPlacement: {
+            version: moved.json().placementVersion,
+            revision: accepted,
+            applied: true,
+            until: expect.any(String),
+          },
+        });
+      }
+      if (mode === "destination reorder") {
+        const reordered = await app.inject({
+          method: "POST",
+          headers: { origin, cookie: await signIn() },
+          url: `${base}/stories/priority`,
+          payload: {
+            id: "internal-0",
+            version: moved.json().placementVersion,
+            status: "done",
+            side: "after",
+            anchor: "delta",
+          },
+        });
+        expect(reordered.statusCode, reordered.body).toBe(200);
+        expect((await change(true)).statusCode).toBe(409);
+        expect(writes).toBe(1);
+        return;
+      }
       if (mode === "newer assignment") {
         const second = { origin, cookie: await signIn() };
         const send = (action: string, data: object = {}) =>
@@ -18340,6 +18426,9 @@ Merged in 2024. Tracker: completed.
         });
         expect(assigned.statusCode, assigned.body).toBe(200);
         await index(head, "", true);
+        expect(
+          (await list()).find((s) => s.id === "internal-0")?.priority,
+        ).not.toHaveProperty("reviewedPlacement");
         expect(
           (
             await send("undo", {
@@ -18393,7 +18482,7 @@ Merged in 2024. Tracker: completed.
         url: `${base}/stories/delivery`,
         payload: {
           path,
-          baseRevision: head,
+          baseRevision: accepted,
           action: "undo",
           placement: { version: moved.json().placementVersion },
         },
@@ -20005,6 +20094,13 @@ Merged in 2024. Tracker: completed.
           return;
         }
         if (placed) {
+          if (timing === "early") {
+            await index(
+              "9".repeat(40),
+              'delivery: {status: in-progress, assignees: ["@ada@team.example"]}',
+            );
+            expect((await read()).reviewedUndoRevision).toBe(acceptedRevision);
+          }
           const ordered = await positions();
           expect((await read()).reviewedUndoUntil).toEqual(
             timing === "stale" ? undefined : expect.any(String),
@@ -20013,6 +20109,7 @@ Merged in 2024. Tracker: completed.
             ordered.find((item) => item.id === "internal-0")?.priority,
           ).toMatchObject({
             reviewedPlacement: {
+              revision: acceptedRevision,
               version: response.json().placementVersion,
               applied: timing !== "stale",
               until: expect.any(String),
@@ -20588,6 +20685,7 @@ Merged in 2024. Tracker: completed.
     const { read, index, workspaceId, path, base, delivery } =
       await deliveryFixture("archived");
     await index(pinnedRevision, "");
+    expect(await read()).not.toHaveProperty("priorityVersion");
     expect((await read()).delivery).toEqual({
       status: "not-started",
       assignees: [],

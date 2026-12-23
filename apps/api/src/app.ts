@@ -5,7 +5,9 @@ import {
 import { withReviewLease } from "./review-lease.js";
 import {
   checkPriority,
+  hasStoryPriority,
   priorityRows,
+  unchangedPlacementScope,
   maxContextArtifacts,
 } from "./story-priority.js";
 import { registerAccountPreferenceRoutes } from "./account-preferences.js";
@@ -11606,6 +11608,18 @@ export async function createApp(options: AppOptions) {
               context.run,
             )
           : undefined;
+      const priorityVersion =
+        delivery &&
+        artifact.stableId &&
+        context.run.current &&
+        hasStoryPriority(artifact)
+          ? (
+              await db.execute<{
+                version: string;
+              }>(sql`select version from story_priorities
+            where connection_id=${context.run.connectionId} and story_id=${artifact.stableId}`)
+            ).rows[0]?.version
+          : undefined;
       const history =
         delivery && artifact.stableId && context.run.current
           ? await db
@@ -11616,10 +11630,6 @@ export async function createApp(options: AppOptions) {
                 indexedReview: sql<
                   string | null
                 >`case when ${auditEvents.action}='story.delivery_reviewed' then ${indexedReviewRevision(context.run.connectionId, sql`${auditEvents.metadata}`, sql`${auditEvents.createdAt}`)} end`,
-                placementCurrent: sql<boolean>`case when ${auditEvents.action}='story.delivery_reviewed' then exists(
-                  select from story_priorities where connection_id=${context.run.connectionId}
-                    and story_id=${artifact.stableId} and version::text=${auditEvents.metadata}#>>'{delivery,placement,acceptedVersion}'
-                ) end`,
                 indexedPlacement: sql<
                   string | null
                 >`case when ${auditEvents.action}='story.delivery_reviewed' then (
@@ -11671,20 +11681,28 @@ export async function createApp(options: AppOptions) {
         ({ action }) =>
           action === "story.delivery" || action === "story.assignment_ended",
       );
+      const reviewedUndoRevision =
+        typeof lastChange?.metadata.revision === "string"
+          ? lastChange.metadata.revision
+          : undefined;
       const proposal = deliveryProposalSchema.safeParse(
-        merged.get(context.run.revision),
+        merged.get(reviewedUndoRevision),
       ).data;
       const reviewedUndoUntil =
         platformExtensions.deliveryAction(context.access) &&
+        reviewedUndoRevision &&
         (!proposal?.placement ||
-          history?.some(
-            (row) =>
-              row.placementCurrent &&
-              row.indexedPlacement === context.run.revision,
-          ))
+          proposal.placement.acceptedVersion === priorityVersion) &&
+        (reviewedUndoRevision === context.run.revision ||
+          (proposal &&
+            (
+              await db.execute<{ ok: boolean }>(
+                sql`select ${unchangedPlacementScope(context.run, sql`${artifact.stableId}`, sql`${reviewedUndoRevision}`)} as ok`,
+              )
+            ).rows[0]?.ok))
           ? reviewedChangeUntil(
               user.id,
-              context.run.revision,
+              reviewedUndoRevision,
               proposal,
               lastChange?.metadata,
             )
@@ -11750,6 +11768,13 @@ export async function createApp(options: AppOptions) {
         : undefined;
       return artifactDetailSchema.parse({
         reviewedUndoUntil,
+        reviewedUndoRevision: reviewedUndoUntil
+          ? reviewedUndoRevision
+          : undefined,
+        reviewedUndoPlacementVersion: reviewedUndoUntil
+          ? proposal?.placement?.acceptedVersion
+          : undefined,
+        priorityVersion,
         delivery: delivery && {
           ...delivery,
           ...(decision?.metadata.scopeChanged === true && {

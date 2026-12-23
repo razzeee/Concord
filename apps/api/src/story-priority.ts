@@ -1,10 +1,31 @@
-import type { createDatabase } from "@werkli/database";
+import { type createDatabase, storyScopeProperties } from "@werkli/database";
 import type { storyDeliverySchema } from "@werkli/contracts";
 import type { z } from "zod";
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import { ExtensionHttpError } from "./extension-http-error.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
+
+export function hasStoryPriority({ status }: { status: string | null }) {
+  return !!status && !["archived", "deprecated", "superseded"].includes(status);
+}
+
+export function unchangedPlacementScope(
+  run: { id: string; connectionId: string; revision: string },
+  story: SQL,
+  revision: SQL,
+) {
+  return sql<boolean>`(${revision} = ${run.revision} or exists (
+    select from context_index_runs r
+    join indexed_context_artifacts original on original.run_id=r.id
+    join indexed_context_artifacts latest on latest.run_id=${run.id} and latest.stable_id=original.stable_id
+    where r.connection_id=${run.connectionId} and r.revision=${revision} and r.status='completed'
+      and original.stable_id=${story} and original.authoritative and latest.authoritative
+      and original.path=latest.path and original.markdown=latest.markdown
+      and ${storyScopeProperties(sql`original.properties`)}=${storyScopeProperties(sql`latest.properties`)}
+  ))`;
+}
+
 export const maxContextArtifacts = 500;
 export type PriorityColumns = Map<
   string,
