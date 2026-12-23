@@ -109,7 +109,8 @@ export function OwnerChips({
           <Badge
             key={owner}
             variant="outline"
-            className="max-w-full gap-1 whitespace-normal font-normal text-2xs wrap-anywhere"
+            wrap
+            className="font-normal text-2xs"
           >
             <UserIcon className="size-2.5 text-muted-foreground" />
             {label}
@@ -187,10 +188,7 @@ export function OwnerPicker({
       {value.map((owner, index) =>
         list.some((member) => member.handle === owner) ? null : (
           <div key={owner} className="flex flex-wrap items-center gap-2">
-            <Badge
-              variant="secondary"
-              className="max-w-full gap-1 whitespace-normal"
-            >
+            <Badge variant="secondary" wrap>
               <span className="wrap-anywhere">{ownerLabel(owner)}</span>
               <button
                 type="button"

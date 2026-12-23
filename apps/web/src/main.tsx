@@ -5167,7 +5167,7 @@ function ImplementationRequests({
             setNumber("");
             if (deliveryPending)
               toast.error(
-                "Request linked. Check the Git host for a pending delivery change. If none exists, unlink the request and link it again to retry.",
+                "Request linked. Use Retry in Delivery to verify its status.",
               );
           },
           onSettled: () => {

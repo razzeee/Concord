@@ -42,6 +42,8 @@ async function trackWork(
   collaborate?: "status" | "assign" | "link",
 ) {
   const reads: string[] = [];
+  const owner =
+    "@averylongpersonalhandle@engineering.payments.storefront.example.com";
   let detailUnavailable = count > 1;
   const workspaceId = "11111111-2222-4333-8444-555555555555";
   const base = `/api/workspaces/${workspaceId}`;
@@ -92,7 +94,10 @@ async function trackWork(
               ...(linked && { unlink: linkId }),
             });
             linked = !linked;
-            return route.fulfill({ json: { linkId, deliveryPending: false } });
+            uncertain = linked;
+            return route.fulfill({
+              json: { linkId, deliveryPending: uncertain },
+            });
           }
           return route.fulfill({
             json: [
@@ -254,7 +259,7 @@ async function trackWork(
           path,
           type: "story",
           status: "approved",
-          owners: ["Product team"],
+          owners: [collaborate === "link" ? owner : "Product team"],
           capabilities: ["product"],
           properties: { delivery },
           authoritative: true,
@@ -354,6 +359,14 @@ async function trackWork(
     exact: true,
   });
   if (collaborate === "link") {
+    const badge = page
+      .locator('[data-slot="badge"]')
+      .filter({ hasText: owner })
+      .last();
+    await expect(badge).toBeVisible();
+    expect(
+      await badge.evaluate((node) => node.scrollHeight - node.clientHeight),
+    ).toBeLessThanOrEqual(1);
     const link = page.getByRole("button", { name: "Link pull request" });
     const region = page.getByRole("region", {
       name: "Implementation requests",
@@ -379,6 +392,17 @@ async function trackWork(
       name: "Unlink atlas/storefront #42",
     });
     await expect(unlink).toBeVisible();
+    await expect(
+      page
+        .getByText(
+          "Request linked. Use Retry in Delivery to verify its status.",
+        )
+        .first(),
+    ).toBeVisible();
+    const retry = page.getByRole("button", { name: "Retry", exact: true });
+    await expect(status).toBeDisabled();
+    await retry.click();
+    await expect(status).toBeEnabled();
     await expect(
       reader.getByRole("button", { name: "Link pull request" }),
     ).toHaveCount(0);
