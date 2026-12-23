@@ -9840,7 +9840,11 @@ export function registerPlatformExtensionRoutes(
       return { ...receipt, receiptId: event!.id };
     });
 
-    if (matchingThread && matchingThread.status !== "merged") {
+    if (
+      strategy !== "host" &&
+      matchingThread &&
+      matchingThread.status !== "merged"
+    ) {
       await closeInteractiveSession(matchingThread.id);
       await removeSessionWorktree(
         ctx.workspaceId,

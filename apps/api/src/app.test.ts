@@ -14612,6 +14612,44 @@ Merged in 2024. Tracker: completed.
     60000,
   );
 
+  test("an external merge preserves unpublished Workbench files", async () => {
+    const { workspaceId, adminId, path, pr, send, created } =
+      await linkedReviewFixture("github");
+    const worktreePath = await mkdtemp(join(tmpdir(), "implementation-"));
+    onTestFinished(() => rm(worktreePath, { recursive: true, force: true }));
+    const file = join(worktreePath, "unpublished.txt");
+    await writeFile(file, "local edit");
+    const [profile] = await database.db
+      .insert(workspaceAgentProfiles)
+      .values({
+        workspaceId,
+        createdByUserId: adminId,
+        scope: "workspace_bot",
+        name: "Implementation",
+        provider: "fixture",
+        model: "fixture",
+      })
+      .returning();
+    await database.db.insert(interactiveThreads).values({
+      workspaceId,
+      createdByUserId: adminId,
+      agentProfileId: profile!.id,
+      title: "Implementation",
+      branch: "topic",
+      storyPath: path,
+      storyRevision: pinnedRevision,
+      storagePath: "unused",
+      worktreePath,
+      pullRequestNumber: pr.number,
+      pullRequestUrl: pr.url,
+    });
+    pr.merged = true;
+    pr.merge_commit_sha = "b".repeat(40);
+    pr.merged_at = new Date(Date.parse(created) + 2000).toISOString();
+    await send("closed", 2);
+    expect(await readFile(file, "utf8")).toBe("local edit");
+  }, 60000);
+
   test("a verified merge proposes Done once on a protected context branch", async () => {
     const { workspaceId, read, pr, send, created, mock } =
       await linkedReviewFixture("github");
