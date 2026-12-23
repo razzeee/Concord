@@ -7451,10 +7451,17 @@ export function registerPlatformExtensionRoutes(
       .where(and(eq(users.id, link.userId), isNull(users.deactivatedAt)));
     if (!user) return;
     const ctx = { workspaceId, user, access };
+    const retry = new ExtensionHttpError(
+      503,
+      "delivery_unavailable",
+      "Retry the delivery update.",
+    );
     if (pullRequest.merged) {
       const current = await forgeProviderFor(connection, options.encryptionKey)
         .getPullRequest(repository.fullName, pullRequest.number)
-        .catch(() => null);
+        .catch(() => {
+          throw retry;
+        });
       if (
         !current?.merged ||
         current.number !== pullRequest.number ||
@@ -7466,10 +7473,24 @@ export function registerPlatformExtensionRoutes(
         await applyStoryReview(ctx, reply, repository, link.path, event);
         return;
       }
-      await recordMerge(ctx, reply, repository, current, "host");
+      const receipt = await recordMerge(
+        ctx,
+        reply,
+        repository,
+        current,
+        "host",
+      );
+      if (receipt.storyOutcome === "write_failed") throw retry;
       return;
     }
-    await applyStoryReview(ctx, reply, repository, link.path, event);
+    const outcome = await applyStoryReview(
+      ctx,
+      reply,
+      repository,
+      link.path,
+      event,
+    );
+    if (outcome === "write_failed") throw retry;
   }
 
   async function applyStoryReview(
@@ -7494,7 +7515,7 @@ export function registerPlatformExtensionRoutes(
       row.repo.status !== "current" ||
       row.repo.pendingUrl
     )
-      return row?.mode === "forge_review" ? "requires_review" : "unchanged";
+      return "write_failed";
     const [story] = await db
       .select()
       .from(indexedContextArtifacts)
@@ -7551,7 +7572,7 @@ export function registerPlatformExtensionRoutes(
     const storyId = story.stableId;
     const publish = async (
       target: "in-review" | "in-progress" | "done",
-      action: string,
+      action: GitForgePullRequestEvent["action"] | "merged",
       sourceTimestamp: string,
       actor: string,
     ): Promise<MergeReceipt["storyOutcome"]> => {
@@ -7678,6 +7699,7 @@ export function registerPlatformExtensionRoutes(
       }
       return outcome;
     }
+    if (!current && evidence.incomplete) return "write_failed";
     if ("receipt" in event || !current || current.state === "merged")
       return "unchanged";
     const { sourceTimestamp, action } = event;
@@ -7762,7 +7784,11 @@ export function registerPlatformExtensionRoutes(
     const target =
       evidence.status === "in-review" ? "in-review" : "in-progress";
     if (!uncertain && transition === "apply" && target !== before.status) {
-      await publish(target, action, sourceTimestamp, "Linked review");
+      if (
+        (await publish(target, action, sourceTimestamp, "Linked review")) ===
+        "write_failed"
+      )
+        return "write_failed";
     }
     await db.insert(auditEvents).values({
       workspaceId,

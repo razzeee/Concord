@@ -14296,7 +14296,13 @@ Merged in 2024. Tracker: completed.
     onTestFinished(() => {
       mock.mockRestore();
     });
-    async function send(action: string, seconds: number, request = pr) {
+    async function send(
+      action: string,
+      seconds: number,
+      request = pr,
+      deliveryId = crypto.randomUUID(),
+      expected = 202,
+    ) {
       request.state =
         action === "closed"
           ? request.merged && provider === "gitlab"
@@ -14346,18 +14352,18 @@ Merged in 2024. Tracker: completed.
             ? {
                 "x-gitlab-event": "Merge Request Hook",
                 "x-gitlab-token": "secret",
-                "x-gitlab-event-uuid": crypto.randomUUID(),
+                "x-gitlab-event-uuid": deliveryId,
               }
             : {
                 [`x-${provider}-event`]: "pull_request",
-                [`x-${provider}-delivery`]: crypto.randomUUID(),
+                [`x-${provider}-delivery`]: deliveryId,
                 ...(provider === "github"
                   ? { "x-hub-signature-256": `sha256=${signature}` }
                   : { "x-forgejo-signature": signature }),
               }),
         },
       });
-      expect(response.statusCode, response.body).toBe(202);
+      expect(response.statusCode, response.body).toBe(expected);
     }
     async function accepted(status: string) {
       expect(repositoryFiles[0]!.content).toContain(`status: ${status}`);
@@ -14611,6 +14617,21 @@ Merged in 2024. Tracker: completed.
     },
     60000,
   );
+
+  test("retrying the same review delivery after a failed push applies it once", async () => {
+    const { send, pr, accepted, writes } = await linkedReviewFixture("github");
+    const id = crypto.randomUUID();
+    const publish = publishStory;
+    publishStory = async () => {
+      throw new Error("offline");
+    };
+    await send("closed", 3, pr, id, 503);
+    publishStory = publish;
+    await send("closed", 3, pr, id);
+    await send("closed", 3, pr, id);
+    await accepted("in-progress");
+    expect(writes()).toBe(3);
+  }, 60000);
 
   test("an external merge preserves unpublished Workbench files", async () => {
     const { workspaceId, adminId, path, pr, send, created } =

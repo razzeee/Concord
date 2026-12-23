@@ -3331,7 +3331,14 @@ export async function createApp(options: AppOptions) {
         );
       }
       const eventKind = webhookAdapter.classifyEvent(event, request.body);
-      const received = await db.transaction(async (tx) => {
+      const checksum = createHash("sha256").update(rawBody).digest("hex");
+      let review;
+      try {
+        review = webhookAdapter.implementationEvent(event, request.body);
+      } catch {
+        review = null;
+      }
+      await db.transaction(async (tx) => {
         const [delivery] = await tx
           .insert(gitForgeWebhookDeliveries)
           .values({
@@ -3340,7 +3347,8 @@ export async function createApp(options: AppOptions) {
             event,
             eventKind,
             rawBody: rawBody.toString("utf8"),
-            checksum: createHash("sha256").update(rawBody).digest("hex"),
+            checksum,
+            linkedReviewPending: !!review,
           })
           .onConflictDoNothing({
             target: [
@@ -3354,17 +3362,25 @@ export async function createApp(options: AppOptions) {
           queue: "git-forge-webhook",
           payload: { connectionId: connection.id, deliveryId },
         });
-        return delivery;
       });
-      if (received) {
-        let review;
-        try {
-          review = webhookAdapter.implementationEvent(event, request.body);
-        } catch {
-          review = null;
-        }
-        if (review)
+      if (review) {
+        await db.transaction(async (tx) => {
+          const [claimed] = await tx
+            .update(gitForgeWebhookDeliveries)
+            .set({ linkedReviewPending: false })
+            .where(
+              and(
+                eq(gitForgeWebhookDeliveries.connectionId, connection.id),
+                eq(gitForgeWebhookDeliveries.deliveryId, deliveryId),
+                eq(gitForgeWebhookDeliveries.checksum, checksum),
+                eq(gitForgeWebhookDeliveries.event, event),
+                eq(gitForgeWebhookDeliveries.linkedReviewPending, true),
+              ),
+            )
+            .returning({ id: gitForgeWebhookDeliveries.id });
+          if (!claimed) return;
           await platformExtensions.applyLinkedReview(connection, review, reply);
+        });
       }
       return reply.code(202).send({ accepted: true });
     });
