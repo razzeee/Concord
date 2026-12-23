@@ -586,6 +586,7 @@ export type PlatformExtensionOptions = {
   ) => Promise<typeof analysisSessionSources.$inferInsert>;
   commandArtifacts?: CommandArtifactStore | undefined;
   browserRunnerReady?: () => Promise<boolean>;
+  executionOff?: boolean;
   privateRunnerReady?: () => Promise<boolean>;
   internalToken?: string;
 };
@@ -1010,7 +1011,7 @@ export function registerPlatformExtensionRoutes(
   db: Database,
   options: PlatformExtensionOptions,
 ) {
-  startWorkbenchSearchIndex(app, db);
+  if (!options.executionOff) startWorkbenchSearchIndex(app, db);
   const signals = workbenchSignals({
     db,
     resolveInteractiveContext,
@@ -8767,6 +8768,12 @@ export function registerPlatformExtensionRoutes(
     thread: typeof interactiveThreads.$inferSelect,
     purpose?: "abort" | { replacementId: string; model: string | null },
   ) {
+    if (options.executionOff)
+      throw new ExtensionHttpError(
+        403,
+        "execution_disabled",
+        "The operator has disabled AI and command execution.",
+      );
     await requireSessionJournal(thread);
     thread = await reconcileAcceptedMessageModels(thread, "opening");
     if (purpose && purpose !== "abort") {
@@ -18974,6 +18981,7 @@ export function registerPlatformExtensionRoutes(
     recoveryTimers.clear();
   });
   app.addHook("onListen", async () => {
+    if (options.executionOff) return;
     let cursor: string | undefined;
     await retryRecovery(async () => {
       while (!stopping) {

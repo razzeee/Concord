@@ -76,7 +76,9 @@ import {
   documentSuggestions as suggestions,
   publicStoryVisible,
 } from "@werkli/database";
-import rateLimit from "@fastify/rate-limit";
+import rateLimit, { normalizeIP } from "@fastify/rate-limit";
+import { rateLimitAddress } from "./rate-limit.js";
+import { registerHostPolicy } from "./host-policy.js";
 import cookie from "@fastify/cookie";
 import {
   createWorkspace,
@@ -464,6 +466,7 @@ export type AppOptions = {
   oidc?: OidcOptions | undefined;
   githubSignIn?: GithubSignIn | undefined;
   rateLimitEnabled?: boolean;
+  rateLimitProxies?: string | undefined;
   databaseUrl: string;
   runnerVerificationToken?: string | undefined;
   workbenchNotificationToken?: string;
@@ -589,6 +592,7 @@ async function authorizeWorkspace(
 }
 
 export async function createApp(options: AppOptions) {
+  const clientAddress = rateLimitAddress(options.rateLimitProxies);
   const { db, pool } = createDatabase(options.databaseUrl);
   const publicApiUrl = (options.publicApiUrl ?? options.webOrigin).replace(
     /\/+$/,
@@ -690,15 +694,22 @@ export async function createApp(options: AppOptions) {
                   db,
                   request.cookies[sessionCookieName],
                 );
-                return user ? `user:${user.id}` : `ip:${request.ip}`;
+                return user
+                  ? `user:${user.id}`
+                  : `ip:${clientAddress(request)}`;
               },
             },
           };
         }
       });
-      await app.register(rateLimit, { max: 600, timeWindow: "1 minute" });
+      await app.register(rateLimit, {
+        max: 600,
+        timeWindow: "1 minute",
+        keyGenerator: (request) => normalizeIP(clientAddress(request)),
+      });
     }
     await app.register(cors, { origin: options.webOrigin, credentials: true });
+    const { disabled: executionOff, storage } = registerHostPolicy(app);
     await registerApiDocumentation(app);
     const gitForgeProviderFactory =
       options.gitForgeProviderFactory ?? createGitForgeProvider;
@@ -770,6 +781,7 @@ export async function createApp(options: AppOptions) {
       app,
       db,
       omitUndefined({
+        executionOff,
         encryptionKey: options.repositoryEncryptionKey,
         webOrigin: options.webOrigin,
         pinnedAnalysisSource,
@@ -3174,6 +3186,7 @@ export async function createApp(options: AppOptions) {
         app.log.info({
           signal: "readiness",
           status: "ok",
+          ...(storage && { storagePressure: await storage() }),
           pendingDispatch,
           durationMs: performance.now() - start,
         });
@@ -3332,7 +3345,7 @@ export async function createApp(options: AppOptions) {
     registerGithubSignIn(app, db, options, signIn, activeOidcIssuer);
     app.post("/api/auth/login", async (request, reply) => {
       const input = loginSchema.parse(request.body);
-      const attemptKey = `${request.ip}:${input.email.toLowerCase()}`;
+      const attemptKey = `${clientAddress(request)}:${input.email.toLowerCase()}`;
       const [attempt] = await db
         .select()
         .from(loginAttempts)
@@ -3529,7 +3542,9 @@ export async function createApp(options: AppOptions) {
       });
     });
 
-    const disconnectRunner = registerRunnerSockets(app, db);
+    const disconnectRunner = executionOff
+      ? undefined
+      : registerRunnerSockets(app, db);
     const choicesPath = "/api/workspaces/:workspaceId/personal-runners";
     app.post("/api/runner-devices/worktrees/finish", async (request, reply) => {
       const body = finishRunnerWorktreeSchema.parse(request.body);
@@ -3680,7 +3695,7 @@ export async function createApp(options: AppOptions) {
         const id = idSchema.parse(request.params.runnerId);
         if (!(await revokeRunner(db, user.id, request.id, id)))
           throw new HttpError(404, "runner_not_found", "Runner not found");
-        disconnectRunner(id);
+        disconnectRunner?.(id);
         return reply.code(204).send();
       },
     );
@@ -3690,7 +3705,7 @@ export async function createApp(options: AppOptions) {
       if (!lease)
         throw new HttpError(403, "runner_denied", "Device connection denied");
       if (lease.state === "connected" && !pulse.connectionId)
-        disconnectRunner(pulse.id);
+        disconnectRunner?.(pulse.id);
       return lease;
     });
     app.post("/api/runner-devices/pair", async (request, reply) => {
@@ -9765,6 +9780,12 @@ export async function createApp(options: AppOptions) {
           "start",
           workbenchGapScope(request),
         );
+        if (executionOff && selection.includeIdeas)
+          throw new HttpError(
+            403,
+            "execution_disabled",
+            "Run the scan without AI suggestions.",
+          );
         const scan = await db.transaction((tx) =>
           enqueueGapScan(tx, {
             workspaceId,

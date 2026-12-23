@@ -1,4 +1,5 @@
 import { omitUndefined } from "@werkli/contracts";
+import { executionDisabled } from "@werkli/commands/host-policy";
 import type {
   Job,
   PgBoss,
@@ -8,12 +9,20 @@ import type {
 import { reportException } from "@werkli/reporting/node";
 
 export const cleanupQueues = ["command-cancel", "command-source-reconcile"];
+export const executionQueues = [
+  "analysis-session",
+  "analysis-command-resume",
+  "command-execute",
+  "schedule-sweep",
+  "workbench-watch-sweep",
+];
 
 export function work<T>(
   boss: PgBoss,
   queue: string,
   handler: WorkHandler<T, void>,
 ) {
+  if (executionDisabled() && executionQueues.includes(queue)) return;
   return boss.work<T>(queue, withJobReporting(boss, queue, handler));
 }
 
@@ -22,6 +31,7 @@ export function workWithMetadata<T>(
   queue: string,
   handler: WorkWithMetadataHandler<T, void>,
 ) {
+  if (executionDisabled() && executionQueues.includes(queue)) return;
   return boss.work(
     queue,
     { includeMetadata: true },

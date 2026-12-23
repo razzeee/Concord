@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { createRunnerApp } from "./app.js";
 
@@ -56,6 +56,42 @@ describe("repository runner", () => {
         await rm(testRoot, { recursive: true, force: true });
       }
     };
+  });
+
+  test("execution off keeps Git available without command or preview routes", async () => {
+    const fixture = await fixtureRepository();
+    vi.stubEnv("WERKLI_EXECUTION_MODE", "off");
+    try {
+      app = await createRunnerApp({
+        token,
+        checkoutRoot: testRoot,
+        allowLocalRepositories: true,
+        logger: false,
+      });
+      const headers = { authorization: `Bearer ${token}` };
+      expect(
+        (await app.inject({ url: "/capabilities", headers })).json(),
+      ).toMatchObject({ execution: false, workbenchExecution: false });
+      for (const url of [
+        "/commands/workbench-executions",
+        "/commands/executions",
+        "/preview",
+      ]) {
+        expect(
+          (await app.inject({ method: "POST", url, headers, payload: {} }))
+            .statusCode,
+        ).toBe(404);
+      }
+      const resolved = await app.inject({
+        method: "POST",
+        url: "/repositories/resolve",
+        headers,
+        payload: { url: fixture.directory, ref: "main" },
+      });
+      expect(resolved.json()).toMatchObject({ revision: fixture.revision });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   test("resolves a local repository and checks out the recorded revision after its branch advances", async () => {

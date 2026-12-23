@@ -1,4 +1,5 @@
 import { generateModelText } from "@werkli/agents/pi-durable";
+import { executionDisabled } from "@werkli/commands/host-policy";
 import { productIdeaResponseSchema } from "@werkli/contracts";
 import {
   type createDatabase,
@@ -16,6 +17,7 @@ export async function suggestProductIdeas(
   selected: (typeof indexedContextArtifacts.$inferSelect)[],
   encryptionKey?: string,
 ) {
+  if (executionDisabled()) return null;
   try {
     const profile = (
       await loadEnabledAgentProfiles(

@@ -1,0 +1,20 @@
+services:
+  api:
+    environment:
+      WERKLI_EXECUTION_MODE: "off"
+      WERKLI_REGISTRATION_MODE: closed
+      WERKLI_CREATION_POLICY: administrators
+      WERKLI_FEDERATION: "off"
+      WERKLI_STORAGE_WARNINGS: "true"
+      WERKLI_RATE_LIMIT_PROXIES: ${WERKLI_RATE_LIMIT_PROXIES:?Verify the web and ingress IP addresses first}
+      WERKLI_STORAGE_RESERVE_BYTES: ${WERKLI_STORAGE_RESERVE_BYTES:?Set the backup and growth reserve}
+      COOKIE_SECURE: "true"
+  worker:
+    environment:
+      WERKLI_EXECUTION_MODE: "off"
+      WERKLI_FEDERATION: "off"
+      WERKLI_FAIR_DISPATCH: "true"
+      WERKLI_STORAGE_RESERVE_BYTES: ${WERKLI_STORAGE_RESERVE_BYTES:?Set the backup and growth reserve}
+  runner:
+    environment:
+      WERKLI_EXECUTION_MODE: "off"
