@@ -181,7 +181,10 @@ integration("walking-skeleton API", () => {
 
   beforeAll(async () => {
     await migrateDatabase(databaseUrl!);
-    app = await createApp({
+    app = await startApi();
+  });
+  function startApi() {
+    return createApp({
       databaseUrl: databaseUrl!,
       runnerVerificationToken: "verification-test-token-123456789012345",
       webOrigin: origin,
@@ -239,7 +242,7 @@ integration("walking-skeleton API", () => {
       }),
       logger: false,
     });
-  });
+  }
 
   beforeEach(async () => {
     head = pinnedRevision;
@@ -14550,7 +14553,7 @@ Merged in 2024. Tracker: completed.
     expect(result.statusCode, result.body).toBe(200);
   }, 60000);
 
-  test.each(["close", "retry"])(
+  test.each(["close", "retry", "draft"])(
     "a partial merge waits for the other request: %s",
     async (action) => {
       const {
@@ -14568,6 +14571,7 @@ Merged in 2024. Tracker: completed.
       } = await linkedReviewFixture("github");
       const other = {
         ...pr,
+        draft: action === "draft",
         number: 4,
         id: 44,
         html_url: pr.html_url.replace("/3", "/4"),
@@ -14612,7 +14616,18 @@ Merged in 2024. Tracker: completed.
         expect(response.statusCode, response.body).toBe(200);
         return response.json();
       }
-      expect(await record()).toMatchObject({
+      const partial = await record();
+      if (action === "draft") {
+        expect(partial.storyOutcome).toBe("updated");
+        expect(repositoryFiles[0]!.content).toContain("status: in-progress");
+        await index(head, "", true);
+        expect((await read()).delivery.status).toBe("in-progress");
+        other.state = "closed";
+        await send("closed", 65, other);
+        expect(repositoryFiles[0]!.content).toContain("status: done");
+        return;
+      }
+      expect(partial).toMatchObject({
         merged: true,
         storyOutcome: "unchanged",
       });
@@ -14653,6 +14668,74 @@ Merged in 2024. Tracker: completed.
       expect(
         mock.mock.calls.some(([input]) => String(input).endsWith("/merge")),
       ).toBe(false);
+    },
+    60000,
+  );
+
+  test.each(["lag", "list lag", "permission", "lease", "write", "restart"])(
+    "a signed merge recovers without redelivery after %s",
+    async (problem) => {
+      const { pr, send, created, adminId, workspaceId, mock, read, writes } =
+        await linkedReviewFixture("github");
+      const id = crypto.randomUUID();
+      pr.merged = true;
+      pr.merge_commit_sha = "b".repeat(40);
+      pr.merged_at = new Date(Date.parse(created) + 2000).toISOString();
+      const publish = publishStory;
+      if (problem === "lag")
+        mock.mockResolvedValueOnce(Response.json({ ...pr, merged: false }));
+      if (problem === "list lag")
+        mock
+          .mockImplementationOnce(async () => Response.json(pr))
+          .mockImplementationOnce(async () =>
+            Response.json([{ ...pr, merged: false, state: "open" }]),
+          );
+      if (problem === "write" || problem === "restart")
+        publishStory = async () => {
+          throw new Error("offline");
+        };
+      if (problem === "permission")
+        await database.db
+          .update(users)
+          .set({ deactivatedAt: new Date() })
+          .where(eq(users.id, adminId));
+      if (problem === "lease")
+        await database.db.execute(
+          sql`insert into linked_review_leases values (${"merge:" + workspaceId},gen_random_uuid(),now()+interval '10 minutes')`,
+        );
+      await send("closed", 2, pr, id, 503);
+      expect(writes()).toBe(2);
+      if (problem === "restart") {
+        await app.close();
+        app = await startApi();
+        await app.ready();
+      }
+      publishStory = publish;
+      if (problem === "permission") {
+        await database.db
+          .update(users)
+          .set({ deactivatedAt: null })
+          .where(eq(users.id, adminId));
+        expect((await read()).deliveryHistory[0].mergeOutcome).toBe(
+          "write-failed",
+        );
+      }
+      if (problem === "lease")
+        await database.db.execute(
+          sql`delete from linked_review_leases where operation=${"merge:" + workspaceId}`,
+        );
+      await vi.waitFor(
+        async () => {
+          const [delivery] = await database.db
+            .select()
+            .from(gitForgeWebhookDeliveries)
+            .where(eq(gitForgeWebhookDeliveries.deliveryId, id));
+          expect(delivery?.linkedReviewPending).toBe(false);
+        },
+        { timeout: 15000, interval: 250 },
+      );
+      expect(writes()).toBe(3);
+      expect(repositoryFiles[0]!.content).toContain("status: done");
     },
     60000,
   );
@@ -14767,7 +14850,10 @@ Merged in 2024. Tracker: completed.
       .update(interactiveThreads)
       .set({ pullRequestNumber: pr.number, pullRequestUrl: pr.url })
       .where(eq(interactiveThreads.id, thread!.id));
-    await send("ready_for_review", 3, pr, early);
+    await vi.waitFor(
+      () => expect(repositoryFiles[0]!.content).toContain("status: in-review"),
+      { timeout: 15000, interval: 250 },
+    );
     await accepted("in-review");
     pr.merged = true;
     pr.merge_commit_sha = "b".repeat(40);
@@ -14842,7 +14928,10 @@ Merged in 2024. Tracker: completed.
       .update(repositoryConnections)
       .set({ currentRevision: head })
       .where(context);
-    await send("closed", 2, pr, id);
+    await vi.waitFor(() => expect(submissions).toBe(1), {
+      timeout: 15000,
+      interval: 250,
+    });
     await send("closed", 2);
     await send("closed", 2);
     expect(await read()).toMatchObject({

@@ -3266,6 +3266,125 @@ export async function createApp(options: AppOptions) {
       }
     });
 
+    const receipts = gitForgeWebhookDeliveries;
+    async function processReview(
+      connectionId: string,
+      deliveryId: string,
+      signature?: { event: string; checksum: string; requestId: string },
+    ) {
+      const operation = `delivery:${connectionId}:${deliveryId}`;
+      await withReviewLease(
+        db,
+        operation,
+        async (owner) => {
+          const [claimed] = await db
+            .select({ connection: gitForgeConnections, receipt: receipts })
+            .from(receipts)
+            .innerJoin(
+              gitForgeConnections,
+              eq(gitForgeConnections.id, receipts.connectionId),
+            )
+            .where(
+              and(
+                eq(receipts.connectionId, connectionId),
+                eq(receipts.deliveryId, deliveryId),
+                eq(receipts.linkedReviewPending, true),
+                workspaceAvailable(gitForgeConnections.workspaceId),
+                signature
+                  ? and(
+                      eq(receipts.checksum, signature.checksum),
+                      eq(receipts.event, signature.event),
+                    )
+                  : sql`${receipts.linkedReviewRetryAt} <= now()`,
+              ),
+            );
+          if (!claimed) return;
+          const { connection, receipt } = claimed;
+          const owned = and(
+            eq(receipts.id, receipt.id),
+            sql`exists(select from linked_review_leases where operation=${operation} and owner=${owner})`,
+          );
+          try {
+            if (
+              createHash("sha256").update(receipt.rawBody).digest("hex") !==
+              receipt.checksum
+            )
+              throw new Error("Invalid webhook checksum");
+            const review = getGitForgeWebhookAdapter(
+              parseGitForgeType(connection.provider),
+            ).implementationEvent(receipt.event, JSON.parse(receipt.rawBody));
+            if (!review) throw new Error("Invalid review event");
+            await platformExtensions.applyLinkedReview(
+              connection,
+              review,
+              signature?.requestId ?? receipt.id,
+            );
+            await db
+              .update(receipts)
+              .set({ linkedReviewPending: false, linkedReviewRetryAt: null })
+              .where(owned);
+          } catch (error) {
+            const attempts = receipt.linkedReviewAttempts + 1;
+            await db
+              .update(receipts)
+              .set({
+                linkedReviewAttempts: attempts,
+                linkedReviewRetryAt:
+                  attempts >= 24
+                    ? null
+                    : sql`now()+${Math.min(300, 2 ** attempts)} * interval '1 second'`,
+              })
+              .where(owned);
+            throw error;
+          }
+        },
+        () => undefined,
+      );
+    }
+
+    async function recoverReviews() {
+      const due = await db
+        .select({
+          connectionId: receipts.connectionId,
+          deliveryId: receipts.deliveryId,
+        })
+        .from(receipts)
+        .innerJoin(
+          gitForgeConnections,
+          eq(gitForgeConnections.id, receipts.connectionId),
+        )
+        .where(
+          and(
+            eq(receipts.linkedReviewPending, true),
+            sql`${receipts.linkedReviewRetryAt} <= now()`,
+            workspaceAvailable(gitForgeConnections.workspaceId),
+            sql`not exists(select from linked_review_leases where operation='delivery:' || ${receipts.connectionId}::text || ':' || ${receipts.deliveryId} and expires_at>now())`,
+          ),
+        )
+        .orderBy(asc(receipts.linkedReviewRetryAt))
+        .limit(10);
+      for (const row of due)
+        await processReview(row.connectionId, row.deliveryId).catch(() =>
+          app.log.warn("Linked review update failed"),
+        );
+    }
+    let recovering: Promise<void> | undefined;
+    let timer: NodeJS.Timeout;
+    app.addHook("onReady", async () => {
+      timer = setInterval(() => {
+        recovering ??= recoverReviews()
+          .catch(() => app.log.warn("Could not load pending reviews"))
+          .finally(() => {
+            recovering = undefined;
+          });
+      }, 2000).unref();
+    });
+    app.addHook("onClose", async () => {
+      clearInterval(timer);
+      await recovering;
+      await pool.end();
+    });
+
     app.post("/api/webhooks/git-forge/:webhookId", async (request, reply) => {
       const { webhookId } = request.params as { webhookId: string };
       if (!idSchema.safeParse(webhookId).success)
@@ -3361,6 +3480,9 @@ export async function createApp(options: AppOptions) {
             rawBody: rawBody.toString("utf8"),
             checksum,
             linkedReviewPending: !!review,
+            linkedReviewRetryAt: review
+              ? sql`now()+interval '3 seconds'`
+              : null,
           })
           .onConflictDoNothing({
             target: [
@@ -3375,44 +3497,12 @@ export async function createApp(options: AppOptions) {
           payload: { connectionId: connection.id, deliveryId },
         });
       });
-      if (review) {
-        const operation = `delivery:${connection.id}:${deliveryId}`;
-        await withReviewLease(
-          db,
-          operation,
-          async (owner) => {
-            const [claimed] = await db
-              .select({ id: gitForgeWebhookDeliveries.id })
-              .from(gitForgeWebhookDeliveries)
-              .where(
-                and(
-                  eq(gitForgeWebhookDeliveries.connectionId, connection.id),
-                  eq(gitForgeWebhookDeliveries.deliveryId, deliveryId),
-                  eq(gitForgeWebhookDeliveries.checksum, checksum),
-                  eq(gitForgeWebhookDeliveries.event, event),
-                  eq(gitForgeWebhookDeliveries.linkedReviewPending, true),
-                ),
-              )
-              .limit(1);
-            if (!claimed) return;
-            await platformExtensions.applyLinkedReview(
-              connection,
-              review,
-              reply,
-            );
-            await db
-              .update(gitForgeWebhookDeliveries)
-              .set({ linkedReviewPending: false })
-              .where(
-                and(
-                  eq(gitForgeWebhookDeliveries.id, claimed.id),
-                  sql`exists(select from linked_review_leases where operation=${operation} and owner=${owner})`,
-                ),
-              );
-          },
-          () => undefined,
-        );
-      }
+      if (review)
+        await processReview(connection.id, deliveryId, {
+          event,
+          checksum,
+          requestId: request.id,
+        });
       return reply.code(202).send({ accepted: true });
     });
 
@@ -16915,7 +17005,6 @@ export async function createApp(options: AppOptions) {
       );
     });
 
-    app.addHook("onClose", async () => pool.end());
     if ("registrationMode" in options) {
       app.addHook("onReady", async () => {
         try {

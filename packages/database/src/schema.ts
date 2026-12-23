@@ -1758,6 +1758,12 @@ export const gitForgeWebhookDeliveries = pgTable(
     linkedReviewPending: boolean("linked_review_pending")
       .notNull()
       .default(false),
+    linkedReviewAttempts: integer("linked_review_attempts")
+      .notNull()
+      .default(0),
+    linkedReviewRetryAt: timestamp("linked_review_retry_at", {
+      withTimezone: true,
+    }).defaultNow(),
     rawBody: text("raw_body").notNull(),
     checksum: text("checksum").notNull(),
     repositoryId: text("repository_id"),
@@ -1778,6 +1784,9 @@ export const gitForgeWebhookDeliveries = pgTable(
       .defaultNow(),
   },
   (table) => [
+    index("linked_review_due")
+      .on(table.linkedReviewRetryAt)
+      .where(sql`${table.linkedReviewPending}`),
     uniqueIndex("git_forge_webhook_delivery_connection_delivery_unique").on(
       table.connectionId,
       table.deliveryId,
