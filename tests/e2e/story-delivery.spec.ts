@@ -24,7 +24,14 @@ test("filter 320 published Stories and update one within the request budget", as
   browser,
 }) => trackWork(page, browser, "direct", true, 320));
 
-for (const scheme of ["light", "dark"] as const)
+for (const scheme of ["light", "dark"] as const) {
+  test(`Product owners can retry signed reviews only in ${scheme}`, async ({
+    page,
+    browser,
+  }) => {
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+    await trackWork(page, browser, "direct", false, 1, "owner");
+  });
   test(`link and unlink an external implementation request in ${scheme}`, async ({
     page,
     browser,
@@ -32,6 +39,7 @@ for (const scheme of ["light", "dark"] as const)
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
     await trackWork(page, browser, "direct", false, 1, "link");
   });
+}
 
 async function trackWork(
   page: Page,
@@ -39,7 +47,7 @@ async function trackWork(
   mode: string,
   list = false,
   count = 1,
-  collaborate?: "status" | "assign" | "link",
+  collaborate?: "status" | "assign" | "link" | "owner",
 ) {
   const reads: string[] = [];
   const owner =
@@ -60,6 +68,7 @@ async function trackWork(
   let uncertain = mode === "direct" && !list && collaborate !== "link";
   const linkId = "a4f49631-41fe-462d-a551-999ed3e0f9f9";
   let linked = false;
+  let canRetry = collaborate !== "owner";
   let reviewedUndoUntil: string | undefined;
   let review:
     | { state: string; url: string; status: string; assignees: string[] }
@@ -281,13 +290,21 @@ async function trackWork(
               id: workspaceId,
               slug: "atlas",
               name: "Atlas",
-              roles: [editor || collaborate ? "engineer" : "viewer"],
+              roles: [
+                collaborate === "owner"
+                  ? "product_owner"
+                  : editor || collaborate
+                    ? "engineer"
+                    : "viewer",
+              ],
               actions:
-                editor && collaborate === "link"
-                  ? ["workspace.view", "engineering.use", "delivery.use"]
-                  : editor || (collaborate && collaborate !== "link")
-                    ? ["workspace.view", "engineering.use"]
-                    : ["workspace.view"],
+                collaborate === "owner"
+                  ? ["workspace.view", "product.use"]
+                  : editor && collaborate === "link"
+                    ? ["workspace.view", "engineering.use", "delivery.use"]
+                    : editor || (collaborate && collaborate !== "link")
+                      ? ["workspace.view", "engineering.use"]
+                      : ["workspace.view"],
               capabilities: ["core", "product", "delivery"],
               contextPublicationMode: mode,
             },
@@ -319,7 +336,7 @@ async function trackWork(
           },
           [`${base}/artifact`]: {
             artifact: story,
-            delivery: { ...delivery, scopeChanged, uncertain },
+            delivery: { ...delivery, scopeChanged, uncertain, canRetry },
             deliveryCleanup: cleanup,
             deliveryReview:
               review?.state === "rejected" ? { ...review, url: null } : review,
@@ -358,6 +375,20 @@ async function trackWork(
     name: "Delivery status",
     exact: true,
   });
+  if (collaborate === "owner") {
+    const notice = page
+      .getByRole("status")
+      .filter({ hasText: "Werkli could not verify" });
+    await expect(notice).toBeVisible();
+    const retry = notice.getByRole("button", { name: "Retry" });
+    await expect(retry).toHaveCount(0);
+    canRetry = true;
+    await page.reload();
+    await retry.click();
+    await expect(status).toBeEnabled();
+    await reader.close();
+    return;
+  }
   if (collaborate === "link") {
     const badge = page
       .locator('[data-slot="badge"]')

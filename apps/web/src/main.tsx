@@ -4642,7 +4642,8 @@ function StoryDelivery({
   editable: boolean;
   refresh: () => void;
 }) {
-  const { status, assignees, uncertain, scopeChanged } = detail.delivery!;
+  const { status, assignees, uncertain, scopeChanged, canRetry } =
+    detail.delivery!;
   const review = detail.deliveryReview;
   const cleanup = detail.deliveryCleanup;
   const { list, loadingMembers } = useWorkspaceMembersDirectory(workspaceId);
@@ -4880,23 +4881,25 @@ function StoryDelivery({
       ) : uncertain || (editable && stale) ? (
         <div role="status">
           Werkli could not verify the current delivery status.
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={retryReview.isPending}
-            onClick={() => {
-              if (
-                uncertain &&
-                editable &&
-                !stale &&
-                workspace.data?.capabilities.includes("delivery")
-              )
-                retryReview.mutate({ workspaceId, data: { path } });
-              else refresh();
-            }}
-          >
-            Retry
-          </Button>
+          {(stale || canRetry !== false) && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={retryReview.isPending}
+              onClick={() => {
+                if (
+                  uncertain &&
+                  editable &&
+                  !stale &&
+                  workspace.data?.capabilities.includes("delivery")
+                )
+                  retryReview.mutate({ workspaceId, data: { path } });
+                else refresh();
+              }}
+            >
+              Retry
+            </Button>
+          )}
         </div>
       ) : null}
       <div className="flex flex-col gap-2">
