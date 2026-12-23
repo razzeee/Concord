@@ -19,6 +19,7 @@ export {
 } from "./story.js";
 import {
   documentDirectories,
+  storyDeliverySchema,
   artifactRelationshipTypeSchema,
   artifactStatusSchema,
   artifactTypeSchema,
@@ -124,6 +125,28 @@ function frontMatter(content: string, errors: ArtifactValidationError[]) {
     return { properties: {} as Record<string, unknown>, markdown };
   }
   return { properties: value as Record<string, unknown>, markdown };
+}
+
+export function renderStoryDelivery(
+  content: string,
+  status: ReturnType<typeof storyDeliverySchema.parse>["status"],
+  starter?: string,
+) {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content);
+  if (!match) throw new Error("Missing Story front matter");
+  const document = parseDocument(match[1]!);
+  const fields = document.toJS();
+  if (document.errors.length || fields?.type !== "story")
+    throw new Error("Invalid Story front matter");
+  const assignees =
+    fields.delivery === undefined
+      ? []
+      : storyDeliverySchema.parse(fields.delivery).assignees;
+  if (starter && !assignees.includes(starter)) assignees.push(starter);
+  document.setIn(["delivery", "status"], status);
+  if (starter || fields.delivery === undefined)
+    document.setIn(["delivery", "assignees"], assignees);
+  return `---\n${document.toString({ lineWidth: 0 })}---\n${content.slice(match[0].length)}`;
 }
 
 export function renderContextArtifact(

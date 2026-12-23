@@ -210,6 +210,8 @@ import {
   commitShaSchema,
   storyMockupRequestSchema,
   bulkStoryEditSchema,
+  changeStoryDeliverySchema,
+  deliveryEventSchema,
   type ContextPublicationMode,
   workbenchStorySelectionSchema,
   storyDeliverySchema,
@@ -278,6 +280,7 @@ import {
   analysisSessions,
   applicationIndexRuns,
   auditEvents,
+  federationHandles,
   codeReviewFindings,
   codeReviews,
   commandExecutions,
@@ -491,6 +494,7 @@ import {
   recordStoryDelivery,
   storyCriterionPassages,
   parseContextSnapshot,
+  renderStoryDelivery,
   renderContextArtifact,
 } from "@werkli/context";
 import {
@@ -1565,6 +1569,19 @@ export function registerPlatformExtensionRoutes(
     return { catalog, publish, files, skillById };
   }
 
+  function deliveryAction(access: WorkspaceAccess) {
+    if (!access.capabilities.includes("product")) return;
+    return (["product.use", "engineering.use"] as const).find(
+      (action) =>
+        decideWorkspaceAction(
+          access.roles,
+          access.capabilities,
+          action,
+          access.archived,
+        ).outcome === "allow",
+    );
+  }
+
   async function publishContextBatch(
     ctx: WorkspaceActorContext,
     reply: FastifyReply,
@@ -1579,6 +1596,7 @@ export function registerPlatformExtensionRoutes(
       message,
       files,
       removeSkills,
+      delivery,
     }: {
       subject: "stories" | "skills";
       mode: ContextPublicationMode;
@@ -1589,6 +1607,10 @@ export function registerPlatformExtensionRoutes(
       message: string;
       files: { path: string; content: string }[];
       removeSkills?: string[];
+      delivery?: {
+        storyId: string;
+        event: Omit<ReturnType<typeof deliveryEventSchema.parse>, "at">;
+      };
     },
   ) {
     const publishBatch = options.skillPublisher;
@@ -1616,6 +1638,8 @@ export function registerPlatformExtensionRoutes(
     const operationId = crypto.randomUUID();
     const branch = `werkli/${subject}-${operationId}`;
     return db.transaction(async (tx) => {
+      let action: "workspace.setup" | "product.use" | "engineering.use" =
+        "workspace.setup";
       if (!skills) {
         const access = await loadWorkspaceAccess(
           tx,
@@ -1623,20 +1647,14 @@ export function registerPlatformExtensionRoutes(
           ctx.workspaceId,
           { forUpdate: true },
         );
-        if (
-          !access ||
-          decideWorkspaceAction(
-            access.roles,
-            access.capabilities,
-            "product.use",
-            access.archived,
-          ).outcome !== "allow"
-        )
+        const allowed = access && deliveryAction(access);
+        if (!allowed || (!delivery && allowed !== "product.use"))
           throw new ExtensionHttpError(
             403,
             "role_forbidden",
             "You cannot edit stories in this workspace.",
           );
+        action = allowed;
       }
       const [current] = await tx
         .select({ id: repositoryConnections.id })
@@ -1650,6 +1668,15 @@ export function registerPlatformExtensionRoutes(
             eq(repositoryConnections.id, repo.id),
             eq(repositoryConnections.sourceGeneration, repo.sourceGeneration),
             eq(repositoryConnections.generation, repo.generation),
+            delivery
+              ? and(
+                  eq(repositoryConnections.status, "current"),
+                  eq(
+                    repositoryConnections.currentRevision,
+                    repo.currentRevision!,
+                  ),
+                )
+              : undefined,
             isNull(repositoryConnections.pendingUrl),
             isNull(repositoryConnections.deletedAt),
             isNull(workspaces.archivedAt),
@@ -1705,7 +1732,36 @@ export function registerPlatformExtensionRoutes(
             skills ? "skill_repository_changed" : "stale_base",
             `The context repository changed. Reload the ${subject} and retry.`,
           );
-        throw error;
+        if (delivery) {
+          const observed = await options.skillResolver!({
+            url,
+            ref,
+            ...auth,
+          }).catch(() => null);
+          const snapshot =
+            observed && observed.revision !== revision
+              ? await options.repositorySnapshotReader!({
+                  url,
+                  revision: observed.revision,
+                  ...auth,
+                }).catch(() => null)
+              : null;
+          if (
+            !snapshot ||
+            snapshot.revision !== observed?.revision ||
+            !snapshot.files.some(
+              (file) =>
+                file.path === files[0]!.path &&
+                file.content === files[0]!.content,
+            )
+          )
+            throw new ExtensionHttpError(
+              snapshot ? 409 : 503,
+              "delivery_unconfirmed",
+              "Git did not confirm the change. Check the branch and retry.",
+            );
+          published = { revision: snapshot.revision };
+        } else throw error;
       }
       const pr = review
         ? await runForgeOp(
@@ -1765,8 +1821,24 @@ export function registerPlatformExtensionRoutes(
           published.revision,
           true,
           ctx.user.id,
-          skills ? "workspace.setup" : "product.use",
+          action,
         );
+        if (delivery)
+          await recordAudit(tx, {
+            workspaceId: ctx.workspaceId,
+            actorId: ctx.user.id,
+            action: "story.delivery",
+            targetType: "story",
+            targetId: delivery.storyId,
+            requestId: reply.request.id,
+            outcome: "succeeded",
+            metadata: {
+              ...delivery.event,
+              at: now.toISOString(),
+              revision: published.revision,
+              connectionId: repo.id,
+            },
+          });
       }
       await recordAudit(tx, {
         workspaceId: ctx.workspaceId,
@@ -5443,6 +5515,164 @@ export function registerPlatformExtensionRoutes(
   );
 
   app.post(
+    "/api/workspaces/:workspaceId/stories/delivery",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      if (!deliveryAction(ctx.access))
+        throw new ExtensionHttpError(
+          403,
+          "role_forbidden",
+          "You cannot change delivery in this workspace.",
+        );
+      const { path, baseRevision, action, confirmOpenWork } =
+        changeStoryDeliverySchema.parse(request.body);
+      const row = await contextRepository(ctx);
+      if (row?.mode !== "direct")
+        throw new ExtensionHttpError(
+          409,
+          "review_required",
+          "Delivery changes require review.",
+        );
+      const { repo } = row;
+      const { url } = repo;
+      const run = await retainedContextRun(
+        ctx.workspaceId,
+        baseRevision,
+        repo.id,
+      );
+      const unavailable = new ExtensionHttpError(
+        503,
+        "delivery_unavailable",
+        "Git is unavailable. Check the connection and retry.",
+      );
+      const conflict = new ExtensionHttpError(
+        409,
+        "delivery_conflict",
+        "The Story changed in Git. Refresh and check its delivery status.",
+      );
+      if (
+        !url ||
+        repo.pendingUrl ||
+        repo.status !== "current" ||
+        !repo.currentRevision ||
+        !options.skillResolver ||
+        !options.repositorySnapshotReader
+      )
+        throw unavailable;
+      if (!run || !path.startsWith("context/product/stories/")) throw conflict;
+      const [base] = await db
+        .select()
+        .from(indexedContextArtifacts)
+        .where(
+          and(
+            eq(indexedContextArtifacts.runId, run.id),
+            eq(indexedContextArtifacts.path, path),
+          ),
+        );
+      if (!base?.authoritative || base.type !== "story" || !base.stableId)
+        throw conflict;
+      const ref = repo.ref || repo.defaultBranch || "main";
+      const auth = repositoryAuth(repo);
+      const { revision } = await options
+        .skillResolver({ url, ref, ...auth })
+        .catch(() => {
+          throw unavailable;
+        });
+      const snapshot = await options
+        .repositorySnapshotReader({ url, revision, ...auth })
+        .catch(() => {
+          throw unavailable;
+        });
+      const source = snapshot.files.find((file) => file.path === path);
+      const story = parseContextSnapshot(
+        snapshot.files,
+        ctx.access.capabilities,
+      ).artifacts.find((item) => item.path === path);
+      if (
+        snapshot.revision !== revision ||
+        !source ||
+        !story?.authoritative ||
+        story.type !== "story" ||
+        story.id !== base.stableId
+      )
+        throw conflict;
+      const current = storyDeliverySchema.safeParse(
+        story.properties.delivery,
+      ).data;
+      const previous = storyDeliverySchema.safeParse(
+        base.properties.delivery,
+      ).data;
+      if (
+        current?.status !== previous?.status ||
+        (!current && story.properties.delivery !== undefined)
+      )
+        throw conflict;
+      const before =
+        current ??
+        (await storyDelivery(ctx.workspaceId, ctx.access, base, run));
+      if ("uncertain" in before && before.uncertain) throw conflict;
+      const status =
+        action === "start" || action === "reopen" ? "in-progress" : action;
+      if (action === "reopen" && before.status !== "done") throw conflict;
+      if (status === "done" && !confirmOpenWork) {
+        const evidence = await deliveryEvidence(
+          ctx.workspaceId,
+          ctx.access,
+          base,
+          run,
+        );
+        if (evidence.openWork || evidence.uncertain)
+          throw new ExtensionHttpError(
+            409,
+            "open_work",
+            "There may still be open work. Mark this Story as Done anyway?",
+          );
+      }
+      let starter: string | undefined;
+      if (action === "start") {
+        const [identity] = await db
+          .select()
+          .from(federationHandles)
+          .where(eq(federationHandles.userId, ctx.user.id));
+        if (!identity)
+          throw new ExtensionHttpError(
+            409,
+            "missing_handle",
+            "Set up your personal Handle before starting work.",
+          );
+        starter = `@${identity.handle}@${new URL(identity.origin).host}`;
+      }
+      const added =
+        starter && !before.assignees.includes(starter) ? [starter] : [];
+      if (before.status === status && !added.length && current)
+        return { revision, reviewUrl: null };
+      const content = renderStoryDelivery(source.content, status, starter);
+      return publishContextBatch(ctx, reply, repo, {
+        subject: "stories",
+        mode: "direct",
+        url,
+        ref,
+        auth,
+        revision,
+        message: `Set Story delivery to ${status}`,
+        files: [{ path, content }],
+        delivery: {
+          storyId: base.stableId,
+          event: {
+            cause: action,
+            actor: ctx.user.name,
+            from: before.status,
+            to: status,
+            added,
+            removed: [],
+          },
+        },
+      });
+    },
+  );
+
+  app.post(
     "/api/workspaces/:workspaceId/stories/bulk-edit",
     async (request, reply) => {
       const ctx = await requireWorkspaceMember(request, reply);
@@ -6437,17 +6667,33 @@ export function registerPlatformExtensionRoutes(
   async function storyDelivery(
     workspaceId: string,
     access: WorkspaceAccess,
-    { path, stableId, properties }: typeof indexedContextArtifacts.$inferSelect,
-    { revision, current: isCurrent }: typeof contextIndexRuns.$inferSelect,
+    story: typeof indexedContextArtifacts.$inferSelect,
+    run: typeof contextIndexRuns.$inferSelect,
   ) {
+    const { properties } = story;
     const delivery = storyDeliverySchema.safeParse(properties.delivery).data;
     if (delivery)
       return {
         status: delivery.status,
         assignees: await activeAssignees(db, workspaceId, delivery.assignees),
       };
-    if (!isCurrent || properties.delivery !== undefined)
-      return { status: "not-started", assignees: [], uncertain: true };
+    if (!run.current || properties.delivery !== undefined)
+      return { status: "not-started" as const, assignees: [], uncertain: true };
+    const { status, assignees, uncertain } = await deliveryEvidence(
+      workspaceId,
+      access,
+      story,
+      run,
+    );
+    return { status, assignees, uncertain };
+  }
+
+  async function deliveryEvidence(
+    workspaceId: string,
+    access: WorkspaceAccess,
+    { path, stableId }: typeof indexedContextArtifacts.$inferSelect,
+    { revision }: typeof contextIndexRuns.$inferSelect,
+  ) {
     const threads = await db
       .select({
         id: interactiveThreads.id,
@@ -6571,8 +6817,13 @@ export function registerPlatformExtensionRoutes(
       !uncertain &&
       active.every((thread) => mergedThreads.has(thread.id));
     return {
-      status: done ? "done" : started ? "in-progress" : "not-started",
-      assignees: [],
+      status: done
+        ? ("done" as const)
+        : started
+          ? ("in-progress" as const)
+          : ("not-started" as const),
+      openWork: open || active.some((thread) => !mergedThreads.has(thread.id)),
+      assignees: [] as string[],
       uncertain: uncertain || undefined,
     };
   }

@@ -233,6 +233,7 @@ import {
   applicationRepositoryPathSchema,
   artifactCollectionSchema,
   artifactDetailSchema,
+  deliveryEventSchema,
   artifactNeighborhoodSchema,
   artifactRelationshipTypeSchema,
   artifactSearchFiltersSchema,
@@ -10952,8 +10953,26 @@ export async function createApp(options: AppOptions) {
               context.run,
             )
           : undefined;
+      const history =
+        delivery && artifact.stableId && context.run.current
+          ? await db
+              .select({ metadata: auditEvents.metadata })
+              .from(auditEvents)
+              .where(
+                and(
+                  eq(auditEvents.workspaceId, workspaceId),
+                  eq(auditEvents.action, "story.delivery"),
+                  eq(auditEvents.targetId, artifact.stableId),
+                  sql`${auditEvents.metadata}->>'connectionId' = ${context.run.connectionId}`,
+                ),
+              )
+              .orderBy(desc(auditEvents.id))
+          : undefined;
       return artifactDetailSchema.parse({
         delivery,
+        deliveryHistory: history?.map((row) =>
+          deliveryEventSchema.parse(row.metadata),
+        ),
         historical: !context.run.current,
         connectionId: context.run.connectionId,
         ...context.metadata,

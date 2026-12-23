@@ -5,7 +5,10 @@ import { createServer } from "node:http";
 import sharp from "sharp";
 import { differs, oracleProperty, pass } from "@tanstack/oracles";
 import fc from "fast-check";
-import type { RepositorySnapshotReader } from "@werkli/git";
+import type {
+  RepositoryBatchPublisher,
+  RepositorySnapshotReader,
+} from "@werkli/git";
 import {
   afterAll,
   beforeAll,
@@ -31,7 +34,7 @@ import {
   deliverStoryRemoval,
 } from "@werkli/auth/federation";
 import { decideWorkspaceAction } from "@werkli/policy";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { and, asc, eq, sql, type SQL } from "drizzle-orm";
@@ -157,6 +160,8 @@ integration("walking-skeleton API", () => {
   };
   let repositoryFiles: { path: string; content: string }[] = [];
   let attachmentReader: RepositorySnapshotReader | undefined;
+  let head = pinnedRevision;
+  let publishStory: RepositoryBatchPublisher;
   let duringDraftPreview: (() => Promise<void>) | undefined;
   let forgejoAccount = { id: 42, username: "acceptance" };
   let forgejoRepositories: ForgejoRepository[] = [];
@@ -182,6 +187,11 @@ integration("walking-skeleton API", () => {
       rateLimitEnabled: false,
       cookieSecure: false,
       repositoryEncryptionKey: Buffer.alloc(32, 7).toString("base64"),
+      skillResolver: async () => ({
+        revision: head,
+        sourceTimestamp: new Date().toISOString(),
+      }),
+      skillPublisher: (input) => publishStory(input),
       repositorySnapshotReader: async (input) =>
         input.attachmentPaths && attachmentReader
           ? attachmentReader(input)
@@ -230,6 +240,10 @@ integration("walking-skeleton API", () => {
   });
 
   beforeEach(async () => {
+    head = pinnedRevision;
+    publishStory = async () => {
+      throw new Error("Unexpected publication");
+    };
     repositoryFiles = [];
     attachmentReader = undefined;
     duringDraftPreview = undefined;
@@ -13986,7 +14000,7 @@ integration("walking-skeleton API", () => {
     });
   });
 
-  test("Story details follow indexed delivery and resolve only current personal Handles", async () => {
+  async function deliveryFixture(status: "approved" | "archived" = "approved") {
     const headers = { origin, cookie: await signIn() };
     const workspaceId = (
       await app.inject({
@@ -14038,24 +14052,33 @@ integration("walking-skeleton API", () => {
       })
       .returning();
     const connectionId = context!.id;
-    async function index(revision: string, frontmatter: string) {
-      await database.db
-        .update(repositoryConnections)
-        .set({ currentRevision: revision })
-        .where(eq(repositoryConnections.id, connectionId));
-      await database.db.insert(repositoryRevisions).values({
-        connectionId,
-        revision,
-        operationId: crypto.randomUUID(),
-        url,
-        ref: "main",
-        sourceTimestamp: new Date(),
-      });
-      const content = `---
+    async function index(
+      revision: string,
+      frontmatter: string,
+      accepted = false,
+    ) {
+      head = revision;
+      if (!accepted) {
+        await database.db
+          .update(repositoryConnections)
+          .set({ currentRevision: revision })
+          .where(eq(repositoryConnections.id, connectionId));
+        await database.db.insert(repositoryRevisions).values({
+          connectionId,
+          revision,
+          operationId: crypto.randomUUID(),
+          url,
+          ref: "main",
+          sourceTimestamp: new Date(),
+        });
+        repositoryFiles = [
+          {
+            path,
+            content: `---
 id: internal-0
 type: story
 title: Checkout
-status: archived
+status: ${status}
 owners: [Product]
 capabilities: [product]
 ${frontmatter}
@@ -14068,7 +14091,23 @@ Checkout
 
 ## Delivery
 Merged in 2024. Tracker: completed.
-`;
+`,
+          },
+        ];
+      }
+      const [queued] = await database.db
+        .select()
+        .from(jobOutbox)
+        .where(
+          and(
+            eq(jobOutbox.queue, "context-reindex"),
+            sql`${jobOutbox.payload}->>'revision' = ${revision}`,
+          ),
+        );
+      if (accepted)
+        expect(queued?.payload).toMatchObject({
+          requestedByUserId: expect.any(String),
+        });
       execFileSync(
         process.execPath,
         [
@@ -14085,19 +14124,230 @@ Merged in 2024. Tracker: completed.
       await pool.end();
     `,
           JSON.stringify({
-            job: {
+            job: queued?.payload ?? {
               workspaceId,
               connectionId,
               generation: context!.generation,
               revision,
               operationId: crypto.randomUUID(),
             },
-            files: [{ path, content }],
+            files: repositoryFiles,
           }),
         ],
         { cwd: new URL("../../worker/", import.meta.url), timeout: 15000 },
       );
     }
+    return {
+      read,
+      index,
+      headers,
+      workspaceId,
+      path,
+      base,
+      delivery,
+      adminId: admin!.id,
+    };
+  }
+
+  test("Story delivery starts outside Workbench and survives a second session", async () => {
+    const { index, headers, path, base, read } = await deliveryFixture();
+    await index(
+      pinnedRevision,
+      `delivery: {status: not-started, assignees: ["@lin@remote.example"]}`,
+    );
+    const second = { origin, cookie: await signIn() };
+    const root = await mkdtemp(join(tmpdir(), "delivery-"));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+    git("init", "-q", "-b", "main");
+    await mkdir(join(root, "context/product/stories"), { recursive: true });
+    repositoryFiles[0]!.content += "\nIndependent Git edit\n";
+    await writeFile(join(root, path), repositoryFiles[0]!.content);
+    git("add", path);
+    git(
+      "-c",
+      "user.name=Ada",
+      "-c",
+      "user.email=ada@example.com",
+      "commit",
+      "-qm",
+      "External edit",
+    );
+    git("clone", "-q", "--bare", ".", "origin.git");
+    head = git("rev-parse", "HEAD");
+    const original = head;
+    publishStory = async (input) => {
+      const result = execFileSync(
+        process.execPath,
+        [
+          "--import",
+          "tsx",
+          "--input-type=module",
+          "-e",
+          `
+        import {publishContextBatch} from "./src/import.ts";
+        const [root,input]=JSON.parse(process.argv[1]);
+        console.log(JSON.stringify(await publishContextBatch(root,input,true)));
+      `,
+          JSON.stringify([root, { ...input, url: join(root, "origin.git") }]),
+        ],
+        { cwd: new URL("../../runner/", import.meta.url), encoding: "utf8" },
+      );
+      head = git("--git-dir=origin.git", "rev-parse", "main");
+      repositoryFiles = [
+        {
+          path,
+          content: git("--git-dir=origin.git", "show", `main:${path}`) + "\n",
+        },
+      ];
+      return JSON.parse(result);
+    };
+    const change = (action: string) =>
+      app.inject({
+        method: "POST",
+        url: `${base}/stories/delivery`,
+        headers,
+        payload: { path, action, baseRevision: pinnedRevision },
+      });
+    const start = await change("start");
+    expect(start.statusCode, start.body).toBe(200);
+    expect(git("--git-dir=origin.git", "log", "-1", "--format=%an %P")).toBe(
+      `Administrator ${original}`,
+    );
+    expect(repositoryFiles[0]!.content).toContain("Independent Git edit");
+    expect(repositoryFiles[0]!.content).toContain("@lin@remote.example");
+    await index(head, "", true);
+    const result = (
+      await app.inject({
+        url: `${base}/artifact?path=${path}`,
+        headers: second,
+      })
+    ).json();
+    expect(result).toMatchObject({
+      artifact: { owners: ["Product"], status: "approved" },
+      delivery: { status: "in-progress", assignees: ["@ada@team.example"] },
+      deliveryHistory: [
+        {
+          cause: "start",
+          actor: "Administrator",
+          at: expect.any(String),
+          from: "not-started",
+          to: "in-progress",
+        },
+      ],
+    });
+    expect((await read()).delivery).toEqual(result.delivery);
+    expect((await change("done")).statusCode).toBe(409);
+  }, 30000);
+
+  test("delivery enforces access and review, confirms open work and reconciles a lost push response", async () => {
+    const { index, workspaceId, adminId, path, base, read } =
+      await deliveryFixture();
+    await index(
+      pinnedRevision,
+      `delivery: {status: in-progress, assignees: ["@ada@team.example"]}`,
+    );
+    const other = { origin, cookie: await signIn("other@example.com") };
+    const [member] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.email, "other@example.com"));
+    const change = (action: string, confirmOpenWork = false) =>
+      app.inject({
+        method: "POST",
+        url: `${base}/stories/delivery`,
+        headers: other,
+        payload: { path, action, baseRevision: head, confirmOpenWork },
+      });
+    expect((await change("in-review")).statusCode).toBe(404);
+    const userId = member!.id;
+    await database.db
+      .insert(workspaceMemberships)
+      .values({ workspaceId, userId, roles: ["viewer"] });
+    expect((await change("in-review")).statusCode).toBe(403);
+    await database.db
+      .update(workspaceMemberships)
+      .set({ roles: ["engineer"] })
+      .where(eq(workspaceMemberships.userId, userId));
+    const configure = (values: Partial<typeof workspaces.$inferInsert>) =>
+      database.db
+        .update(workspaces)
+        .set(values)
+        .where(eq(workspaces.id, workspaceId));
+    await configure({ archivedAt: new Date() });
+    expect((await change("in-review")).statusCode).toBe(403);
+    await configure({
+      archivedAt: null,
+      contextPublicationMode: "forge_review",
+    });
+    expect((await change("in-review")).json().error.code).toBe(
+      "review_required",
+    );
+    await configure({ contextPublicationMode: "direct" });
+    const rejected = await change("in-review");
+    expect(rejected.statusCode, rejected.body).toBe(503);
+    expect((await read()).delivery.status).toBe("in-progress");
+    let pushes = 0;
+    publishStory = async (input) => {
+      repositoryFiles = input.files;
+      head = (++pushes).toString().repeat(40);
+      throw new Error("Lost response after push");
+    };
+    const accept = async (action: string, confirm = false) => {
+      const result = await change(action, confirm);
+      expect(result.statusCode, result.body).toBe(200);
+      await index(head, "", true);
+      return (await read()).delivery;
+    };
+    expect(await accept("in-review")).toMatchObject({ status: "in-review" });
+    const [profile] = await database.db
+      .insert(workspaceAgentProfiles)
+      .values({
+        workspaceId,
+        createdByUserId: adminId,
+        scope: "workspace_bot",
+        name: "Implementation",
+        provider: "fixture",
+        model: "fixture",
+      })
+      .returning();
+    await database.db.insert(interactiveThreads).values({
+      workspaceId,
+      createdByUserId: adminId,
+      agentProfileId: profile!.id,
+      title: "Implementation",
+      branch: "impl",
+      storyPath: path,
+      storyRevision: head,
+      storagePath: "unused",
+      worktreePath: "unused",
+    });
+    expect((await change("done")).json().error.code).toBe("open_work");
+    expect(pushes).toBe(1);
+    await database.db
+      .update(workspaceMemberships)
+      .set({ roles: ["product_owner"] })
+      .where(eq(workspaceMemberships.userId, userId));
+    expect(await accept("done", true)).toMatchObject({ status: "done" });
+    expect(await accept("reopen")).toEqual({
+      status: "in-progress",
+      assignees: ["@ada@team.example"],
+    });
+    expect(await accept("not-started")).toMatchObject({
+      status: "not-started",
+    });
+    expect(
+      (await read()).deliveryHistory.map(
+        (event: { cause: string }) => event.cause,
+      ),
+    ).toEqual(["not-started", "reopen", "done", "in-review"]);
+    expect(pushes).toBe(4);
+  }, 60000);
+
+  test("Story details follow indexed delivery and resolve only current personal Handles", async () => {
+    const { read, index, workspaceId, path, base, delivery } =
+      await deliveryFixture("archived");
     await index(pinnedRevision, "");
     expect((await read()).delivery).toEqual({
       status: "not-started",
@@ -14118,6 +14368,15 @@ Merged in 2024. Tracker: completed.
         properties: { delivery },
       },
       delivery: { status: "in-review", assignees: ["@ada@team.example"] },
+      deliveryHistory: [
+        {
+          cause: "git",
+          actor: null,
+          from: "not-started",
+          to: "in-review",
+          added: ["@ada@team.example", "@ada@remote.example"],
+        },
+      ],
     });
     expect(
       (await app.inject({ url: `${base}/artifact?path=${path}` })).statusCode,

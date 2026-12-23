@@ -444,6 +444,8 @@ import type {
   PostApiWorkspacesWorkspaceIdStoriesBulkEditBody,
   PostApiWorkspacesWorkspaceIdStoriesDelete200,
   PostApiWorkspacesWorkspaceIdStoriesDeleteBody,
+  PostApiWorkspacesWorkspaceIdStoriesDelivery200,
+  PostApiWorkspacesWorkspaceIdStoriesDeliveryBody,
   PostApiWorkspacesWorkspaceIdStoriesDrafts201,
   PostApiWorkspacesWorkspaceIdStoriesDraftsBody,
   PostApiWorkspacesWorkspaceIdStoriesImplement410,
@@ -5206,6 +5208,75 @@ export const usePostApiWorkspacesWorkspaceIdStoriesImplement = <TError = ErrorTy
         TContext
       > => {
       return useMutation(getPostApiWorkspacesWorkspaceIdStoriesImplementMutationOptions(options), queryClient);
+    }
+
+export const getPostApiWorkspacesWorkspaceIdStoriesDeliveryUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/stories/delivery`
+}
+
+export const postApiWorkspacesWorkspaceIdStoriesDelivery = async (workspaceId: string,
+    postApiWorkspacesWorkspaceIdStoriesDeliveryBody: PostApiWorkspacesWorkspaceIdStoriesDeliveryBody, options?: Parameters<typeof werkliFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdStoriesDelivery200> => {
+
+  return werkliFetch<PostApiWorkspacesWorkspaceIdStoriesDelivery200>(getPostApiWorkspacesWorkspaceIdStoriesDeliveryUrl(workspaceId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiWorkspacesWorkspaceIdStoriesDeliveryBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdStoriesDeliveryMutationKey = () => ['postApiWorkspacesWorkspaceIdStoriesDelivery'] as const;
+
+export const getPostApiWorkspacesWorkspaceIdStoriesDeliveryMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesDelivery>>, TError,PostApiWorkspacesWorkspaceIdStoriesDeliveryMutationVariables, TContext>, request?: SecondParameter<typeof werkliFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesDelivery>>, TError,PostApiWorkspacesWorkspaceIdStoriesDeliveryMutationVariables, TContext> => {
+
+const mutationKey = getPostApiWorkspacesWorkspaceIdStoriesDeliveryMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesDelivery>>, PostApiWorkspacesWorkspaceIdStoriesDeliveryMutationVariables> = (props) => {
+          const {workspaceId,data} = props ?? {};
+
+          return  postApiWorkspacesWorkspaceIdStoriesDelivery(workspaceId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiWorkspacesWorkspaceIdStoriesDeliveryMutationResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesDelivery>>>
+    export type PostApiWorkspacesWorkspaceIdStoriesDeliveryMutationBody = PostApiWorkspacesWorkspaceIdStoriesDeliveryBody
+    export type PostApiWorkspacesWorkspaceIdStoriesDeliveryMutationError = ErrorType<ApiError>
+    export type PostApiWorkspacesWorkspaceIdStoriesDeliveryMutationVariables = {workspaceId: string;data: PostApiWorkspacesWorkspaceIdStoriesDeliveryBody}
+
+    export const usePostApiWorkspacesWorkspaceIdStoriesDelivery = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesDelivery>>, TError,PostApiWorkspacesWorkspaceIdStoriesDeliveryMutationVariables, TContext>, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesDelivery>>,
+        TError,
+        PostApiWorkspacesWorkspaceIdStoriesDeliveryMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiWorkspacesWorkspaceIdStoriesDeliveryMutationOptions(options), queryClient);
     }
 
 export const getPostApiWorkspacesWorkspaceIdStoriesBulkEditUrl = (workspaceId: string,) => {

@@ -9,8 +9,26 @@ import {
   storyCriterionPassages,
   updateStoryMarkdown,
   renderContextArtifact,
+  renderStoryDelivery,
   validateContextDraft,
 } from "./index.js";
+
+test("starting work preserves Git edits, unresolved assignments and the Story body", () => {
+  const body = "## Delivery\r\nMerged in 2024.\r\n";
+  const content = `---\ntype: story\nstatus: approved\nowners: [Product]\ndelivery:\n  status: not-started\n  milestone: winter\n  assignees: ["@unknown@remote.example"]\n---\n${body}`;
+  const result = renderStoryDelivery(
+    content,
+    "in-progress",
+    "@ada@team.example",
+  );
+  expect(result).toContain("status: approved");
+  expect(result).toContain("owners: [ Product ]");
+  expect(result).toContain("milestone: winter");
+  expect(result).toContain("status: in-progress");
+  expect(result).toContain("@unknown@remote.example");
+  expect(result).toContain("@ada@team.example");
+  expect(result.endsWith(body)).toBe(true);
+});
 
 test("publication resolves a linked image against the last matching definition", () => {
   const markdown =

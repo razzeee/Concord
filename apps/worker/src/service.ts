@@ -137,6 +137,7 @@ import {
   type GitForgeWebhookJob,
   type RepositorySynchronizationJob,
   type WorkspaceJob,
+  storyDeliverySchema,
 } from "@werkli/contracts";
 import { parseContextSnapshot, validateContextDraft } from "@werkli/context";
 import {
@@ -146,6 +147,7 @@ import {
   analysisSessionSources,
   analysisSessions,
   applicationIndexRuns,
+  auditEvents,
   contextDrafts,
   draftSourceMatches,
   contextIndexRuns,
@@ -6074,6 +6076,101 @@ async function authorizeIndex(
     throw new Error("Repository access unavailable");
 }
 
+async function recordExternalDelivery(
+  tx: Transaction,
+  data: ContextReindexJob,
+  runId: string,
+  jobId: string,
+) {
+  const [previous] = await tx
+    .select({ id: contextIndexRuns.id })
+    .from(contextIndexRuns)
+    .where(
+      and(
+        eq(contextIndexRuns.connectionId, data.connectionId),
+        eq(contextIndexRuns.current, true),
+      ),
+    );
+  if (!previous || previous.id === runId) return;
+  const stories = await tx
+    .select({
+      run: indexedContextArtifacts.runId,
+      id: indexedContextArtifacts.stableId,
+      properties: indexedContextArtifacts.properties,
+    })
+    .from(indexedContextArtifacts)
+    .where(
+      and(
+        inArray(indexedContextArtifacts.runId, [previous.id, runId]),
+        eq(indexedContextArtifacts.authoritative, true),
+        eq(indexedContextArtifacts.type, "story"),
+      ),
+    );
+  const prior = new Map(
+    stories
+      .filter((row) => row.run === previous.id)
+      .map((row) => [row.id, row.properties]),
+  );
+  const manual = await tx
+    .select({ id: auditEvents.targetId })
+    .from(auditEvents)
+    .where(
+      and(
+        eq(auditEvents.workspaceId, data.workspaceId),
+        eq(auditEvents.action, "story.delivery"),
+        sql`${auditEvents.metadata}->>'revision' = ${data.revision}`,
+        sql`${auditEvents.metadata}->>'connectionId' = ${data.connectionId}`,
+        sql`${auditEvents.metadata}->>'cause' <> 'git'`,
+      ),
+    );
+  function read(value: unknown) {
+    return storyDeliverySchema.safeParse(
+      value === undefined ? { status: "not-started" } : value,
+    ).data;
+  }
+  for (const story of stories) {
+    if (
+      story.run !== runId ||
+      !story.id ||
+      manual.some((row) => row.id === story.id)
+    )
+      continue;
+    const old = prior.get(story.id);
+    if (!old) continue;
+    const before = read(old.delivery);
+    const after = read(story.properties.delivery);
+    if (!before || !after) continue;
+    const added = after.assignees.filter(
+      (handle) => !before.assignees.includes(handle),
+    );
+    const removed = before.assignees.filter(
+      (handle) => !after.assignees.includes(handle),
+    );
+    if (before.status === after.status && !added.length && !removed.length)
+      continue;
+    await recordAudit(tx, {
+      workspaceId: data.workspaceId,
+      actorId: null,
+      action: "story.delivery",
+      targetType: "story",
+      targetId: story.id,
+      requestId: jobId,
+      outcome: "succeeded",
+      metadata: {
+        connectionId: data.connectionId,
+        revision: data.revision,
+        cause: "git",
+        actor: null,
+        at: new Date().toISOString(),
+        from: before.status,
+        to: after.status,
+        added,
+        removed,
+      },
+    });
+  }
+}
+
 export async function processContextIndex(
   db: Database,
   input: ContextReindexJob,
@@ -6155,6 +6252,7 @@ export async function processContextIndex(
     await authorizeIndex(tx, data, encryptionKey, revision?.url);
     if (latestRun?.status === "completed") {
       if (current && revision && !latestRun.current) {
+        await recordExternalDelivery(tx, data, latestRun.id, jobId);
         await tx
           .update(contextIndexRuns)
           .set({ current: false })
@@ -6398,6 +6496,7 @@ export async function processContextIndex(
           })),
         );
       const completedAt = new Date();
+      if (current) await recordExternalDelivery(tx, data, run.id, jobId);
       if (current)
         await tx
           .update(contextIndexRuns)

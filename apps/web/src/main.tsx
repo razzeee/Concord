@@ -6,6 +6,10 @@ import {
 } from "@/lib/code-navigation";
 import { formatExactTime } from "@/lib/time";
 import * as werkli from "@/api/generated/werkli";
+import type {
+  GetApiWorkspacesWorkspaceIdArtifact200,
+  PostApiWorkspacesWorkspaceIdStoriesDeliveryBodyAction,
+} from "@/api/generated/models";
 import {
   latestThreadNavigation,
   loadWorkbenchThreads,
@@ -4586,6 +4590,179 @@ function ContextEvidencePage() {
   );
 }
 
+const deliveryLabels = {
+  "not-started": "Not started",
+  "in-progress": "In progress",
+  "in-review": "In review",
+  done: "Done",
+};
+
+function StoryDelivery({
+  workspaceId,
+  detail,
+  editable,
+  refresh,
+}: {
+  workspaceId: string;
+  detail: GetApiWorkspacesWorkspaceIdArtifact200;
+  editable: boolean;
+  refresh: () => void;
+}) {
+  const { status, assignees, uncertain } = detail.delivery!;
+  const update = werkli.usePostApiWorkspacesWorkspaceIdStoriesDelivery({
+    mutation: { onSuccess: () => refresh() },
+  });
+  const stale =
+    detail.sourceStatus !== "current" || detail.indexStatus !== "current";
+  const waiting =
+    update.data && update.data.revision !== detail.indexedRevision;
+  const disabled =
+    stale || uncertain || update.isPending || !!waiting || update.isError;
+  function change(
+    action: PostApiWorkspacesWorkspaceIdStoriesDeliveryBodyAction,
+    confirmOpenWork = false,
+  ) {
+    update.mutate({
+      workspaceId,
+      data: {
+        path: detail.artifact.path,
+        baseRevision: detail.indexedRevision,
+        action,
+        confirmOpenWork,
+      },
+    });
+  }
+  return (
+    <>
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-muted-foreground">Delivery status</span>
+        {editable ? (
+          <NativeSelect
+            aria-label="Delivery status"
+            size="sm"
+            disabled={disabled}
+            value={status}
+            onChange={(event) =>
+              change(event.currentTarget.value as keyof typeof deliveryLabels)
+            }
+          >
+            {Object.entries(deliveryLabels).map(([value, label]) => (
+              <NativeSelectOption key={value} value={value}>
+                {label}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        ) : (
+          <Badge variant="secondary">{deliveryLabels[status]}</Badge>
+        )}
+      </div>
+      {editable && (status === "done" || status === "not-started") && (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={disabled}
+          onClick={() => change(status === "done" ? "reopen" : "start")}
+        >
+          {status === "done" ? "Reopen" : "Start work"}
+        </Button>
+      )}
+      {update.error?.code === "open_work" ? (
+        <div role="alert" className="flex flex-col gap-2">
+          {update.error.message}
+          <Button size="sm" onClick={() => change("done", true)}>
+            Mark Done anyway
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => update.reset()}>
+            Cancel
+          </Button>
+        </div>
+      ) : update.error ? (
+        <div role="alert" className="flex flex-col gap-2">
+          {update.error.message}
+          {update.error.status === 503 ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => update.mutate(update.variables!)}
+            >
+              Retry
+            </Button>
+          ) : (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                update.reset();
+                refresh();
+              }}
+            >
+              Refresh
+            </Button>
+          )}
+        </div>
+      ) : waiting ? (
+        <p role="status">Updating the Story index…</p>
+      ) : uncertain || (editable && stale) ? (
+        <div role="status">
+          Werkli could not verify the current delivery status.
+          <Button variant="outline" size="sm" onClick={refresh}>
+            Retry
+          </Button>
+        </div>
+      ) : null}
+      <div className="flex flex-col gap-1">
+        <span className="text-muted-foreground">Assignees</span>
+        {assignees.length
+          ? assignees.map((handle) => (
+              <span className="wrap-anywhere font-medium" key={handle}>
+                {handle}
+              </span>
+            ))
+          : "Unassigned"}
+      </div>
+      {editable && (
+        <p className="text-muted-foreground">
+          Anyone who can read the Git repository can see the status and
+          Assignees.
+        </p>
+      )}
+      {!!detail.deliveryHistory?.length && (
+        <details>
+          <summary className="cursor-pointer font-medium">
+            Delivery history
+          </summary>
+          <ol className="divide-y">
+            {detail.deliveryHistory.map((event) => (
+              <li className="wrap-anywhere py-2" key={event.at}>
+                <p>
+                  {event.actor ?? "Git"}{" "}
+                  {event.cause === "start"
+                    ? "started work"
+                    : event.cause === "reopen"
+                      ? "reopened the Story"
+                      : event.from === event.to
+                        ? "changed Assignees"
+                        : `changed ${deliveryLabels[event.from]} to ${deliveryLabels[event.to]}`}
+                  .
+                </p>
+                {!!event.added.length && (
+                  <p>Assigned: {event.added.join(", ")}</p>
+                )}
+                {!!event.removed.length && (
+                  <p>Removed: {event.removed.join(", ")}</p>
+                )}
+                <time className="text-muted-foreground" dateTime={event.at}>
+                  {new Date(event.at).toLocaleString()}
+                </time>
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
+    </>
+  );
+}
+
 function ArtifactPage() {
   const hasReturnLink = useLocation({
     select: ({ state }) =>
@@ -4612,7 +4789,11 @@ function ArtifactPage() {
         refetchInterval: (query) =>
           query.state.error?.code === "indexed_revision_pending"
             ? 3_000
-            : false,
+            : query.state.data?.delivery && !revision
+              ? query.state.data.indexStatus === "stale"
+                ? 2000
+                : 15000
+              : false,
       },
     },
   );
@@ -5478,44 +5659,21 @@ function ArtifactPage() {
                     </div>
 
                     {detail.data.delivery && (
-                      <>
-                        <div className="flex items-center justify-between gap-3">
-                          <span className="text-muted-foreground">
-                            Delivery status
-                          </span>
-                          <Badge variant="secondary">
-                            {
-                              {
-                                "not-started": "Not started",
-                                "in-progress": "In progress",
-                                "in-review": "In review",
-                                done: "Done",
-                              }[detail.data.delivery.status]
-                            }
-                          </Badge>
-                        </div>
-                        {detail.data.delivery.uncertain && (
-                          <p role="status">
-                            Check the delivery status. Werkli could not verify
-                            it.
-                          </p>
+                      <StoryDelivery
+                        key={`${path}:${detail.data.indexedRevision}`}
+                        workspaceId={workspaceId}
+                        detail={detail.data}
+                        editable={Boolean(
+                          !revision &&
+                          !detail.data.historical &&
+                          !workspace?.archivedAt &&
+                          workspace?.contextPublicationMode === "direct" &&
+                          workspace.capabilities.includes("product") &&
+                          (workspace.actions.includes("product.use") ||
+                            workspace.actions.includes("engineering.use")),
                         )}
-                        <div className="flex flex-col gap-1">
-                          <span className="text-muted-foreground">
-                            Assignees
-                          </span>
-                          {detail.data.delivery.assignees.length
-                            ? detail.data.delivery.assignees.map((handle) => (
-                                <span
-                                  className="wrap-anywhere font-medium"
-                                  key={handle}
-                                >
-                                  {handle}
-                                </span>
-                              ))
-                            : "Unassigned"}
-                        </div>
-                      </>
+                        refresh={() => void detail.refetch()}
+                      />
                     )}
 
                     <div className="flex items-center justify-between gap-3">

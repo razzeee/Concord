@@ -2015,8 +2015,23 @@ export const storyDeliverySchema = z.object({
   status: z.enum(["not-started", "in-progress", "in-review", "done"]),
   assignees: z.array(z.string()).default([]),
 });
+const deliveryActionSchema = z.enum([
+  "start",
+  "reopen",
+  ...storyDeliverySchema.shape.status.options,
+]);
+export const deliveryEventSchema = z.object({
+  cause: z.enum(["git", ...deliveryActionSchema.options]),
+  actor: z.string().nullable(),
+  at: z.string().datetime(),
+  from: storyDeliverySchema.shape.status,
+  to: storyDeliverySchema.shape.status,
+  added: z.array(z.string()),
+  removed: z.array(z.string()),
+});
 export const artifactDetailSchema = artifactIndexMetadataSchema
   .extend({
+    deliveryHistory: z.array(deliveryEventSchema).optional(),
     delivery: storyDeliverySchema
       .extend({ uncertain: z.boolean().optional() })
       .optional(),
@@ -2136,6 +2151,14 @@ export const bulkStoryEditSchema = z
   })
   .strict();
 export type BulkStoryEdit = z.infer<typeof bulkStoryEditSchema>;
+export const changeStoryDeliverySchema = z
+  .object({
+    baseRevision: runnerCheckoutSchema.shape.revision,
+    path: contextDraftPathSchema,
+    action: deliveryActionSchema,
+    confirmOpenWork: z.boolean().optional(),
+  })
+  .strict();
 export const bulkStoryResultSchema = z.object({
   revision: runnerCheckoutSchema.shape.revision,
   reviewUrl: z.string().url().nullable(),
@@ -2584,6 +2607,7 @@ export const contextReindexJobSchema = z
     action: z
       .enum([
         "repositories.manage",
+        "engineering.use",
         "product.use",
         "design.use",
         "delivery.use",
