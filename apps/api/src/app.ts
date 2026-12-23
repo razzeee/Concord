@@ -173,6 +173,10 @@ import {
 } from "./document-owners.js";
 import { revokeWorkspaceAccess } from "./revoke-workspace-access.js";
 import {
+  recordStoryDepartures,
+  type StoryDepartures,
+} from "./story-assignments.js";
+import {
   changeRunnerAccess,
   runnerChoices,
   requestWorktree,
@@ -235,6 +239,7 @@ import {
   artifactCollectionSchema,
   artifactDetailSchema,
   deliveryEventSchema,
+  storyDeliverySchema,
   deliveryProposalSchema,
   artifactNeighborhoodSchema,
   artifactRelationshipTypeSchema,
@@ -3274,7 +3279,7 @@ export async function createApp(options: AppOptions) {
         );
       }
       const eventKind = webhookAdapter.classifyEvent(event, request.body);
-      await db.transaction(async (tx) => {
+      const received = await db.transaction(async (tx) => {
         const [delivery] = await tx
           .insert(gitForgeWebhookDeliveries)
           .values({
@@ -3297,7 +3302,18 @@ export async function createApp(options: AppOptions) {
           queue: "git-forge-webhook",
           payload: { connectionId: connection.id, deliveryId },
         });
+        return delivery;
       });
+      if (received) {
+        let review;
+        try {
+          review = webhookAdapter.implementationEvent(event, request.body);
+        } catch {
+          review = null;
+        }
+        if (review)
+          await platformExtensions.applyLinkedReview(connection, review, reply);
+      }
       return reply.code(202).send({ accepted: true });
     });
 
@@ -4196,7 +4212,7 @@ export async function createApp(options: AppOptions) {
             "invalid_retention",
             "Only departing members can keep direct assignments",
           );
-        const departures: { workspaceId: string; memberId: string }[] = [];
+        const departures: StoryDepartures = [];
         await db.transaction(async (tx) => {
           await tx.execute(
             sql`select pg_advisory_xact_lock(hashtext('admin-users'))`,
@@ -4310,7 +4326,6 @@ export async function createApp(options: AppOptions) {
                 )
                 .for("update");
               if (direct && retained.delete(workspaceId)) continue;
-              departures.push({ workspaceId, memberId: target.id });
               if (!direct) continue;
               await tx
                 .delete(workspaceMemberships)
@@ -4346,6 +4361,16 @@ export async function createApp(options: AppOptions) {
                   eq(organizationMemberships.userId, target.id),
                 ),
               );
+            for (const { id: workspaceId } of owned)
+              departures.push(
+                ...(await recordStoryDepartures(
+                  tx,
+                  workspaceId,
+                  target.id,
+                  user,
+                  request.id,
+                )),
+              );
             await tx.execute(sql`
               delete from federation_consents c using workspace_owners o
               where c.workspace_id=o.workspace_id and o.organization_id=${organizationId}
@@ -4369,13 +4394,7 @@ export async function createApp(options: AppOptions) {
             },
           });
         });
-        for (const { workspaceId, memberId } of departures)
-          await platformExtensions.endStoryAssignments(
-            workspaceId,
-            user,
-            memberId,
-            reply,
-          );
+        await platformExtensions.endStoryAssignments(departures, user, reply);
         return { updated: true };
       },
     );
@@ -6177,7 +6196,7 @@ export async function createApp(options: AppOptions) {
         };
         if (!idSchema.safeParse(memberId).success)
           throw new HttpError(400, "invalid_user_id", "User ID is invalid");
-        await db.transaction(async (tx) => {
+        const departures = await db.transaction(async (tx) => {
           await tx.execute(
             sql`select pg_advisory_xact_lock(hashtext(lower(${workspaceId})))`,
           );
@@ -6228,13 +6247,15 @@ export async function createApp(options: AppOptions) {
             outcome: "succeeded",
             metadata: { oldRoles: current.roles },
           });
+          return recordStoryDepartures(
+            tx,
+            workspaceId,
+            memberId,
+            user,
+            request.id,
+          );
         });
-        await platformExtensions.endStoryAssignments(
-          workspaceId,
-          user,
-          memberId,
-          reply,
-        );
+        await platformExtensions.endStoryAssignments(departures, user, reply);
         return reply.code(204).send();
       },
     );
@@ -10984,7 +11005,10 @@ export async function createApp(options: AppOptions) {
                   eq(auditEvents.workspaceId, workspaceId),
                   or(
                     and(
-                      eq(auditEvents.action, "story.delivery"),
+                      inArray(auditEvents.action, [
+                        "story.delivery",
+                        "story.assignment_ended",
+                      ]),
                       eq(auditEvents.targetId, artifact.stableId),
                       sql`${auditEvents.metadata}->>'connectionId' = ${context.run.connectionId}`,
                     ),
@@ -11004,10 +11028,27 @@ export async function createApp(options: AppOptions) {
           ?.filter((row) => row.action === "story.delivery_reviewed")
           .map(({ metadata }) => [metadata.mergeRevision, metadata.delivery]),
       );
+      const ended = new Set<string>();
       const changes = history
-        ?.filter((row) => row.action === "story.delivery")
-        .map(({ metadata, actorId }) => {
+        ?.filter((row) => row.action !== "story.delivery_reviewed")
+        .reverse()
+        .flatMap(({ metadata, actorId, action }) => {
           const event = deliveryEventSchema.parse(metadata);
+          if (action === "story.assignment_ended") {
+            for (const handle of event.removed) ended.add(handle);
+          } else {
+            for (const handle of event.added)
+              ended.delete(handle.toLowerCase());
+            event.removed = event.removed.filter(
+              (handle) => !ended.has(handle.toLowerCase()),
+            );
+            if (
+              !event.removed.length &&
+              !event.added.length &&
+              event.from === event.to
+            )
+              return [];
+          }
           const review = merged.get(metadata.revision);
           if (!review || event.cause !== "git") return { event, actorId };
           const { event: proposed, actorId: proposer } =
@@ -11026,7 +11067,8 @@ export async function createApp(options: AppOptions) {
                 actorId: proposer,
               }
             : { event, actorId };
-        });
+        })
+        .reverse();
       let assignedBy: string | undefined;
       if (delivery?.assignees.length && changes?.length) {
         const handle = await personalHandle(db, user.id);
@@ -11044,8 +11086,17 @@ export async function createApp(options: AppOptions) {
             assignedBy = change.event.actor ?? undefined;
         }
       }
+      const cleanup = ended.size
+        ? storyDeliverySchema
+            .safeParse(artifact.properties.delivery)
+            .data?.assignees.filter((handle) => ended.has(handle.toLowerCase()))
+        : undefined;
       return artifactDetailSchema.parse({
-        delivery,
+        delivery: delivery && {
+          ...delivery,
+          assignees: delivery.assignees.filter((handle) => !ended.has(handle)),
+        },
+        deliveryCleanup: cleanup?.length ? cleanup : undefined,
         assignedBy,
         deliveryHistory: changes?.map(({ event }) => event),
         deliveryReview:

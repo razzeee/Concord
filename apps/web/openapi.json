@@ -16368,7 +16368,8 @@
                       "not-started",
                       "in-progress",
                       "in-review",
-                      "done"
+                      "done",
+                      "reconcile"
                     ]
                   },
                   "assignees": {
@@ -17047,6 +17048,14 @@
                           },
                           "state": {
                             "type": "string"
+                          },
+                          "readiness": {
+                            "type": "string",
+                            "enum": [
+                              "ready",
+                              "draft",
+                              "unknown"
+                            ]
                           },
                           "headRef": {
                             "type": "string"
@@ -74748,6 +74757,7 @@
                               "git",
                               "coding",
                               "departure",
+                              "linked-review",
                               "assign",
                               "start",
                               "reopen",
@@ -74809,6 +74819,12 @@
                           "removed"
                         ],
                         "additionalProperties": false
+                      }
+                    },
+                    "deliveryCleanup": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
                       }
                     },
                     "assignedBy": {

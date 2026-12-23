@@ -2026,6 +2026,7 @@ export const deliveryEventSchema = z.object({
     "git",
     "coding",
     "departure",
+    "linked-review",
     ...deliveryActionSchema.options,
   ]),
   actor: z.string().nullable(),
@@ -2059,6 +2060,7 @@ export const artifactDetailSchema = artifactIndexMetadataSchema
       })
       .optional(),
     deliveryHistory: z.array(deliveryEventSchema).optional(),
+    deliveryCleanup: z.array(z.string()).optional(),
     assignedBy: z.string().optional(),
     delivery: storyDeliverySchema
       .extend({ uncertain: z.boolean().optional() })
@@ -2183,7 +2185,7 @@ export const changeStoryDeliverySchema = z
   .object({
     baseRevision: runnerCheckoutSchema.shape.revision,
     path: contextDraftPathSchema,
-    action: deliveryActionSchema,
+    action: z.enum([...deliveryActionSchema.options, "reconcile"]),
     assignees: z.array(z.string().min(1)).optional(),
     confirmOpenWork: z.boolean().optional(),
   })

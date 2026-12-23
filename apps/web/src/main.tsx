@@ -4610,6 +4610,7 @@ function StoryDelivery({
 }) {
   const { status, assignees, uncertain } = detail.delivery!;
   const review = detail.deliveryReview;
+  const cleanup = detail.deliveryCleanup;
   const { list, loadingMembers } = useWorkspaceMembersDirectory(workspaceId);
   const [selection, setSelection] = useState<string[] | null>(null);
   const changed =
@@ -4680,7 +4681,9 @@ function StoryDelivery({
         <Button
           variant="outline"
           size="sm"
-          disabled={disabled || !!selection}
+          disabled={
+            disabled || !!selection || (status === "not-started" && !!cleanup)
+          }
           onClick={() => change(status === "done" ? "reopen" : "start")}
         >
           {status === "done" ? "Reopen" : "Start work"}
@@ -4818,6 +4821,7 @@ function StoryDelivery({
                 size="sm"
                 disabled={
                   disabled ||
+                  !!cleanup ||
                   loadingMembers ||
                   !list.some((member) => member.handle)
                 }
@@ -4829,6 +4833,27 @@ function StoryDelivery({
           </>
         )}
       </div>
+      {cleanup && (
+        <div role="status" className="flex flex-col gap-2 wrap-anywhere">
+          <p>
+            These assignments ended when members left, but Git still lists their
+            Handles: {cleanup.join(", ")}.
+          </p>
+          {editable &&
+            (!review ||
+              review.state === "closed" ||
+              review.state === "rejected") && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={disabled}
+                onClick={() => change("reconcile")}
+              >
+                Remove from Git
+              </Button>
+            )}
+        </div>
+      )}
       {review && (
         <div
           role="status"

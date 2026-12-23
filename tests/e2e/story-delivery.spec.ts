@@ -16,6 +16,7 @@ async function trackWork(page: Page, browser: Browser, mode: string) {
   let delivery = { status: "not-started", assignees: ["@ada@team.example"] };
   let history: object[] = [];
   let offline = true;
+  let cleanup: string[] | undefined;
   let review:
     | { state: string; url: string; status: string; assignees: string[] }
     | undefined;
@@ -30,6 +31,12 @@ async function trackWork(page: Page, browser: Browser, mode: string) {
           expect(editor).toBe(true);
           const body = request.postDataJSON();
           expect(body).toMatchObject({ baseRevision: revision, path });
+          if (body.action === "reconcile") {
+            expect(cleanup).toEqual(["@ada@team.example"]);
+            cleanup = undefined;
+            revision = "d".repeat(40);
+            return route.fulfill({ json: { revision, reviewUrl: null } });
+          }
           if (mode === "forge_review") {
             review = {
               state: "pending",
@@ -140,6 +147,7 @@ async function trackWork(page: Page, browser: Browser, mode: string) {
               relationships: [],
             },
             delivery,
+            deliveryCleanup: cleanup,
             deliveryReview:
               review?.state === "rejected" ? { ...review, url: null } : review,
             assignedBy:
@@ -313,5 +321,19 @@ async function trackWork(page: Page, browser: Browser, mode: string) {
   await save.click();
   await expect(page.getByText("Ada Jones", { exact: true })).toBeVisible();
   await expect(status).toHaveValue("not-started");
+  cleanup = ["@ada@team.example"];
+  delivery.assignees = ["@sam@team.example"];
+  await page.reload();
+  await reader.reload();
+  const retry = page.getByRole("button", { name: "Remove from Git" });
+  await expect(retry).toBeVisible();
+  await expect(edit).toBeDisabled();
+  await expect(
+    reader.getByRole("button", { name: "Remove from Git" }),
+  ).toHaveCount(0);
+  await retry.click();
+  await expect(edit).toBeEnabled();
+  await expect(retry).toHaveCount(0);
+  await expect(page.getByText("Sam Lee", { exact: true })).toBeVisible();
   await reader.close();
 }

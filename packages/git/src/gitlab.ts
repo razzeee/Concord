@@ -14,6 +14,7 @@ import {
   type GitForgeProvider,
   type GitForgePullRequest,
   type GitForgePullRequestDetail,
+  reviewReadiness,
   type GitForgePullRequestEvent,
   type GitForgePullRequestFile,
   type GitForgePullRequestIdentity,
@@ -281,6 +282,22 @@ export const gitLabWebhookAdapter: GitForgeWebhookAdapter = {
     const push = this.normalizePushEvent(payload);
     return { ...push, deleted };
   },
+  implementationEvent(name, payload) {
+    if (
+      this.classifyEvent(name, payload) !== "pull_request" ||
+      !isRecord(payload) ||
+      !isRecord(payload.object_attributes)
+    )
+      return null;
+    const event = this.normalizePullRequestEvent(payload);
+    const timestamp = payload.object_attributes.updated_at;
+    if (
+      typeof timestamp !== "string" ||
+      !Number.isFinite(Date.parse(timestamp))
+    )
+      event.sourceTimestamp = "";
+    return event;
+  },
   normalizePullRequestEvent(payload): GitForgePullRequestEvent {
     if (!isRecord(payload)) {
       throw new Error("Invalid GitLab merge request webhook payload");
@@ -463,6 +480,7 @@ function parseMergeRequestDetail(value: unknown): GitForgePullRequestDetail {
   return {
     number: fields.number,
     ...(reason ? { mergeBlockReason: reason } : {}),
+    readiness: reviewReadiness(value.draft ?? value.work_in_progress),
     title: fields.title,
     body: fields.body,
     state: fields.state,

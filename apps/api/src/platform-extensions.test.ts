@@ -360,11 +360,18 @@ describe.skipIf(!url)(
         `${number === 11 ? "concord" : "werkli"}/impl-${slug}-${number.toString(16).padStart(6, "0")}`;
       const requested: number[] = [];
       let merged = false;
+      let ready = false;
       const head = "c".repeat(40);
       const merge = "d".repeat(40);
       const makePr = (number: number) => ({
         number,
         title: `PR ${number}`,
+        draft:
+          number === 1
+            ? !ready
+            : number === 99 || number === 98
+              ? false
+              : undefined,
         html_url: `https://forge.test/team/app/pulls/${number}`,
         state: merged ? "closed" : "open",
         merged: merged && number === 1,
@@ -621,6 +628,8 @@ describe.skipIf(!url)(
           .set({ capabilities: ["core", "product", "delivery"] })
           .where(eq(workspaces.id, workspaceId));
         expect(await delivery()).toMatchObject({ status: "in-progress" });
+        ready = true;
+        expect(await delivery()).toMatchObject({ status: "in-review" });
         merged = true;
         expect(await delivery()).toMatchObject({
           status: "in-progress",

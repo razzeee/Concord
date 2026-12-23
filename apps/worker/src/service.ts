@@ -6147,7 +6147,24 @@ async function recordExternalDelivery(
         eq(contextIndexRuns.current, true),
       ),
     );
-  if (!previous || previous.id === runId) return;
+  if (previous?.id === runId) return;
+  const departures = await tx
+    .select({
+      actorId: auditEvents.actorId,
+      requestId: auditEvents.requestId,
+      metadata: auditEvents.metadata,
+    })
+    .from(auditEvents)
+    .where(
+      and(
+        eq(auditEvents.workspaceId, data.workspaceId),
+        eq(auditEvents.action, "story.departure_pending_index"),
+        eq(auditEvents.targetId, data.connectionId),
+        sql`${auditEvents.metadata}->>'revision' = ${data.revision}`,
+      ),
+    )
+    .orderBy(asc(auditEvents.id));
+  if (!previous && !departures.length) return;
   const stories = await tx
     .select({
       run: indexedContextArtifacts.runId,
@@ -6157,14 +6174,17 @@ async function recordExternalDelivery(
     .from(indexedContextArtifacts)
     .where(
       and(
-        inArray(indexedContextArtifacts.runId, [previous.id, runId]),
+        inArray(
+          indexedContextArtifacts.runId,
+          previous ? [previous.id, runId] : [runId],
+        ),
         eq(indexedContextArtifacts.authoritative, true),
         eq(indexedContextArtifacts.type, "story"),
       ),
     );
   const prior = new Map(
     stories
-      .filter((row) => row.run === previous.id)
+      .filter((row) => row.run === previous?.id)
       .map((row) => [row.id, row.properties]),
   );
   const manual = await tx
@@ -6192,38 +6212,64 @@ async function recordExternalDelivery(
     )
       continue;
     const old = prior.get(story.id);
-    if (!old) continue;
-    const before = read(old.delivery);
+    const before = read(old?.delivery);
     const after = read(story.properties.delivery);
     if (!before || !after) continue;
+    const original = new Set(before.assignees.map((ref) => ref.toLowerCase()));
+    const current = new Set(after.assignees.map((ref) => ref.toLowerCase()));
     const added = after.assignees.filter(
-      (handle) => !before.assignees.includes(handle),
+      (ref) => !original.has(ref.toLowerCase()),
     );
     const removed = before.assignees.filter(
-      (handle) => !after.assignees.includes(handle),
+      (ref) => !current.has(ref.toLowerCase()),
     );
     if (before.status === after.status && !added.length && !removed.length)
       continue;
-    await recordAudit(tx, {
-      workspaceId: data.workspaceId,
-      actorId: null,
-      action: "story.delivery",
-      targetType: "story",
-      targetId: story.id,
-      requestId: jobId,
-      outcome: "succeeded",
-      metadata: {
-        connectionId: data.connectionId,
-        revision: data.revision,
-        cause: "git",
-        actor: null,
-        at: new Date().toISOString(),
-        from: before.status,
-        to: after.status,
-        added,
-        removed,
-      },
-    });
+    if (old)
+      await recordAudit(tx, {
+        workspaceId: data.workspaceId,
+        actorId: null,
+        action: "story.delivery",
+        targetType: "story",
+        targetId: story.id,
+        requestId: jobId,
+        outcome: "succeeded",
+        metadata: {
+          connectionId: data.connectionId,
+          revision: data.revision,
+          cause: "git",
+          actor: null,
+          at: new Date().toISOString(),
+          from: before.status,
+          to: after.status,
+          added,
+          removed,
+        },
+      });
+    const newlyAssigned = new Set(added.map((ref) => ref.toLowerCase()));
+    for (const { actorId, requestId, metadata } of departures) {
+      const { handle, at, actor } = metadata;
+      if (typeof handle !== "string" || !newlyAssigned.delete(handle)) continue;
+      await recordAudit(tx, {
+        workspaceId: data.workspaceId,
+        actorId,
+        requestId,
+        action: "story.assignment_ended",
+        targetType: "story",
+        targetId: story.id,
+        outcome: "succeeded",
+        metadata: {
+          connectionId: data.connectionId,
+          cause: "departure",
+          actor,
+          at,
+          from: after.status,
+          to: after.status,
+          added: [],
+          removed: [handle],
+        },
+      });
+    }
   }
 }
 

@@ -16,4 +16,5 @@ export const PostApiWorkspacesWorkspaceIdStoriesDeliveryBodyAction = {
   'in-progress': 'in-progress',
   'in-review': 'in-review',
   done: 'done',
+  reconcile: 'reconcile',
 } as const;

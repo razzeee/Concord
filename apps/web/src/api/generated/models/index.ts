@@ -606,6 +606,7 @@ export * from './getApiWorkspacesWorkspaceIdPullRequests200PullRequestsItem';
 export * from './getApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemCommitStatus';
 export * from './getApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemMergeReceipt';
 export * from './getApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemMergeReceiptStoryOutcome';
+export * from './getApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemReadiness';
 export * from './getApiWorkspacesWorkspaceIdPullRequests200RepositoryKind';
 export * from './getApiWorkspacesWorkspaceIdPullRequestsDelivery';
 export * from './getApiWorkspacesWorkspaceIdPullRequestsHistorical';

@@ -4,6 +4,7 @@ import { commitShaSchema, type CommitStatus } from "@werkli/contracts";
 import {
   GitForgeError,
   GitForgePullRequestRejectedError,
+  reviewReadiness,
   GitForgeRequestError,
   parseRetryAt,
   parseNextLink,
@@ -274,6 +275,14 @@ export const forgejoWebhookAdapter: GitForgeWebhookAdapter = {
   normalizePushEvent: normalizeForgejoPushEvent,
   normalizeBranchEvent: normalizeForgejoBranchEvent,
   normalizePullRequestEvent: normalizeForgejoPullRequestEvent,
+  implementationEvent(name, payload) {
+    if (name !== "pull_request") return null;
+    return normalizeForgejoPullRequestEvent(
+      isRecord(payload) && payload.action === "edited"
+        ? { ...payload, action: "synchronized" }
+        : payload,
+    );
+  },
   normalizePullRequestReviewEvent(payload, rawEvent) {
     if (
       rawEvent !== "pull_request_approved" &&
@@ -445,6 +454,7 @@ export function createForgejoProvider(
       typeof raw.updated_at === "string" ? raw.updated_at : createdAt;
     return {
       number: raw.number,
+      readiness: reviewReadiness(raw.draft),
       title: raw.title,
       body: typeof raw.body === "string" ? raw.body : "",
       state,

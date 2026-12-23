@@ -1,5 +1,92 @@
 import { expect, test } from "vitest";
 import { parseNextLink, parseRetryAt } from "./forge.js";
+import { createGitForgeProvider, getGitForgeWebhookAdapter } from "./index.js";
+
+test.each(["forgejo", "github", "gitlab"] as const)(
+  "%s reports only explicit review readiness",
+  async (provider) => {
+    const sha = "a".repeat(40);
+    const now = "2026-03-01T10:00:00Z";
+    const url = `https://${provider}.com/team/app/pulls/3`;
+    const row = {
+      id: 1,
+      number: 3,
+      iid: 3,
+      title: "Checkout",
+      html_url: url,
+      web_url: url,
+      state: provider === "gitlab" ? "opened" : "open",
+      created_at: now,
+      updated_at: now,
+      head: { ref: "topic", sha },
+      base: { ref: "main", sha },
+    };
+    let draft: boolean | undefined;
+    const client = createGitForgeProvider(
+      provider,
+      `https://${provider}.com`,
+      "token",
+      async () => Response.json({ ...row, draft }),
+    );
+    for (const [flag, readiness] of [
+      [undefined, "unknown"],
+      [true, "draft"],
+      [false, "ready"],
+    ] as const) {
+      draft = flag;
+      expect(await client.getPullRequest("team/app", 3)).toMatchObject({
+        readiness,
+      });
+    }
+  },
+);
+
+test("GitLab does not invent an event time for a review update", () => {
+  const adapter = getGitForgeWebhookAdapter("gitlab");
+  const event = adapter.implementationEvent("Merge Request Hook", {
+    project: { id: 5 },
+    object_attributes: {
+      action: "update",
+      id: 9,
+      iid: 1,
+      state: "opened",
+      url: "https://gitlab.example/team/app/-/merge_requests/1",
+      source_branch: "topic",
+      target_branch: "main",
+    },
+  });
+  expect(event?.sourceTimestamp).toBe("");
+});
+
+test.each(["forgejo", "github"] as const)(
+  "%s recognizes readiness webhooks separately from context review events",
+  (provider) => {
+    const adapter = getGitForgeWebhookAdapter(provider);
+    const sha = "a".repeat(40);
+    const payload = {
+      action: provider === "github" ? "ready_for_review" : "edited",
+      repository: { id: 3 },
+      number: 4,
+      pull_request: {
+        id: 9,
+        number: 4,
+        html_url: `https://${provider}.com/team/app/pulls/4`,
+        state: "open",
+        head: { ref: "topic", sha, repo: { id: 3 } },
+        base: { ref: "main", sha },
+        body: "",
+        merged: false,
+        merge_commit_sha: null,
+        updated_at: "2026-03-01T10:00:00Z",
+      },
+    };
+    expect(adapter.implementationEvent("pull_request", payload)).toMatchObject({
+      action: "synchronized",
+      repositoryId: 3,
+      pullRequest: { number: 4 },
+    });
+  },
+);
 
 test("next links ignore quoted delimiters and match whole relation names", () => {
   expect(
