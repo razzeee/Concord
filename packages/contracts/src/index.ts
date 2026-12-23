@@ -2029,8 +2029,28 @@ export const deliveryEventSchema = z.object({
   added: z.array(z.string()),
   removed: z.array(z.string()),
 });
+export const deliveryProposalSchema = z.object({
+  storyId: z.string(),
+  threadId: z.string().optional(),
+  proposal: storyDeliverySchema,
+  event: deliveryEventSchema.omit({ at: true }),
+});
 export const artifactDetailSchema = artifactIndexMetadataSchema
   .extend({
+    deliveryReview: storyDeliverySchema
+      .extend({
+        state: z.enum([
+          "pending",
+          "closed",
+          "conflict",
+          "unavailable",
+          "merged",
+          "rejected",
+          "changes-requested",
+        ]),
+        url: z.string().url().nullable(),
+      })
+      .optional(),
     deliveryHistory: z.array(deliveryEventSchema).optional(),
     delivery: storyDeliverySchema
       .extend({ uncertain: z.boolean().optional() })

@@ -678,6 +678,7 @@ describe.skipIf(!url)(
       let rejectMerge = true;
       let merged = false;
       let currentBlob = "changed";
+      let protectedBranch = true;
       let rejectWrite = false;
       let story =
         "---\nid: story-checkout\ntype: story\ntitle: Checkout\nstatus: proposed\nowners: [Product]\ncapabilities: [product]\n---\n\n## Description\nPay at checkout.\n\n## Acceptance criteria\nCheckout records the payment.\n";
@@ -685,6 +686,10 @@ describe.skipIf(!url)(
       const original = story;
       const forge = createServer(async (req, res) => {
         res.setHeader("content-type", "application/json");
+        if (req.url?.endsWith("/branches/main"))
+          return void res.end(
+            JSON.stringify({ name: "main", protected: protectedBranch }),
+          );
         if (req.url?.endsWith("/merge_requests/7/merge")) {
           res.statusCode = 405;
           return void res.end('{"message":"405 Method Not Allowed"}');
@@ -942,6 +947,9 @@ describe.skipIf(!url)(
           .update(workspaces)
           .set({ contextPublicationMode: "direct" })
           .where(eq(workspaces.id, workspaceId));
+        expect((await merge()).storyOutcome).toBe("requires_review");
+        expect(story).toBe(original);
+        protectedBranch = false;
         const changedReceipt = await merge();
         expect(changedReceipt.receiptId).not.toBe(reviewReceipt.receiptId);
         expect(changedReceipt).toMatchObject({

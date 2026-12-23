@@ -3417,6 +3417,62 @@ async function processForgejoReviewWebhookDelivery(
         )
         .limit(1);
     }
+    if (
+      repository &&
+      !review &&
+      event.pullRequest.head.ref.startsWith("werkli/stories-")
+    ) {
+      const { pullRequest } = event;
+      const operationId = pullRequest.head.ref.slice("werkli/stories-".length);
+      const [request] = await tx
+        .select({ metadata: auditEvents.metadata })
+        .from(auditEvents)
+        .where(
+          and(
+            eq(auditEvents.workspaceId, connection.workspaceId),
+            eq(auditEvents.targetId, repository.id),
+            inArray(auditEvents.action, [
+              "story.review_requested",
+              "story.delivery_review_failed",
+            ]),
+            sql`${auditEvents.metadata}->>'operationId' = ${operationId}`,
+            sql`${auditEvents.metadata}->>'revision' = ${pullRequest.head.revision}`,
+            sql`${auditEvents.metadata}->>'base' = ${pullRequest.base.ref}`,
+            sql`${auditEvents.metadata}->>'sourceGeneration' = ${String(repository.sourceGeneration)}`,
+            sql`(${auditEvents.metadata}->>'pullRequest' is null or ${auditEvents.metadata}->>'pullRequest' = ${String(pullRequest.number)})`,
+          ),
+        )
+        .limit(1);
+      if (request?.metadata.delivery) {
+        await recordAudit(tx, {
+          workspaceId: connection.workspaceId,
+          actorId: null,
+          action: "story.delivery_reviewed",
+          targetType: "repository_connection",
+          targetId: repository.id,
+          requestId: jobId,
+          outcome: "succeeded",
+          metadata: {
+            operationId,
+            decision: event.action,
+            sourceTimestamp: event.sourceTimestamp,
+            mergeRevision: pullRequest.merged
+              ? pullRequest.mergeRevision
+              : null,
+            delivery: request.metadata.delivery,
+          },
+        });
+        await tx
+          .update(gitForgeWebhookDeliveries)
+          .set({
+            status: "processed",
+            processedAt: new Date(),
+            updatedAt: new Date(),
+          })
+          .where(eq(gitForgeWebhookDeliveries.id, delivery.id));
+        return null;
+      }
+    }
     if (!repository || !review) {
       await finish(
         "ignored",

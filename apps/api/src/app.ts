@@ -234,6 +234,7 @@ import {
   artifactCollectionSchema,
   artifactDetailSchema,
   deliveryEventSchema,
+  deliveryProposalSchema,
   artifactNeighborhoodSchema,
   artifactRelationshipTypeSchema,
   artifactSearchFiltersSchema,
@@ -10956,23 +10957,60 @@ export async function createApp(options: AppOptions) {
       const history =
         delivery && artifact.stableId && context.run.current
           ? await db
-              .select({ metadata: auditEvents.metadata })
+              .select({
+                action: auditEvents.action,
+                metadata: auditEvents.metadata,
+              })
               .from(auditEvents)
               .where(
                 and(
                   eq(auditEvents.workspaceId, workspaceId),
-                  eq(auditEvents.action, "story.delivery"),
-                  eq(auditEvents.targetId, artifact.stableId),
-                  sql`${auditEvents.metadata}->>'connectionId' = ${context.run.connectionId}`,
+                  or(
+                    and(
+                      eq(auditEvents.action, "story.delivery"),
+                      eq(auditEvents.targetId, artifact.stableId),
+                      sql`${auditEvents.metadata}->>'connectionId' = ${context.run.connectionId}`,
+                    ),
+                    and(
+                      eq(auditEvents.action, "story.delivery_reviewed"),
+                      eq(auditEvents.targetId, context.run.connectionId),
+                      sql`${auditEvents.metadata}->'delivery'->>'storyId' = ${artifact.stableId}`,
+                      sql`${auditEvents.metadata}->>'mergeRevision' is not null`,
+                    ),
+                  ),
                 ),
               )
               .orderBy(desc(auditEvents.id))
           : undefined;
+      const merged = new Map(
+        history
+          ?.filter((row) => row.action === "story.delivery_reviewed")
+          .map(({ metadata }) => [metadata.mergeRevision, metadata.delivery]),
+      );
       return artifactDetailSchema.parse({
         delivery,
-        deliveryHistory: history?.map((row) =>
-          deliveryEventSchema.parse(row.metadata),
-        ),
+        deliveryReview:
+          delivery && artifact.stableId && context.run.current
+            ? await platformExtensions.deliveryReview(
+                db,
+                workspaceId,
+                context.run.connectionId,
+                artifact.stableId,
+                delivery.status,
+              )
+            : undefined,
+        deliveryHistory: history
+          ?.filter((row) => row.action === "story.delivery")
+          .map(({ metadata }) => {
+            const event = deliveryEventSchema.parse(metadata);
+            const review = merged.get(metadata.revision);
+            if (!review || event.cause !== "git") return event;
+            const { event: proposed } = deliveryProposalSchema.parse(review);
+            return proposed.to === event.to &&
+              proposed.added.every((handle) => event.added.includes(handle))
+              ? { ...event, actor: proposed.actor, cause: proposed.cause }
+              : event;
+          }),
         historical: !context.run.current,
         connectionId: context.run.connectionId,
         ...context.metadata,

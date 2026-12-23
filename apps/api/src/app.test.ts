@@ -14152,7 +14152,49 @@ Merged in 2024. Tracker: completed.
     };
   }
 
-  test.each(["Start work", "Start coding", "Retry delivery"])(
+  async function connectDeliveryForge(workspaceId: string) {
+    const key = Buffer.alloc(32, 7).toString("base64");
+    const [forge] = await database.db
+      .insert(gitForgeConnections)
+      .values({
+        workspaceId,
+        baseUrl: "https://git.example",
+        apiTokenEncrypted: encryptRepositoryCredential(
+          { token: "test-token" },
+          key,
+        ),
+        webhookSecretEncrypted: encryptRepositoryCredential(
+          { token: "test-webhook" },
+          key,
+        ),
+        accountId: 7,
+        accountUsername: "platform",
+        managed: true,
+      })
+      .returning();
+    await database.db
+      .update(repositoryConnections)
+      .set({
+        gitForgeConnectionId: forge!.id,
+        fullName: "team/context",
+        externalRepositoryId: 7,
+        defaultBranch: "main",
+      })
+      .where(
+        and(
+          eq(repositoryConnections.workspaceId, workspaceId),
+          eq(repositoryConnections.kind, "context"),
+        ),
+      );
+    return forge!;
+  }
+
+  test.each([
+    "Start work",
+    "Start coding",
+    "Retry delivery",
+    "Reviewed coding",
+  ])(
     "%s records Story delivery across sessions",
     async (action) => {
       const coding = action !== "Start work";
@@ -14161,7 +14203,7 @@ Merged in 2024. Tracker: completed.
         await deliveryFixture(status);
       await index(
         pinnedRevision,
-        action === "Start coding"
+        action === "Start coding" || action === "Reviewed coding"
           ? ""
           : `delivery: {status: not-started, assignees: ["@lin@remote.example"]}`,
       );
@@ -14304,6 +14346,39 @@ Merged in 2024. Tracker: completed.
             .set({ contextPublicationMode })
             .where(eq(workspaces.id, workspaceId));
         if (action === "Retry delivery") await setMode("forge_review");
+        const reviewUrl = "https://git.example/team/context/pulls/4";
+        if (action === "Reviewed coding") {
+          await connectDeliveryForge(workspaceId);
+          let pull: object | undefined;
+          vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+            const endpoint = new URL(url).pathname;
+            if (endpoint.endsWith("/branches/main"))
+              return Response.json({ name: "main", protected: true });
+            if (endpoint.endsWith("/pulls/4")) return Response.json(pull);
+            if (init.method === "POST") {
+              const { head: branch, body } = JSON.parse(String(init.body));
+              const sha = git("--git-dir=origin.git", "rev-parse", branch);
+              pull = {
+                id: 4,
+                number: 4,
+                title: "Delivery",
+                html_url: reviewUrl,
+                head: { ref: branch, sha },
+                base: { ref: "main", sha: original },
+                body,
+                state: "open",
+                merged: false,
+                merge_commit_sha: null,
+                updated_at: new Date().toISOString(),
+              };
+              return Response.json(pull);
+            }
+            return Response.json([]);
+          });
+          onTestFinished(() => {
+            vi.unstubAllGlobals();
+          });
+        }
         const created = await start(path);
         expect(created.statusCode, created.body).toBe(201);
         onTestFinished(() => closeInteractiveSession(created.json().id));
@@ -14318,6 +14393,22 @@ Merged in 2024. Tracker: completed.
         } else expect(created.json().deliveryError).toBeUndefined();
         const replay = await start(path);
         expect(replay.json().id).toBe(created.json().id);
+        if (action === "Reviewed coding") {
+          expect(created.json().deliveryReviewUrl, created.body).toBe(
+            reviewUrl,
+          );
+          expect(head).toBe(original);
+          expect(await read()).toMatchObject({
+            delivery: { status: "not-started", assignees: [] },
+            deliveryReview: {
+              status: "in-progress",
+              state: "pending",
+              url: reviewUrl,
+            },
+          });
+          expect(replay.json().deliveryReviewUrl).toBe(reviewUrl);
+          return;
+        }
         if (action === "Retry delivery")
           expect(replay.json().deliveryError).toBeTruthy();
         else expect(replay.json().deliveryError).toBeUndefined();
@@ -14362,6 +14453,196 @@ Merged in 2024. Tracker: completed.
       });
       expect((await read()).delivery).toEqual(result.delivery);
       expect((await change("done")).statusCode).toBe(409);
+    },
+    30000,
+  );
+
+  test.each(["direct", "forge_review"] as const)(
+    "delivery respects %s policy and protected branches across sessions",
+    async (mode) => {
+      const { index, workspaceId, headers, path, base, read } =
+        await deliveryFixture();
+      await index(pinnedRevision, "delivery: {status: not-started}");
+      const second = { origin, cookie: await signIn() };
+      const forge = await connectDeliveryForge(workspaceId);
+      await database.db
+        .update(workspaces)
+        .set({ contextPublicationMode: mode })
+        .where(eq(workspaces.id, workspaceId));
+      const change = () =>
+        app.inject({
+          method: "POST",
+          url: `${base}/stories/delivery`,
+          headers,
+          payload: { path, action: "start", baseRevision: pinnedRevision },
+        });
+      let protectedBranch = mode === "direct";
+      let offline = true;
+      let closed = false;
+      let merged = false;
+      let changedHead = false;
+      const acceptedRevision = "c".repeat(40);
+      let submissions = 0;
+      let lostLookup = mode === "forge_review";
+      let writes = 0;
+      repositoryFiles[0]!.content += "\nIndependent Git edit\n";
+      const reviewUrl = "https://git.example/team/context/pulls/1";
+      const revision = "d".repeat(40);
+      let proposal: { head: string; body: string } | undefined;
+      let reviewPayload: unknown;
+      vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+        if (offline) return new Response(null, { status: 401 });
+        const endpoint = new URL(url).pathname;
+        if (endpoint.endsWith("/branches/main"))
+          return Response.json({ name: "main", protected: protectedBranch });
+        const pull = proposal && {
+          id: 1,
+          number: 1,
+          title: "Delivery",
+          body: proposal.body,
+          html_url: reviewUrl,
+          head: {
+            ref: proposal.head,
+            sha: changedHead ? "f".repeat(40) : revision,
+          },
+          base: { ref: "main", sha: pinnedRevision },
+          state: closed ? "closed" : "open",
+          merged,
+          merge_commit_sha: merged ? acceptedRevision : null,
+          updated_at: new Date().toISOString(),
+        };
+        if (endpoint.endsWith("/pulls/1")) {
+          reviewPayload = pull;
+          return Response.json(pull);
+        }
+        if (endpoint.endsWith("/pulls") && init.method === "POST") {
+          submissions++;
+          proposal = JSON.parse(String(init.body));
+          throw new Error("Lost review response");
+        }
+        if (endpoint.endsWith("/pulls") && pull && lostLookup) {
+          lostLookup = false;
+          throw new Error("Cannot check the submission yet");
+        }
+        if (endpoint.endsWith("/pulls"))
+          return Response.json(pull ? [pull] : []);
+        throw new Error(endpoint);
+      });
+      onTestFinished(() => {
+        vi.unstubAllGlobals();
+      });
+      publishStory = async (input) => {
+        writes++;
+        expect(input.advanceSource).toBe(!protectedBranch && mode === "direct");
+        expect(input.files).toHaveLength(1);
+        expect(input.files[0]!.content).toContain("Independent Git edit");
+        expect(input.files[0]!.content).toContain("status: in-progress");
+        expect(input.files[0]!.content).toContain("@ada@team.example");
+        return { revision, branch: input.branch, filesWritten: 1 };
+      };
+      if (mode === "direct") {
+        expect((await change()).statusCode).toBe(503);
+        expect(writes).toBe(0);
+      }
+      offline = false;
+      if (mode === "forge_review")
+        expect((await change()).statusCode).toBe(503);
+      const response = await change();
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toMatchObject({ reviewUrl });
+      expect((await change()).json()).toMatchObject({ reviewUrl });
+      expect(submissions).toBe(1);
+      expect(writes).toBe(1);
+      const other = async () =>
+        (
+          await app.inject({
+            url: `${base}/artifact?path=${path}`,
+            headers: second,
+          })
+        ).json();
+      expect(await other()).toMatchObject({
+        delivery: { status: "not-started", assignees: [] },
+        deliveryReview: {
+          state: "pending",
+          status: "in-progress",
+          assignees: ["@ada@team.example"],
+          url: reviewUrl,
+        },
+        deliveryHistory: [],
+      });
+      const notify = async (merged: boolean) => {
+        const deliveryId = crypto.randomUUID();
+        await database.db.insert(gitForgeWebhookDeliveries).values({
+          connectionId: forge!.id,
+          deliveryId,
+          event: merged ? "pull_request" : "pull_request_rejected",
+          checksum: "a".repeat(64),
+          rawBody: JSON.stringify({
+            number: 1,
+            action: merged ? "closed" : "reviewed",
+            repository: { id: 7 },
+            review: { type: "reject", content: "Needs changes" },
+            pull_request: reviewPayload,
+          }),
+        });
+        execFileSync(
+          process.execPath,
+          [
+            "--import",
+            "tsx",
+            "--input-type=module",
+            "-e",
+            `
+        import {createDatabase} from "@werkli/database";
+        import {processForgejoWebhookDelivery} from "./src/service.ts";
+        const {db,pool}=createDatabase(process.env.TEST_DATABASE_URL);
+        const job=JSON.parse(process.argv[1]);
+        for(const attempt of ["review", "redelivery"]){
+          await processForgejoWebhookDelivery(db,job,attempt,async()=>{throw new Error()},"unused");
+        }
+        await pool.end();
+      `,
+            JSON.stringify({ connectionId: forge!.id, deliveryId }),
+          ],
+          { cwd: new URL("../../worker/", import.meta.url), timeout: 15000 },
+        );
+      };
+      if (mode === "direct") {
+        await notify(false);
+        expect((await read()).deliveryReview.state).toBe("changes-requested");
+        expect((await other()).deliveryReview.state).toBe("changes-requested");
+      }
+      changedHead = true;
+      expect((await read()).deliveryReview.state).toBe("conflict");
+      expect((await change()).statusCode).toBe(409);
+      changedHead = false;
+      closed = true;
+      expect((await read()).deliveryReview.state).toBe("closed");
+      expect((await other()).delivery.status).toBe("not-started");
+      if (mode === "direct") {
+        protectedBranch = false;
+        expect((await change()).json()).toMatchObject({ reviewUrl: null });
+        expect(writes).toBe(2);
+      } else {
+        merged = true;
+        expect((await read()).deliveryReview.state).toBe("merged");
+        await notify(true);
+        await index(
+          acceptedRevision,
+          `delivery: {status: in-progress, assignees: ["@ada@team.example"]}`,
+        );
+        for (const client of [read, other]) {
+          const accepted = await client();
+          expect(accepted.deliveryReview).toBeUndefined();
+          expect(accepted.delivery).toEqual({
+            status: "in-progress",
+            assignees: ["@ada@team.example"],
+          });
+          expect(accepted.deliveryHistory).toMatchObject([
+            { cause: "start", actor: "Administrator" },
+          ]);
+        }
+      }
     },
     30000,
   );

@@ -223,6 +223,7 @@ export interface GitForgeCoreProvider {
 }
 
 export interface GitForgeProvider extends GitForgeCoreProvider {
+  requiresReview(fullName: string, branch: string): Promise<boolean>;
   readonly type: GitForgeProviderType;
   findOperationPullRequest(
     input: GitForgePullRequestIdentity,

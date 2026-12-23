@@ -1,9 +1,12 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Browser, type Page } from "@playwright/test";
 
-test("track work from Story details and reopen it without a thread", async ({
-  page,
-  browser,
-}) => {
+for (const mode of ["direct", "forge_review"])
+  test(`track work from Story details with ${mode} publication`, async ({
+    page,
+    browser,
+  }) => trackWork(page, browser, mode));
+
+async function trackWork(page: Page, browser: Browser, mode: string) {
   const workspaceId = "11111111-2222-4333-8444-555555555555";
   const base = `/api/workspaces/${workspaceId}`;
   const path = "context/product/stories/refunds.md";
@@ -13,6 +16,9 @@ test("track work from Story details and reopen it without a thread", async ({
   let delivery = { status: "not-started", assignees: ["@ada@team.example"] };
   let history: object[] = [];
   let offline = true;
+  let review:
+    | { state: string; url: string; status: string; assignees: string[] }
+    | undefined;
   for (const client of [page, reader]) {
     const editor = client === page;
     await client.route(
@@ -24,6 +30,17 @@ test("track work from Story details and reopen it without a thread", async ({
           expect(editor).toBe(true);
           const body = request.postDataJSON();
           expect(body).toMatchObject({ baseRevision: revision, path });
+          if (mode === "forge_review") {
+            review = {
+              state: "pending",
+              url: "https://git.example/team/context/pulls/1",
+              status: "in-progress",
+              assignees: [...delivery.assignees, "@sam@team.example"],
+            };
+            return route.fulfill({
+              json: { revision: "b".repeat(40), reviewUrl: review.url },
+            });
+          }
           if (offline) {
             offline = false;
             return route.fulfill({
@@ -81,7 +98,7 @@ test("track work from Story details and reopen it without a thread", async ({
                 ? ["workspace.view", "engineering.use"]
                 : ["workspace.view"],
               capabilities: ["core", "product"],
-              contextPublicationMode: "direct",
+              contextPublicationMode: mode,
             },
           ],
           "/api/account/theme": { themePreference: "system" },
@@ -102,6 +119,8 @@ test("track work from Story details and reopen it without a thread", async ({
               relationships: [],
             },
             delivery,
+            deliveryReview:
+              review?.state === "rejected" ? { ...review, url: null } : review,
             deliveryHistory: history,
             indexedRevision: revision,
             sourceRevision: revision,
@@ -126,6 +145,78 @@ test("track work from Story details and reopen it without a thread", async ({
     await client.goto(url);
   }
   const status = page.getByRole("combobox", { name: "Delivery status" });
+  if (mode === "forge_review") {
+    test.setTimeout(60_000);
+    const start = page.getByRole("button", { name: "Start work" });
+    await start.click();
+    await expect(status).toBeDisabled();
+    await reader.reload();
+    for (const client of [page, reader]) {
+      await expect(client.getByText("Pending delivery review")).toBeVisible();
+      await expect(
+        client.getByText("Proposed status: In progress"),
+      ).toBeVisible();
+      await expect(
+        client.getByRole("link", { name: "Open delivery review" }),
+      ).toHaveAttribute("href", review!.url);
+    }
+    await expect(status).toHaveValue("not-started");
+    await expect(
+      reader.getByText("Not started", { exact: true }),
+    ).toBeVisible();
+    for (const state of [
+      "unavailable",
+      "conflict",
+      "changes-requested",
+      "closed",
+      "rejected",
+    ]) {
+      review!.state = state;
+      for (const client of [page, reader]) {
+        if (
+          state === "conflict" ||
+          state === "changes-requested" ||
+          state === "closed"
+        )
+          await client.getByRole("button", { name: "Refresh review" }).click();
+        else await client.reload();
+        await expect(
+          client.getByText(
+            {
+              closed: /Review closed/,
+              conflict: /Delivery conflict/,
+              unavailable: /Cannot verify delivery review/,
+              "changes-requested": /Reviewer requested changes/,
+              rejected: /Delivery review rejected/,
+            }[state]!,
+          ),
+        ).toBeVisible();
+      }
+    }
+    await start.click();
+    await expect(start).toBeDisabled();
+    review!.state = "merged";
+    await page.reload();
+    await expect(page.getByText(/Review merged/)).toBeVisible();
+    await expect(status).toHaveValue("not-started");
+    await expect(start).toBeDisabled();
+    delivery = { status: "in-progress", assignees: review!.assignees };
+    review = undefined;
+    revision = "c".repeat(40);
+    for (const client of [page, reader]) {
+      await client.reload();
+      await expect(
+        client.getByText("@sam@team.example", { exact: true }),
+      ).toBeVisible();
+      await expect(client.getByText("Pending delivery review")).toHaveCount(0);
+    }
+    await expect(status).toHaveValue("in-progress");
+    await expect(
+      reader.getByText("In progress", { exact: true }),
+    ).toBeVisible();
+    await reader.close();
+    return;
+  }
   await expect(status).toHaveValue("not-started");
   await page.getByRole("button", { name: "Start work" }).click();
   await expect(status).toBeDisabled();
@@ -158,4 +249,4 @@ test("track work from Story details and reopen it without a thread", async ({
   await expect(status).toHaveValue("not-started");
   await expect(page.getByRole("button", { name: "Start work" })).toBeEnabled();
   await reader.close();
-});
+}

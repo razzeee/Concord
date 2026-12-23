@@ -211,7 +211,7 @@ import {
   storyMockupRequestSchema,
   bulkStoryEditSchema,
   changeStoryDeliverySchema,
-  deliveryEventSchema,
+  deliveryProposalSchema,
   type ContextPublicationMode,
   workbenchStorySelectionSchema,
   storyDeliverySchema,
@@ -472,6 +472,7 @@ import {
   gitForgePullRequestUrl,
   gitHttpUsername,
   GitForgeRequestError,
+  GitForgePullRequestRejectedError,
   GitForgePreflightError,
   type GitForgePullRequestDetail,
   type RepositorySnapshotReader,
@@ -1582,6 +1583,136 @@ export function registerPlatformExtensionRoutes(
     );
   }
 
+  async function deliveryReview(
+    reader: Pick<Database, "select">,
+    workspaceId: string,
+    connectionId: string,
+    storyId: string,
+    status: string | undefined,
+  ) {
+    const [row] = await reader
+      .select({ action: auditEvents.action, metadata: auditEvents.metadata })
+      .from(auditEvents)
+      .where(
+        and(
+          eq(auditEvents.workspaceId, workspaceId),
+          or(
+            and(
+              eq(auditEvents.targetId, connectionId),
+              inArray(auditEvents.action, [
+                "story.review_requested",
+                "story.delivery_review_failed",
+              ]),
+              sql`${auditEvents.metadata}->'delivery'->>'storyId' = ${storyId}`,
+            ),
+            and(
+              eq(auditEvents.action, "story.delivery"),
+              eq(auditEvents.targetId, storyId),
+              sql`${auditEvents.metadata}->>'connectionId' = ${connectionId}`,
+              sql`${auditEvents.metadata}->>'cause' <> 'git'`,
+            ),
+          ),
+        ),
+      )
+      .orderBy(desc(auditEvents.id))
+      .limit(1);
+    if (!row || row.action === "story.delivery") return;
+    const {
+      operationId,
+      sourceGeneration,
+      revision,
+      pullRequest,
+      pullRequestUrl,
+      delivery,
+      base,
+      rejected,
+    } = z
+      .object({
+        operationId: z.string(),
+        sourceGeneration: z.number(),
+        revision: z.string(),
+        pullRequest: z.number().nullable(),
+        pullRequestUrl: z.string().nullable(),
+        base: z.string(),
+        rejected: z.boolean().optional(),
+        delivery: deliveryProposalSchema,
+      })
+      .parse(row.metadata);
+    const repo = await deliveryRepository(
+      workspaceId,
+      { repositoryKind: "context" },
+      reader,
+    );
+    if (
+      !repo ||
+      repo.id !== connectionId ||
+      repo.pin.sourceGeneration !== sourceGeneration
+    )
+      return;
+    const proposal = { ...delivery.proposal, url: pullRequestUrl, revision };
+    if (rejected) return { ...proposal, state: "rejected" as const };
+    const head = `werkli/stories-${operationId}`;
+    const unavailable = { ...proposal, state: "unavailable" as const };
+    const pull = await (async () => {
+      const provider = forgeProviderFor(repo.forge, options.encryptionKey);
+      if (pullRequest)
+        return provider.getPullRequest(repo.fullName, pullRequest);
+      const found = await provider.findOperationPullRequest({
+        operationId,
+        fullName: repo.fullName,
+        base,
+        head,
+      });
+      if (!found) return undefined;
+      return provider.getPullRequest(repo.fullName, found.number);
+    })().catch(() => null);
+    if (pull === undefined) return { ...proposal, state: "rejected" as const };
+    if (!pull || pull.headRef !== head || pull.baseRef !== base)
+      return unavailable;
+    proposal.url = pull.url;
+    if (pull.merged) {
+      if (pull.mergeRevision) {
+        const [indexed] = await reader
+          .select({ id: contextIndexRuns.id })
+          .from(contextIndexRuns)
+          .where(
+            and(
+              eq(contextIndexRuns.connectionId, connectionId),
+              eq(contextIndexRuns.revision, pull.mergeRevision),
+              eq(contextIndexRuns.status, "completed"),
+            ),
+          )
+          .limit(1);
+        if (indexed) return;
+      }
+      if (status === proposal.status) return;
+      return { ...proposal, state: "merged" as const };
+    }
+    if (pull.state === "closed")
+      return { ...proposal, state: "closed" as const };
+    if (pull.headSha !== revision || (status && status !== delivery.event.from))
+      return { ...proposal, state: "conflict" as const };
+    const [review] = await reader
+      .select({ metadata: auditEvents.metadata })
+      .from(auditEvents)
+      .where(
+        and(
+          eq(auditEvents.workspaceId, workspaceId),
+          eq(auditEvents.targetId, connectionId),
+          eq(auditEvents.action, "story.delivery_reviewed"),
+          sql`${auditEvents.metadata}->>'operationId' = ${operationId}`,
+        ),
+      )
+      .orderBy(
+        desc(sql`${auditEvents.metadata}->>'sourceTimestamp'`),
+        desc(auditEvents.id),
+      )
+      .limit(1);
+    if (review?.metadata.decision === "rejected")
+      return { ...proposal, state: "changes-requested" as const };
+    return { ...proposal, state: "pending" as const };
+  }
+
   async function publishContextBatch(
     ctx: WorkspaceActorContext,
     reply: FastifyReply,
@@ -1607,11 +1738,7 @@ export function registerPlatformExtensionRoutes(
       message: string;
       files: { path: string; content: string }[];
       removeSkills?: string[];
-      delivery?: {
-        storyId: string;
-        threadId?: string;
-        event: Omit<ReturnType<typeof deliveryEventSchema.parse>, "at">;
-      };
+      delivery?: z.infer<typeof deliveryProposalSchema>;
     },
   ) {
     const publishBatch = options.skillPublisher;
@@ -1622,23 +1749,23 @@ export function registerPlatformExtensionRoutes(
         "Context publication is unavailable.",
       );
     const skills = subject === "skills";
-    const review =
-      mode === "forge_review"
+    const connected =
+      mode === "forge_review" || (delivery && repo.gitForgeConnectionId)
         ? await deliveryRepository(ctx.workspaceId, {
             repositoryKind: "context",
             connectionId: repo.id,
             sourceGeneration: repo.sourceGeneration,
           })
         : null;
-    if (mode === "forge_review" && !review)
+    if (mode === "forge_review" && !connected)
       throw new ExtensionHttpError(
         409,
-        "forge_review_unavailable",
+        delivery ? "review_required" : "forge_review_unavailable",
         `Connect a Git forge to submit ${subject} for review.`,
       );
     const operationId = crypto.randomUUID();
     const branch = `werkli/${subject}-${operationId}`;
-    return db.transaction(async (tx) => {
+    const result = await db.transaction(async (tx) => {
       let action: "workspace.setup" | "product.use" | "engineering.use" =
         "workspace.setup";
       if (!skills) {
@@ -1706,7 +1833,56 @@ export function registerPlatformExtensionRoutes(
           "not_found",
           "Repository was not found",
         );
-      let published;
+      const base = ref.replace(/^refs\/heads\//, "");
+      const provider =
+        connected &&
+        (access.personalProvider ??
+          forgeProviderFor(connected.forge, options.encryptionKey));
+      const unavailable = new ExtensionHttpError(
+        503,
+        "delivery_unavailable",
+        "Werkli could not check the context branch. Check the Git connection and retry.",
+      );
+      if (delivery && repo.gitForgeConnectionId && !provider) throw unavailable;
+      if (delivery && connected) {
+        const existing = await deliveryReview(
+          tx,
+          ctx.workspaceId,
+          repo.id,
+          delivery.storyId,
+          delivery.event.from,
+        );
+        if (
+          existing &&
+          existing.state !== "closed" &&
+          existing.state !== "rejected"
+        ) {
+          if (existing.state === "unavailable") throw unavailable;
+          if (
+            existing.state === "pending" &&
+            existing.status === delivery.proposal.status &&
+            JSON.stringify(existing.assignees) ===
+              JSON.stringify(delivery.proposal.assignees)
+          )
+            return { revision: existing.revision, reviewUrl: existing.url };
+          throw new ExtensionHttpError(
+            409,
+            "delivery_conflict",
+            "Resolve the existing delivery review on the Git host, then refresh.",
+          );
+        }
+      }
+      const review =
+        connected &&
+        (mode === "forge_review" ||
+          (await provider!
+            .requiresReview(connected.fullName, base)
+            .catch(() => {
+              throw unavailable;
+            })))
+          ? connected
+          : null;
+      let published: { revision: string };
       try {
         const author = werkliCommitAuthor(ctx.user.name);
         published = await publishBatch({
@@ -1736,7 +1912,7 @@ export function registerPlatformExtensionRoutes(
         if (delivery) {
           const observed = await options.skillResolver!({
             url,
-            ref,
+            ref: review ? branch : ref,
             ...auth,
           }).catch(() => null);
           const snapshot =
@@ -1769,27 +1945,72 @@ export function registerPlatformExtensionRoutes(
             skills ? "skill_review_unavailable" : "story_review_unavailable",
             () =>
               `Changes are on branch ${branch}. The pull request could not be confirmed.`,
-            () =>
-              (
-                access.personalProvider ??
-                forgeProviderFor(review.forge, options.encryptionKey)
-              ).ensurePullRequest({
+            async () => {
+              const identity = {
                 fullName: review.fullName,
                 operationId,
-                title: message,
-                body: [
-                  skills
-                    ? "Apply these workspace skill changes after review."
-                    : "Review the changes to the selected stories.",
-                  pullRequestAttribution(
-                    review.forge.managed ? ctx.user.name : undefined,
-                  ),
-                ].join("\n\n"),
-                base: ref.replace(/^refs\/heads\//, ""),
+                base,
                 head: branch,
-              }),
+              };
+              try {
+                return await provider!.ensurePullRequest({
+                  ...identity,
+                  matchOperationOnly: !!delivery,
+                  title: message,
+                  body: [
+                    skills
+                      ? "Apply these workspace skill changes after review."
+                      : "Review the changes to the selected stories.",
+                    pullRequestAttribution(
+                      review.forge.managed ? ctx.user.name : undefined,
+                    ),
+                  ].join("\n\n"),
+                });
+              } catch (error) {
+                if (!delivery) throw error;
+                const rejected =
+                  error instanceof GitForgePullRequestRejectedError;
+                const recovered = rejected
+                  ? null
+                  : await provider!
+                      .findOperationPullRequest(identity)
+                      .catch(() => null);
+                if (recovered) return recovered;
+                await recordAudit(tx, {
+                  workspaceId: ctx.workspaceId,
+                  actorId: ctx.user.id,
+                  action: "story.delivery_review_failed",
+                  targetType: "repository_connection",
+                  targetId: repo.id,
+                  requestId: reply.request.id,
+                  outcome: "failed",
+                  metadata: {
+                    operationId,
+                    sourceGeneration: repo.sourceGeneration,
+                    revision: published.revision,
+                    base,
+                    delivery,
+                    pullRequest: null,
+                    pullRequestUrl: null,
+                    rejected,
+                  },
+                });
+                return rejected
+                  ? new ExtensionHttpError(
+                      409,
+                      "delivery_rejected",
+                      "The Git host rejected the delivery review. Check branch permissions, then refresh and try again.",
+                    )
+                  : new ExtensionHttpError(
+                      503,
+                      "delivery_unconfirmed",
+                      "Werkli could not confirm the review. Retry to check the Git host.",
+                    );
+              }
+            },
           )
         : null;
+      if (pr instanceof ExtensionHttpError) return pr;
       if (!pr) {
         if (skills) await retireAdoptedSkills(tx, ctx.workspaceId, files);
         const now = new Date();
@@ -1862,11 +2083,14 @@ export function registerPlatformExtensionRoutes(
           paths: [...files.map((file) => file.path), ...(removeSkills ?? [])],
           pullRequest: pr?.number ?? null,
           pullRequestUrl: pr?.url ?? null,
+          ...(pr && delivery && { delivery, base }),
           sourceGeneration: repo.sourceGeneration,
         },
       });
       return { revision: published.revision, reviewUrl: pr?.url ?? null };
     });
+    if (result instanceof ExtensionHttpError) throw result;
+    return result;
   }
 
   app.get("/api/workspaces/:workspaceId/skills", async (request, reply) => {
@@ -5547,7 +5771,7 @@ export function registerPlatformExtensionRoutes(
         "You cannot change delivery in this workspace.",
       );
     const row = await contextRepository(ctx);
-    if (row?.mode !== "direct")
+    if (!row)
       throw new ExtensionHttpError(
         409,
         "review_required",
@@ -5628,14 +5852,7 @@ export function registerPlatformExtensionRoutes(
     )
       throw conflict;
     const before =
-      current ??
-      (await storyDelivery(
-        ctx.workspaceId,
-        ctx.access,
-        base,
-        run,
-        codingThreadId,
-      ));
+      current ?? (await storyDelivery(ctx.workspaceId, ctx.access, base, run));
     if ("uncertain" in before && before.uncertain) throw conflict;
     const status =
       action === "start" || action === "reopen" ? "in-progress" : action;
@@ -5675,7 +5892,7 @@ export function registerPlatformExtensionRoutes(
     const content = renderStoryDelivery(source.content, status, starter);
     return publishContextBatch(ctx, reply, repo, {
       subject: "stories",
-      mode: "direct",
+      mode: row.mode,
       url,
       ref,
       auth,
@@ -5684,6 +5901,7 @@ export function registerPlatformExtensionRoutes(
       files: [{ path, content }],
       delivery: {
         storyId: base.stableId,
+        proposal: { status, assignees: [...before.assignees, ...added] },
         ...(codingThreadId && { threadId: codingThreadId }),
         event: {
           cause: codingThreadId ? "coding" : action,
@@ -6694,7 +6912,6 @@ export function registerPlatformExtensionRoutes(
     access: WorkspaceAccess,
     story: typeof indexedContextArtifacts.$inferSelect,
     run: typeof contextIndexRuns.$inferSelect,
-    codingThreadId?: string,
   ) {
     const { properties } = story;
     const delivery = storyDeliverySchema.safeParse(properties.delivery).data;
@@ -6710,7 +6927,7 @@ export function registerPlatformExtensionRoutes(
       access,
       story,
       run,
-      codingThreadId,
+      true,
     );
     return { status, assignees, uncertain };
   }
@@ -6720,7 +6937,7 @@ export function registerPlatformExtensionRoutes(
     access: WorkspaceAccess,
     { path, stableId }: typeof indexedContextArtifacts.$inferSelect,
     { revision }: typeof contextIndexRuns.$inferSelect,
-    codingThreadId?: string,
+    initializing = false,
   ) {
     const threads = await db
       .select({
@@ -6734,8 +6951,8 @@ export function registerPlatformExtensionRoutes(
         and(
           eq(interactiveThreads.workspaceId, workspaceId),
           eq(interactiveThreads.reviewHandoff, false),
-          codingThreadId
-            ? ne(interactiveThreads.id, codingThreadId)
+          initializing
+            ? sql`coalesce(${interactiveThreads.clientRequestId}, '') not like 'coding:%'`
             : undefined,
           eq(interactiveThreads.status, "active"),
           or(
@@ -8416,6 +8633,14 @@ export function registerPlatformExtensionRoutes(
                 }
                 const ctxBranch =
                   contextRepo.ref || contextRepo.defaultBranch || "main";
+                const requiresReview = await ctxProvider
+                  .requiresReview(
+                    contextRepo.fullName,
+                    ctxBranch.replace(/^refs\/heads\//, ""),
+                  )
+                  .catch(() => null);
+                if (requiresReview === null) return "write_failed";
+                if (requiresReview) return "requires_review";
                 const fileInfo = await ctxProvider
                   .getFileContent(
                     contextRepo.fullName,
@@ -11007,21 +11232,31 @@ export function registerPlatformExtensionRoutes(
       if (body.codingRequestId && created.storyPath && created.storyRevision) {
         try {
           if (created.deduplicated) {
-            const [accepted] = await db
-              .select({ id: auditEvents.id })
+            const [publication] = await db
+              .select({ metadata: auditEvents.metadata })
               .from(auditEvents)
               .where(
                 and(
                   eq(auditEvents.workspaceId, ctx.workspaceId),
                   eq(auditEvents.actorId, ctx.user.id),
-                  eq(auditEvents.action, "story.delivery"),
-                  sql`${auditEvents.metadata}->>'threadId' = ${created.id}`,
+                  or(
+                    and(
+                      eq(auditEvents.action, "story.delivery"),
+                      sql`${auditEvents.metadata}->>'threadId' = ${created.id}`,
+                    ),
+                    and(
+                      eq(auditEvents.action, "story.review_requested"),
+                      sql`${auditEvents.metadata}->'delivery'->>'threadId' = ${created.id}`,
+                    ),
+                  ),
                 ),
               )
               .limit(1);
-            if (!accepted)
+            if (!publication)
               deliveryError =
                 "Check the Story before retrying. The earlier delivery update is unconfirmed.";
+            else if (typeof publication.metadata.pullRequestUrl === "string")
+              deliveryReviewUrl = publication.metadata.pullRequestUrl;
           } else {
             const result = await changeStoryDelivery(
               ctx,
@@ -19544,6 +19779,7 @@ export function registerPlatformExtensionRoutes(
     notifyWorkbenchCommandTerminal,
     notifyThreadUpdated,
     storyDelivery,
+    deliveryReview,
   };
 }
 import { readPage } from "./workbench-text.js";

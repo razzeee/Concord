@@ -697,6 +697,16 @@ export function createForgejoProvider(
       return parseWebhook(await readJson(response));
     },
     findOperationPullRequest,
+    async requiresReview(fullName, branch) {
+      const response = await repoFetch(
+        fullName,
+        `branches/${encodeURIComponent(branch)}`,
+      );
+      await assertOk(response);
+      return z
+        .object({ name: z.literal(branch), protected: z.boolean() })
+        .parse(await readJson(response)).protected;
+    },
     async ensurePullRequest(input) {
       const existing = await findOperationPullRequest(input);
       if (existing) return existing;

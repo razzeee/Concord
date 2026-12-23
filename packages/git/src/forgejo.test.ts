@@ -18,6 +18,34 @@ import {
   verifyForgejoWebhook,
 } from "./index.js";
 
+it.each(["forgejo", "github", "gitlab"] as const)(
+  "reads %s branch protection and refuses incomplete responses",
+  async (type) => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json({ name: "release/a", protected: true }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ name: "release/a", protected: false, can_push: true }),
+      )
+      .mockResolvedValueOnce(Response.json({ name: "release/a" }));
+    const provider = createGitForgeProvider(
+      type,
+      type === "github" ? "https://github.com" : "https://git.example",
+      "token",
+      fetcher,
+    );
+    const check = () => provider.requiresReview("team/context", "release/a");
+    await expect(check()).resolves.toBe(true);
+    expect(String(fetcher.mock.calls[0]![0])).toContain(
+      "/branches/release%2Fa",
+    );
+    await expect(check()).resolves.toBe(false);
+    await expect(check()).rejects.toThrow();
+  },
+);
+
 describe("Forgejo pull request checks", () => {
   const sha = "a".repeat(40);
   const empty = { sha: "", total_count: 0, statuses: null, state: "" };

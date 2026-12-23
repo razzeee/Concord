@@ -8,9 +8,9 @@
 
 **Classification:** local-acceptance
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] Permit direct delivery-only writes only with explicit workspace permission and a writable branch. Use ordinary specification review for mixed changes. Apply the same checks to automated updates.
-- [ ] Show the pending proposal and authoritative values separately. Keep the published status and Assignees until acceptance. Surface rejection, closure and conflicts with a recovery path.
-- [ ] Reconcile acceptance exactly once. Preserve independent edits and avoid duplicate requests after a timeout.
-- [ ] Simulate protected and writable branches, unavailable credentials and competing edits. Verify policy enforcement through the API and visible pending, rejected and accepted states in two sessions.
+- [x] Permit direct delivery-only writes only with explicit workspace permission and a writable branch. Use ordinary specification review for mixed changes. Apply the same checks to automated updates.
+- [x] Show the pending proposal and authoritative values separately. Keep the published status and Assignees until acceptance. Surface rejection, closure and conflicts with a recovery path.
+- [x] Reconcile acceptance exactly once. Preserve independent edits and avoid duplicate requests after a timeout.
+- [x] Simulate protected and writable branches, unavailable credentials and competing edits. Verify policy enforcement through the API and visible pending, rejected and accepted states in two sessions.

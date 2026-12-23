@@ -799,6 +799,20 @@ export function createGitLabProvider(
     findOperationPullRequest(input) {
       return findPullRequest(input, false);
     },
+    async requiresReview(fullName, branch) {
+      const response = await request(
+        "GET",
+        `${projectPath(fullName)}/repository/branches/${encodeURIComponent(branch)}`,
+      );
+      const info = z
+        .object({
+          name: z.literal(branch),
+          protected: z.boolean(),
+          can_push: z.boolean().optional(),
+        })
+        .parse(await readJson(response));
+      return info.protected || info.can_push !== true;
+    },
 
     async ensurePullRequest(input) {
       const mrsPath = `${projectPath(input.fullName)}/merge_requests`;

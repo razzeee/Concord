@@ -525,6 +525,13 @@ export function createGitHubProvider(
       );
     },
     findOperationPullRequest,
+    async requiresReview(name, branch) {
+      return z
+        .object({ name: z.literal(branch), protected: z.boolean() })
+        .parse(
+          await read(`${repo(name)}/branches/${encodeURIComponent(branch)}`),
+        ).protected;
+    },
     async ensurePullRequest(input) {
       const existing = await findOperationPullRequest(input);
       if (existing) return existing;

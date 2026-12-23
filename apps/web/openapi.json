@@ -74678,6 +74678,57 @@
                         "failed"
                       ]
                     },
+                    "deliveryReview": {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "not-started",
+                            "in-progress",
+                            "in-review",
+                            "done"
+                          ]
+                        },
+                        "assignees": {
+                          "default": [],
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "pending",
+                            "closed",
+                            "conflict",
+                            "unavailable",
+                            "merged",
+                            "rejected",
+                            "changes-requested"
+                          ]
+                        },
+                        "url": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "uri"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "assignees",
+                        "state",
+                        "url"
+                      ],
+                      "additionalProperties": false
+                    },
                     "deliveryHistory": {
                       "type": "array",
                       "items": {

@@ -4609,15 +4609,23 @@ function StoryDelivery({
   refresh: () => void;
 }) {
   const { status, assignees, uncertain } = detail.delivery!;
+  const review = detail.deliveryReview;
   const update = werkli.usePostApiWorkspacesWorkspaceIdStoriesDelivery({
     mutation: { onSuccess: () => refresh() },
   });
   const stale =
     detail.sourceStatus !== "current" || detail.indexStatus !== "current";
   const waiting =
-    update.data && update.data.revision !== detail.indexedRevision;
+    update.data &&
+    !update.data.reviewUrl &&
+    update.data.revision !== detail.indexedRevision;
   const disabled =
-    stale || uncertain || update.isPending || !!waiting || update.isError;
+    stale ||
+    uncertain ||
+    update.isPending ||
+    !!waiting ||
+    update.isError ||
+    (!!review && review.state !== "closed" && review.state !== "rejected");
   function change(
     action: PostApiWorkspacesWorkspaceIdStoriesDeliveryBodyAction,
     confirmOpenWork = false,
@@ -4720,6 +4728,57 @@ function StoryDelivery({
             ))
           : "Unassigned"}
       </div>
+      {review && (
+        <div
+          role="status"
+          className="flex flex-col gap-1 border-s-2 ps-3 wrap-anywhere"
+        >
+          <strong>
+            {
+              {
+                pending: "Pending delivery review",
+                closed: "Review closed without merging",
+                rejected: "Delivery review rejected",
+                "changes-requested": "Reviewer requested changes",
+                conflict: "Delivery conflict",
+                unavailable: "Cannot verify delivery review",
+                merged: "Review merged. Waiting for the Story index.",
+              }[review.state]
+            }
+          </strong>
+          <span>Proposed status: {deliveryLabels[review.status]}</span>
+          <span>
+            Proposed Assignees: {review.assignees.join(", ") || "Unassigned"}
+          </span>
+          {(review.state === "conflict" ||
+            review.state === "changes-requested") && (
+            <span>
+              Resolve or close the review on the Git host, then refresh.
+            </span>
+          )}
+          {editable &&
+            (review.state === "closed" || review.state === "rejected") && (
+              <span>Check the published values and submit a new change.</span>
+            )}
+          {review.url && (
+            <a
+              className="underline"
+              href={review.url}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Open delivery review
+            </a>
+          )}
+          {(review.state === "unavailable" ||
+            review.state === "conflict" ||
+            review.state === "changes-requested") && (
+            <Button variant="outline" size="sm" onClick={refresh}>
+              Refresh review
+            </Button>
+          )}
+        </div>
+      )}
       {editable && (
         <p className="text-muted-foreground">
           Anyone who can read the Git repository can see the status and
@@ -5670,8 +5729,7 @@ function ArtifactPage() {
                           !revision &&
                           !detail.data.historical &&
                           !workspace?.archivedAt &&
-                          workspace?.contextPublicationMode === "direct" &&
-                          workspace.capabilities.includes("product") &&
+                          workspace?.capabilities.includes("product") &&
                           (workspace.actions.includes("product.use") ||
                             workspace.actions.includes("engineering.use")),
                         )}
