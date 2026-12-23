@@ -3275,6 +3275,12 @@ export async function createApp(options: AppOptions) {
 
     const receipts = gitForgeWebhookDeliveries;
     const reviewAttemptLimit = 24;
+    const exhaustedReview = () =>
+      new HttpError(
+        409,
+        "review_exhausted",
+        "Ask a repository manager to redeliver the original signed webhook.",
+      );
     async function processReview(
       connectionId: string,
       deliveryId: string,
@@ -3315,10 +3321,7 @@ export async function createApp(options: AppOptions) {
                 eq(receipts.connectionId, connectionId),
                 eq(receipts.deliveryId, deliveryId),
                 trigger.kind === "manual"
-                  ? or(
-                      eq(receipts.linkedReviewPending, false),
-                      isNotNull(receipts.linkedReviewRetryAt),
-                    )
+                  ? undefined
                   : eq(receipts.linkedReviewPending, true),
                 trigger.kind === "manual"
                   ? undefined
@@ -3332,6 +3335,12 @@ export async function createApp(options: AppOptions) {
             );
           if (!claimed) return;
           const { connection, receipt } = claimed;
+          if (
+            trigger.kind === "manual" &&
+            receipt.linkedReviewPending &&
+            !receipt.linkedReviewRetryAt
+          )
+            throw exhaustedReview();
           const owned = and(
             eq(receipts.id, receipt.id),
             sql`exists(select from linked_review_leases where operation=${operation} and owner=${owner})`,
@@ -11103,6 +11112,11 @@ export async function createApp(options: AppOptions) {
         const eligible = observations.filter((observation) =>
           platformExtensions.canRetryObservation(context.access, observation),
         );
+        if (
+          !eligible.length &&
+          observations.some((o) => o.kind === "exhausted")
+        )
+          throw exhaustedReview();
         if (observations.length && !eligible.length)
           throw new HttpError(
             403,
@@ -11112,41 +11126,28 @@ export async function createApp(options: AppOptions) {
         let failure: unknown;
         for (const observation of eligible) {
           try {
-            if (typeof observation.receiptId !== "string") {
-              if (typeof observation.linkId === "string")
-                await platformExtensions.retryImplementationLink(
-                  workspaceId,
-                  story.id,
-                  observation.linkId,
-                  request.id,
-                  user.id,
-                );
+            if (observation.kind === "link") {
+              await platformExtensions.retryImplementationLink(
+                workspaceId,
+                story.id,
+                observation.linkId,
+                request.id,
+                user.id,
+              );
               continue;
             }
-            const [receipt] = await db
-              .select({
-                connectionId: receipts.connectionId,
-                deliveryId: receipts.deliveryId,
-              })
-              .from(receipts)
-              .innerJoin(
-                gitForgeConnections,
-                eq(gitForgeConnections.id, receipts.connectionId),
-              )
-              .where(
-                and(
-                  eq(receipts.id, observation.receiptId),
-                  eq(gitForgeConnections.workspaceId, workspaceId),
-                ),
+            if (observation.kind === "signed")
+              await processReview(
+                observation.connectionId,
+                observation.deliveryId,
+                {
+                  kind: "manual",
+                  actorId: user.id,
+                  requestId: request.id,
+                  storyId: story.id,
+                  path,
+                },
               );
-            if (receipt)
-              await processReview(receipt.connectionId, receipt.deliveryId, {
-                kind: "manual",
-                actorId: user.id,
-                requestId: request.id,
-                storyId: story.id,
-                path,
-              });
           } catch (error) {
             failure ??= error;
           }

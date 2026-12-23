@@ -76151,6 +76151,9 @@
                         "canRetry": {
                           "type": "boolean"
                         },
+                        "needsRedelivery": {
+                          "type": "boolean"
+                        },
                         "scopeChanged": {
                           "type": "boolean"
                         }

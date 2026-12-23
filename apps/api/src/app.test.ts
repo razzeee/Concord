@@ -15866,6 +15866,90 @@ Merged in 2024. Tracker: completed.
     expect(writes()).toBe(1);
   }, 60000);
 
+  test("Retry skips exhausted observations and signed redelivery clears the warning", async () => {
+    const {
+      base,
+      headers,
+      path,
+      workspaceId,
+      adminId,
+      repo,
+      send,
+      read,
+      pr,
+      mock,
+      writes,
+    } = await linkedReviewFixture("github");
+    const retry = () =>
+      app.inject({
+        method: "POST",
+        headers,
+        url: `${base}/stories/retry-review`,
+        payload: { path },
+      });
+    const id = crypto.randomUUID();
+    const stale = { ...pr };
+    pr.draft = true;
+    mock.mockResolvedValueOnce(Response.json([stale]));
+    await send("converted_to_draft", 3, pr, id, 503);
+    await database.db
+      .update(gitForgeWebhookDeliveries)
+      .set({
+        linkedReviewAttempts: 23,
+        linkedReviewRetryAt: new Date(Date.now() + 60000),
+      })
+      .where(eq(gitForgeWebhookDeliveries.deliveryId, id));
+    mock.mockResolvedValueOnce(Response.json([stale]));
+    await send("converted_to_draft", 3, pr, id, 503);
+    expect.soft((await read()).delivery).toMatchObject({
+      uncertain: true,
+      canRetry: false,
+      needsRedelivery: true,
+    });
+    expect.soft((await retry()).statusCode).toBe(409);
+    const other = {
+      ...pr,
+      number: 4,
+      id: 44,
+      draft: false,
+      html_url: pr.html_url.replace("/3", "/4"),
+    };
+    await linkSecondRequest(
+      workspaceId,
+      adminId,
+      repo.id,
+      path,
+      other.html_url,
+    );
+    const live = {
+      ...other,
+      updated_at: new Date(Date.parse(pr.created_at) + 6000).toISOString(),
+    };
+    mock.mockImplementation(async (input) =>
+      Response.json(
+        [pr, live].find((r) =>
+          String(input).endsWith(`/pulls/${r.number}`),
+        ) ?? [pr, live],
+      ),
+    );
+    await send("opened", 5, other);
+    expect((await read()).delivery).toMatchObject({
+      uncertain: true,
+      canRetry: true,
+      needsRedelivery: true,
+    });
+    expect((await retry()).statusCode).toBe(204);
+    expect((await read()).delivery).toMatchObject({
+      uncertain: true,
+      canRetry: false,
+      needsRedelivery: true,
+    });
+    await send("converted_to_draft", 3, pr, id);
+    expect((await read()).delivery.uncertain).toBeUndefined();
+    expect((await read()).delivery.needsRedelivery).toBeUndefined();
+    expect(writes()).toBe(2);
+  }, 60000);
+
   test("repository managers can identify exhausted reviews without Story history until signed recovery", async () => {
     const { base, headers, send, pr, workspaceId } =
       await linkedReviewFixture("github");

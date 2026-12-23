@@ -11,5 +11,6 @@ export type GetApiWorkspacesWorkspaceIdArtifact200Delivery = {
   assignees: string[];
   uncertain?: boolean;
   canRetry?: boolean;
+  needsRedelivery?: boolean;
   scopeChanged?: boolean;
 };

@@ -69,6 +69,7 @@ async function trackWork(
   const linkId = "a4f49631-41fe-462d-a551-999ed3e0f9f9";
   let linked = false;
   let canRetry = collaborate !== "owner";
+  let needsRedelivery = false;
   let reviewedUndoUntil: string | undefined;
   let review:
     | { state: string; url: string; status: string; assignees: string[] }
@@ -134,7 +135,8 @@ async function trackWork(
           });
         if (endpoint === `${base}/stories/retry-review`) {
           expect(request.postDataJSON()).toEqual({ path });
-          uncertain = false;
+          uncertain = needsRedelivery;
+          if (needsRedelivery) canRetry = false;
           return route.fulfill({ status: 204 });
         }
         if (endpoint === `${base}/stories/delivery`) {
@@ -336,7 +338,13 @@ async function trackWork(
           },
           [`${base}/artifact`]: {
             artifact: story,
-            delivery: { ...delivery, scopeChanged, uncertain, canRetry },
+            delivery: {
+              ...delivery,
+              scopeChanged,
+              uncertain,
+              canRetry,
+              needsRedelivery,
+            },
             deliveryCleanup: cleanup,
             deliveryReview:
               review?.state === "rejected" ? { ...review, url: null } : review,
@@ -382,9 +390,22 @@ async function trackWork(
     await expect(notice).toBeVisible();
     const retry = notice.getByRole("button", { name: "Retry" });
     await expect(retry).toHaveCount(0);
+    needsRedelivery = true;
+    await page.reload();
+    await expect(notice).toBeVisible();
+    await expect(notice).toContainText("redeliver the original signed webhook");
+    await expect(retry).toHaveCount(0);
     canRetry = true;
     await page.reload();
+    await expect(notice).toContainText("redeliver the original signed webhook");
     await retry.click();
+    await expect(retry).toHaveCount(0);
+    await expect(notice).toContainText("redeliver the original signed webhook");
+    await expect(status).toBeDisabled();
+    needsRedelivery = false;
+    uncertain = false;
+    await page.reload();
+    await expect(notice).toHaveCount(0);
     await expect(status).toBeEnabled();
     await reader.close();
     return;

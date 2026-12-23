@@ -4881,6 +4881,12 @@ function StoryDelivery({
       ) : uncertain || (editable && stale) ? (
         <div role="status">
           Werkli could not verify the current delivery status.
+          {detail.delivery?.needsRedelivery && (
+            <p>
+              Ask a repository manager to check Sources and redeliver the
+              original signed webhook on the Git host.
+            </p>
+          )}
           {(stale || canRetry !== false) && (
             <Button
               variant="outline"

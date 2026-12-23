@@ -9320,16 +9320,58 @@ export function registerPlatformExtensionRoutes(
     const pending = new Map<string, Map<string, Record<string, unknown>>>();
     for (const row of rows.sort((a, b) => a.id - b.id))
       updateUncertain(pending, storyId, row.action, row.metadata);
-    return [...(pending.get(storyId)?.values() ?? [])];
+    const observations = [...(pending.get(storyId)?.values() ?? [])];
+    const ids = observations.flatMap(({ receiptId }) =>
+      typeof receiptId === "string" ? [receiptId] : [],
+    );
+    const receipts = gitForgeWebhookDeliveries;
+    const signed = ids.length
+      ? await db
+          .select({
+            id: receipts.id,
+            connectionId: receipts.connectionId,
+            deliveryId: receipts.deliveryId,
+            pending: receipts.linkedReviewPending,
+            retryAt: receipts.linkedReviewRetryAt,
+          })
+          .from(receipts)
+          .innerJoin(
+            gitForgeConnections,
+            eq(gitForgeConnections.id, receipts.connectionId),
+          )
+          .where(
+            and(
+              eq(gitForgeConnections.workspaceId, workspaceId),
+              inArray(receipts.id, ids),
+            ),
+          )
+      : [];
+    const byId = new Map(signed.map((r) => [r.id, r]));
+    return observations.map(({ receiptId, linkId }) => {
+      if (typeof receiptId === "string") {
+        const receipt = byId.get(receiptId);
+        if (!receipt) return { kind: "unavailable" } as const;
+        if (receipt.pending && !receipt.retryAt)
+          return { kind: "exhausted" } as const;
+        return {
+          kind: "signed",
+          connectionId: receipt.connectionId,
+          deliveryId: receipt.deliveryId,
+        } as const;
+      }
+      return typeof linkId === "string"
+        ? ({ kind: "link", linkId } as const)
+        : ({ kind: "unavailable" } as const);
+    });
   }
 
   function canRetryObservation(
     access: WorkspaceAccess,
-    observation: Record<string, unknown>,
+    observation: Awaited<ReturnType<typeof uncertainStoryObservations>>[number],
   ) {
-    return typeof observation.receiptId === "string"
+    return observation.kind === "signed"
       ? !!deliveryAction(access) && access.capabilities.includes("delivery")
-      : typeof observation.linkId === "string" && canLinkImplementation(access);
+      : observation.kind === "link" && canLinkImplementation(access);
   }
 
   async function storyDelivery(
@@ -9351,6 +9393,9 @@ export function registerPlatformExtensionRoutes(
     const pending = observations.length
       ? {
           uncertain: true,
+          ...(observations.some((o) => o.kind === "exhausted") && {
+            needsRedelivery: true,
+          }),
           canRetry: observations.some((observation) =>
             canRetryObservation(access, observation),
           ),
