@@ -14,6 +14,7 @@ async function boards(page: Page, browser: Browser) {
     type: "story",
     status: "approved",
     authoritative: true,
+    priority: { position: i + 1, version: crypto.randomUUID() },
     owners: [],
     capabilities: ["product"],
     errors: [],

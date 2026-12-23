@@ -175,6 +175,7 @@ import {
 } from "@/story-order";
 import { StoryBoard, deliveryLabels } from "@/components/story-board";
 import { boardTransition, useBoardMoves } from "@/components/board-moves";
+import { useStoryPriority } from "@/components/story-priority";
 import { StoryList, StoryRow } from "@/components/story-list";
 import {
   Tooltip,
@@ -11584,11 +11585,13 @@ function ProductStories({
     !stories.data?.artifacts.length ||
     stories.data.artifacts.some((story) => story.storyDates);
   const order =
-    searching && !filters.sort
-      ? "relevance"
-      : !hasDates && filters.sort !== "za"
-        ? "az"
-        : (filters.sort ?? "updated");
+    board || filters.sort === "priority"
+      ? "priority"
+      : searching && !filters.sort
+        ? "relevance"
+        : !hasDates && filters.sort !== "za"
+          ? "az"
+          : (filters.sort ?? "updated");
   const published = stories.data?.artifacts ?? [];
   const results = new Set(published.map((story) => story.path));
   const storyList = orderStories(
@@ -11757,6 +11760,7 @@ function ProductStories({
     doneCount++;
     return finishing || filters.showDelivered || filters.delivery === "done";
   });
+  const priority = useStoryPriority(workspaceId, canManageDelivery(workspace));
   const visiblePaths = new Set(visibleStories.map((story) => story.path));
   const visibleDrafts = filteringDelivery
     ? activeDrafts.filter((draft) => visiblePaths.has(draft.path))
@@ -12338,7 +12342,7 @@ function ProductStories({
               </Button>
             ) : null}
             <div className="flex flex-wrap items-center justify-between gap-2 max-sm:basis-full sm:ms-auto">
-              {sortControl}
+              {!board && sortControl}
               {!board && !bulk.selecting && bulk.toolbar}
             </div>
           </form>
@@ -12415,6 +12419,7 @@ function ProductStories({
           {board && stories.data ? (
             <StoryBoard
               move={canManageDelivery(workspace) ? moves.submit : undefined}
+              priority={priority}
               stories={visibleStories}
               filter={filters.delivery}
               doneCount={boardDoneCount}
@@ -12440,7 +12445,7 @@ function ProductStories({
                   <li
                     key={story.path}
                     {...drag}
-                    className="grid min-w-0 gap-2 rounded-lg border bg-card p-3 text-card-foreground [overflow-wrap:anywhere] focus-within:border-primary [&[draggable=true]]:cursor-grab motion-safe:animate-in motion-safe:fade-in"
+                    className="grid min-w-0 gap-2 rounded-lg border bg-card p-3 text-card-foreground [overflow-wrap:anywhere] focus-within:border-primary data-[drop=before]:shadow-[0_-3px_var(--primary)] data-[drop=after]:shadow-[0_3px_var(--primary)] [&[draggable=true]]:cursor-grab motion-safe:animate-in motion-safe:fade-in"
                   >
                     <div className="flex items-start justify-between gap-1">
                       <h3 className="text-sm font-semibold">

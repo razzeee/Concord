@@ -3,9 +3,10 @@ import {
   useRef,
   useState,
   type ReactNode,
-  type DragEvent,
+  type HTMLAttributes,
 } from "react";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import type { useStoryPriority } from "./story-priority";
 import {
   storyDeliverySchema,
   type ArtifactCollection,
@@ -45,6 +46,7 @@ export function StoryBoard<T extends Story>({
   toggleDone,
   positionKey,
   move,
+  priority,
   renderCard,
 }: {
   stories: T[];
@@ -54,21 +56,18 @@ export function StoryBoard<T extends Story>({
   toggleDone: (() => void) | undefined;
   positionKey: string;
   move: ((story: T, target: Status) => void) | undefined;
+  priority: ReturnType<typeof useStoryPriority>;
   renderCard: (
     story: T,
-    drag: {
-      draggable: boolean;
-      onDragStart: (event: DragEvent) => void;
-      onDragEnd: () => void;
-    },
+    drag: HTMLAttributes<HTMLLIElement>,
     actions: ReactNode,
   ) => ReactNode;
 }) {
   const board = useRef<HTMLDivElement>(null);
   const [column, setColumn] = useState(0);
   const [dragging, setDragging] = useState<{
-    from: Status;
-    drop: (target: Status) => void;
+    story: T;
+    move: typeof move;
   }>();
   const [over, setOver] = useState<Status>();
   function clearDrag() {
@@ -144,7 +143,12 @@ export function StoryBoard<T extends Story>({
               key={status}
               aria-label={deliveryLabels[status]}
               onDragOver={(event) => {
-                if (!dragging || !move || dragging.from === status) return;
+                if (
+                  !dragging?.move ||
+                  !move ||
+                  dragging.story.delivery?.status === status
+                )
+                  return;
                 event.preventDefault();
                 event.dataTransfer.dropEffect = "move";
                 setOver(status);
@@ -158,9 +162,9 @@ export function StoryBoard<T extends Story>({
                   setOver(undefined);
               }}
               onDrop={(event) => {
-                if (!dragging || !move) return;
+                if (!dragging?.move || !move) return;
                 event.preventDefault();
-                dragging.drop(status);
+                dragging.move(dragging.story, status);
                 clearDrag();
               }}
               data-target={over === status || undefined}
@@ -186,7 +190,8 @@ export function StoryBoard<T extends Story>({
                 )}
               </div>
               <ul className="grid gap-2 pt-2">
-                {cards.map((story) => {
+                {cards.map((story, index) => {
+                  const reorder = priority.drag(story, dragging?.story);
                   const enabled =
                     !!move &&
                     !story.delivery?.pending &&
@@ -194,32 +199,36 @@ export function StoryBoard<T extends Story>({
                   return renderCard(
                     story,
                     {
-                      draggable: enabled,
+                      ...reorder,
+                      draggable: enabled || !!reorder,
                       onDragStart(event) {
-                        if (!enabled) return;
+                        if (!enabled && !reorder) return;
                         event.dataTransfer.effectAllowed = "move";
                         event.dataTransfer.setData("text/plain", story.path);
                         setDragging({
-                          from: status,
-                          drop: (target) => move(story, target),
+                          story,
+                          move: enabled ? move : undefined,
                         });
                       },
                       onDragEnd: clearDrag,
                     },
-                    enabled &&
-                      statuses.map(
-                        (target) =>
-                          target !== status && (
-                            <DropdownMenuItem
-                              key={target}
-                              onSelect={() => move(story, target)}
-                            >
-                              {status === "done" && target === "in-progress"
-                                ? "Reopen"
-                                : `Move to ${deliveryLabels[target]}`}
-                            </DropdownMenuItem>
-                          ),
-                      ),
+                    <>
+                      {enabled &&
+                        statuses.map(
+                          (target) =>
+                            target !== status && (
+                              <DropdownMenuItem
+                                key={target}
+                                onSelect={() => move(story, target)}
+                              >
+                                {status === "done" && target === "in-progress"
+                                  ? "Reopen"
+                                  : `Move to ${deliveryLabels[target]}`}
+                              </DropdownMenuItem>
+                            ),
+                        )}
+                      {priority.menu(story, cards[index - 1], cards[index + 1])}
+                    </>,
                   );
                 })}
               </ul>
