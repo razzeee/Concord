@@ -24,7 +24,9 @@ export function storyGuidance<T extends Story>(
   const work = new Map(evidence);
   for (const { artifactId, delivery, scopeChanged } of stories) {
     if (!delivery) continue;
-    const state = evidence.get(artifactId);
+    if (delivery.status === "not-started" && work.get(artifactId) === "merged")
+      work.delete(artifactId);
+    const state = work.get(artifactId);
     if (delivery.status === "in-progress" || delivery.status === "in-review")
       work.set(artifactId, "active");
     else if (state === "confirmed") continue;

@@ -79,6 +79,7 @@ test.each([
   ["in-progress", false, false, []],
   ["in-review", false, false, []],
   ["not-started", true, false, []],
+  ["not-started", false, false, ["prior"]],
 ] as const)(
   "checks %s prerequisites with uncertainty %s and scope change %s even with a past merge",
   (status, uncertain, scopeChanged, expected) => {
