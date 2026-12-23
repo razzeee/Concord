@@ -241,6 +241,7 @@ import {
   deliveryEventSchema,
   storyDeliverySchema,
   storyViewSchema,
+  reorderStorySchema,
   type DeliveryDecision,
   type ContextDraftPreview,
   deliveryProposalSchema,
@@ -10809,6 +10810,162 @@ export async function createApp(options: AppOptions) {
     }
     app.get(storyViewPath, storyView);
     app.put(storyViewPath, storyView);
+
+    app.post(
+      "/api/workspaces/:workspaceId/stories/priority",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        const move = reorderStorySchema.parse(request.body);
+        const context = await indexedContext(user.id, workspaceId);
+        const action = platformExtensions.deliveryAction(context.access);
+        if (!action || workbenchActor(request))
+          throw new HttpError(
+            403,
+            "priority_forbidden",
+            "You cannot reorder Stories.",
+          );
+        const { run } = context;
+        const stories = await db
+          .select()
+          .from(indexedContextArtifacts)
+          .where(
+            and(
+              context.visibleArtifacts,
+              eq(indexedContextArtifacts.authoritative, true),
+              eq(indexedContextArtifacts.type, "story"),
+              sql`${indexedContextArtifacts.status} not in ('archived','deprecated','superseded')`,
+              sql`${indexedContextArtifacts.stableId} is not null`,
+            ),
+          )
+          .limit(maxContextArtifacts + 1);
+        if (stories.length > maxContextArtifacts)
+          throw new HttpError(
+            409,
+            "context_artifact_limit",
+            "The context index exceeds its artifact limit",
+          );
+        const implicit = stories.filter(
+          (story) => story.properties.delivery === undefined,
+        );
+        const work = implicit.length
+          ? await platformExtensions.storyListWork(
+              workspaceId,
+              context.access,
+              run,
+              implicit,
+            )
+          : undefined;
+        const column = new Set(
+          stories
+            .filter(
+              (story) =>
+                (work?.get(story.path)?.delivery.status ??
+                  storyDeliverySchema.safeParse(story.properties.delivery).data
+                    ?.status) === move.status,
+            )
+            .map((story) => story.stableId),
+        );
+        return db.transaction(async (tx) => {
+          await authorizeWorkspace(tx, user.id, workspaceId, action, {
+            forShare: true,
+          });
+          const conflict = new HttpError(
+            409,
+            "priority_conflict",
+            "The order changed. Check the latest order and try again.",
+          );
+          const locked = await tx.execute(
+            sql`select id from context_index_runs where id=${run.id} and current for update`,
+          );
+          if (!locked.rowCount) throw conflict;
+          const result = await tx.execute<{
+            id: string;
+            position: number;
+            version: string;
+            actor: string | null;
+          }>(sql`
+          select p.story_id as id,p.position,p.version,u.name as actor
+          from story_priorities p left join users u on u.id=p.actor_id
+          where p.connection_id=${run.connectionId} order by p.position`);
+          const cards = result.rows.filter((row) => column.has(row.id));
+          const from = cards.findIndex((card) => card.id === move.id);
+          const card = cards[from];
+          if (!card) throw conflict;
+          if (card.version !== move.version)
+            throw new HttpError(
+              409,
+              "priority_conflict",
+              `${card.actor ?? "Another member"} moved this Story. It is now number ${from + 1} in this column.`,
+            );
+          const order = cards.map((row) => row.id);
+          order.splice(from, 1);
+          let to: number;
+          if (move.side === "undo") {
+            const [event] = await tx
+              .select()
+              .from(auditEvents)
+              .where(
+                and(
+                  eq(auditEvents.workspaceId, workspaceId),
+                  eq(auditEvents.action, "story.priority"),
+                  sql`${auditEvents.metadata}->>'status'=${move.status}`,
+                ),
+              )
+              .orderBy(desc(auditEvents.id))
+              .limit(1);
+            if (
+              !event ||
+              event.actorId !== user.id ||
+              event.metadata.version !== move.version ||
+              event.metadata.side === "undo" ||
+              event.metadata.runId !== run.id ||
+              typeof event.metadata.from !== "number" ||
+              Date.now() - event.createdAt.getTime() > 30000
+            )
+              throw conflict;
+            to = event.metadata.from;
+          } else {
+            const anchor = order.findIndex((id) => id === move.anchor);
+            if (anchor === -1) throw conflict;
+            to = anchor + Number(move.side === "after");
+          }
+          const target = cards[to];
+          if (to === from || !target) throw conflict;
+          order.splice(to, 0, move.id);
+          const version = randomUUID();
+          const updates = cards.flatMap((row, index) =>
+            row.id === order[index]
+              ? []
+              : [sql`(${order[index]}::text,${row.position}::integer)`],
+          );
+          await tx.execute(sql`update story_priorities p set position=v.position,
+          version=case when p.story_id=${move.id} then ${version}::uuid else p.version end,
+          actor_id=case when p.story_id=${move.id} then ${user.id}::uuid else p.actor_id end
+          from (values ${sql.join(updates, sql`,`)}) v(id,position)
+          where p.connection_id=${run.connectionId} and p.story_id=v.id`);
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            requestId: request.id,
+            action: "story.priority",
+            targetType: "story",
+            targetId: move.id,
+            outcome: "succeeded",
+            metadata: {
+              ...move,
+              previousVersion: move.version,
+              version,
+              from,
+              to,
+              runId: run.id,
+            },
+          });
+          return { position: target.position, version };
+        });
+      },
+    );
 
     app.get(
       "/api/workspaces/:workspaceId/artifacts",

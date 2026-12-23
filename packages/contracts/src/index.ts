@@ -1988,10 +1988,21 @@ const artifactIndexMetadataSchema = z
   })
   .strict();
 export const storyViewSchema = z.object({ view: z.enum(["list", "board"]) });
+export const storyPrioritySchema = z.object({
+  position: z.number().int().positive(),
+  version: idSchema,
+});
 
 export const storyDeliverySchema = z.object({
   status: z.enum(["not-started", "in-progress", "in-review", "done"]),
   assignees: z.array(z.string()).default([]),
+});
+export const reorderStorySchema = z.strictObject({
+  id: z.string().min(1).max(500),
+  status: storyDeliverySchema.shape.status,
+  version: idSchema,
+  side: z.enum(["before", "after", "undo"]),
+  anchor: z.string().min(1).max(500).optional(),
 });
 export const artifactCollectionSchema = z
   .object({
@@ -1999,6 +2010,7 @@ export const artifactCollectionSchema = z
     filters: artifactSearchFiltersSchema,
     artifacts: z.array(
       indexedContextArtifactSchema.extend({
+        priority: storyPrioritySchema.optional(),
         scopeChanged: z.boolean().optional(),
         delivery: storyDeliverySchema
           .extend({

@@ -44,7 +44,11 @@ export function StoryBoard<T extends Story>({
   expanded: boolean;
   toggleDone: (() => void) | undefined;
   positionKey: string;
-  renderCard: (story: T) => ReactNode;
+  renderCard: (
+    story: T,
+    previous: T | undefined,
+    next: T | undefined,
+  ) => ReactNode;
 }) {
   const board = useRef<HTMLDivElement>(null);
   const [column, setColumn] = useState(0);
@@ -137,7 +141,11 @@ export function StoryBoard<T extends Story>({
                   </Button>
                 )}
               </div>
-              <ul className="grid gap-2 pt-2">{cards.map(renderCard)}</ul>
+              <ul className="grid gap-2 pt-2">
+                {cards.map((story, index) =>
+                  renderCard(story, cards[index - 1], cards[index + 1]),
+                )}
+              </ul>
             </section>
           );
         })}

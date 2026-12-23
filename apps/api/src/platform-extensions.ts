@@ -7671,7 +7671,13 @@ export function registerPlatformExtensionRoutes(
       (story) => storyDeliverySchema.safeParse(story.properties.delivery).data,
     );
     const reviewStory = sql<string>`${auditEvents.metadata}->'delivery'->>'storyId'`;
-    const [members, threads, events, repositories] = await Promise.all([
+    const [ranks, members, threads, events, repos] = await Promise.all([
+      db.execute<{ story_id: string; position: number; version: string }>(sql`
+        select story_id, position, version from story_priorities
+        where connection_id = ${run.connectionId} and story_id = any(array[${sql.join(
+          ids.map((id) => sql`${id}`),
+          sql`, `,
+        )}]::text[])`),
       activeAssignees(
         db,
         workspaceId,
@@ -7759,7 +7765,7 @@ export function registerPlatformExtensionRoutes(
         ),
     ]);
     const sources = await Promise.allSettled(
-      repositories.map((repo) =>
+      repos.map((repo) =>
         readPullRequests(
           { workspaceId, access },
           { ...repo, storyPath: paths, storyRevision: run.revision },
@@ -7846,6 +7852,12 @@ export function registerPlatformExtensionRoutes(
       )
         pending.delete(id);
     }
+    const priority = new Map(
+      ranks.rows.map((row) => [
+        row.story_id,
+        { position: row.position, version: row.version },
+      ]),
+    );
     return new Map(
       stories.map((story, i) => {
         const id = story.stableId!;
@@ -7913,6 +7925,7 @@ export function registerPlatformExtensionRoutes(
           story.path,
           {
             delivery,
+            priority: priority.get(id),
             activeThread: active[0]?.number,
             mergedThread: rows.find(
               (thread) =>
@@ -20704,6 +20717,7 @@ export function registerPlatformExtensionRoutes(
     notifyThreadUpdated,
     storyDelivery,
     storyListWork,
+    deliveryAction,
     deliveryReview,
     endStoryAssignments,
     applyLinkedReview,

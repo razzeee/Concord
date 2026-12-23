@@ -15,6 +15,7 @@ const orders = {
   oldest: "Oldest first",
   az: "Title A to Z",
   za: "Title Z to A",
+  priority: "Priority",
 };
 
 export function storyOrder(value: unknown) {
@@ -76,6 +77,22 @@ export function storyTitle(item: Story) {
 
 export function orderStories<T extends Story>(stories: T[], order: Order) {
   if (order === "relevance") return stories;
+  if (order === "priority") {
+    const column = (item: Story) =>
+      "artifact" in item || !item.delivery
+        ? 4
+        : storyDeliverySchema.shape.status.options.indexOf(
+            item.delivery.status,
+          );
+    const position = (item: Story) =>
+      "artifact" in item ? Infinity : (item.priority?.position ?? Infinity);
+    return stories.toSorted(
+      (a, b) =>
+        column(a) - column(b) ||
+        position(a) - position(b) ||
+        titles.compare(storyTitle(a), storyTitle(b)),
+    );
+  }
   const date = order === "updated" ? "updatedAt" : "createdAt";
   const time = (item: Story) =>
     ("artifact" in item ? item : item.storyDates)?.[date];
@@ -122,7 +139,7 @@ export function StoryOrderSelect({
         <NativeSelectOption
           key={key}
           value={key}
-          disabled={!hasDates && key !== "az" && key !== "za"}
+          disabled={!hasDates && ["updated", "oldest", "newest"].includes(key)}
         >
           {label}
         </NativeSelectOption>

@@ -451,6 +451,8 @@ import type {
   PostApiWorkspacesWorkspaceIdStoriesDraftsBody,
   PostApiWorkspacesWorkspaceIdStoriesImplement410,
   PostApiWorkspacesWorkspaceIdStoriesImplementBody,
+  PostApiWorkspacesWorkspaceIdStoriesPriority200,
+  PostApiWorkspacesWorkspaceIdStoriesPriorityBody,
   PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks201,
   PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksBody,
   PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks201,
@@ -25839,6 +25841,75 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getPutApiWorkspacesWorkspaceIdStoriesViewMutationOptions(options), queryClient);
+    }
+
+export const getPostApiWorkspacesWorkspaceIdStoriesPriorityUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/stories/priority`
+}
+
+export const postApiWorkspacesWorkspaceIdStoriesPriority = async (workspaceId: string,
+    postApiWorkspacesWorkspaceIdStoriesPriorityBody: PostApiWorkspacesWorkspaceIdStoriesPriorityBody, options?: Parameters<typeof werkliFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdStoriesPriority200> => {
+
+  return werkliFetch<PostApiWorkspacesWorkspaceIdStoriesPriority200>(getPostApiWorkspacesWorkspaceIdStoriesPriorityUrl(workspaceId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiWorkspacesWorkspaceIdStoriesPriorityBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdStoriesPriorityMutationKey = () => ['postApiWorkspacesWorkspaceIdStoriesPriority'] as const;
+
+export const getPostApiWorkspacesWorkspaceIdStoriesPriorityMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesPriority>>, TError,PostApiWorkspacesWorkspaceIdStoriesPriorityMutationVariables, TContext>, request?: SecondParameter<typeof werkliFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesPriority>>, TError,PostApiWorkspacesWorkspaceIdStoriesPriorityMutationVariables, TContext> => {
+
+const mutationKey = getPostApiWorkspacesWorkspaceIdStoriesPriorityMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesPriority>>, PostApiWorkspacesWorkspaceIdStoriesPriorityMutationVariables> = (props) => {
+          const {workspaceId,data} = props ?? {};
+
+          return  postApiWorkspacesWorkspaceIdStoriesPriority(workspaceId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiWorkspacesWorkspaceIdStoriesPriorityMutationResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesPriority>>>
+    export type PostApiWorkspacesWorkspaceIdStoriesPriorityMutationBody = PostApiWorkspacesWorkspaceIdStoriesPriorityBody
+    export type PostApiWorkspacesWorkspaceIdStoriesPriorityMutationError = ErrorType<ApiError>
+    export type PostApiWorkspacesWorkspaceIdStoriesPriorityMutationVariables = {workspaceId: string;data: PostApiWorkspacesWorkspaceIdStoriesPriorityBody}
+
+    export const usePostApiWorkspacesWorkspaceIdStoriesPriority = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesPriority>>, TError,PostApiWorkspacesWorkspaceIdStoriesPriorityMutationVariables, TContext>, request?: SecondParameter<typeof werkliFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesPriority>>,
+        TError,
+        PostApiWorkspacesWorkspaceIdStoriesPriorityMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiWorkspacesWorkspaceIdStoriesPriorityMutationOptions(options), queryClient);
     }
 
 export const getGetApiWorkspacesWorkspaceIdArtifactsUrl = (workspaceId: string,

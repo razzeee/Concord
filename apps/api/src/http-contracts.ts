@@ -907,6 +907,11 @@ export const workspaceContracts: Record<string, HttpContract> = {
     object({ depth: optionalString, type: repeatedText }),
   ),
   "GET /stories/view": read(c.storyViewSchema),
+  "POST /stories/priority": response(
+    200,
+    c.storyPrioritySchema,
+    c.reorderStorySchema,
+  ),
   "PUT /stories/view": response(200, c.storyViewSchema, c.storyViewSchema),
   "POST /stories/delivery": response(
     200,

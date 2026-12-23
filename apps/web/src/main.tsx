@@ -174,6 +174,7 @@ import {
   storyTitle,
 } from "@/story-order";
 import { StoryBoard, deliveryLabels } from "@/components/story-board";
+import { useStoryPriority } from "@/components/story-priority";
 import { StoryList, StoryRow } from "@/components/story-list";
 import {
   Tooltip,
@@ -11575,11 +11576,13 @@ function ProductStories({
     !stories.data?.artifacts.length ||
     stories.data.artifacts.some((story) => story.storyDates);
   const order =
-    searching && !filters.sort
-      ? "relevance"
-      : !hasDates && filters.sort !== "za"
-        ? "az"
-        : (filters.sort ?? "updated");
+    board || filters.sort === "priority"
+      ? "priority"
+      : searching && !filters.sort
+        ? "relevance"
+        : !hasDates && filters.sort !== "za"
+          ? "az"
+          : (filters.sort ?? "updated");
   const published = stories.data?.artifacts ?? [];
   const results = new Set(published.map((story) => story.path));
   const storyList = orderStories(
@@ -11748,6 +11751,7 @@ function ProductStories({
     doneCount++;
     return finishing || filters.showDelivered || filters.delivery === "done";
   });
+  const priority = useStoryPriority(workspaceId, canManageDelivery(workspace));
   const visiblePaths = new Set(visibleStories.map((story) => story.path));
   const visibleDrafts = filteringDelivery
     ? activeDrafts.filter((draft) => visiblePaths.has(draft.path))
@@ -12329,7 +12333,7 @@ function ProductStories({
               </Button>
             ) : null}
             <div className="flex flex-wrap items-center justify-between gap-2 max-sm:basis-full sm:ms-auto">
-              {sortControl}
+              {!board && sortControl}
               {!board && !bulk.selecting && bulk.toolbar}
             </div>
           </form>
@@ -12422,12 +12426,13 @@ function ProductStories({
                 session.data?.user.id,
                 filters,
               ])}
-              renderCard={(story) => {
+              renderCard={(story, previous, next) => {
                 const title = storyTitle(story);
                 return (
                   <li
                     key={story.path}
-                    className="grid min-w-0 gap-2 rounded-lg border bg-card p-3 text-card-foreground [overflow-wrap:anywhere] focus-within:border-primary"
+                    {...priority.drag(story)}
+                    className="grid min-w-0 gap-2 rounded-lg border bg-card p-3 text-card-foreground [overflow-wrap:anywhere] focus-within:border-primary data-[drop=before]:shadow-[0_-3px_var(--primary)] data-[drop=after]:shadow-[0_3px_var(--primary)]"
                   >
                     <div className="flex items-start justify-between gap-1">
                       <h3 className="text-sm font-semibold">
@@ -12478,6 +12483,7 @@ function ProductStories({
                                 Manage delivery
                               </DropdownMenuItem>
                             )}
+                            {priority.menu(story, previous, next)}
                             {story.activeThread ? (
                               <DropdownMenuItem
                                 render={
