@@ -7482,20 +7482,31 @@ export function registerPlatformExtensionRoutes(
     return link;
   }
 
-  async function recordReviewOutcome(
-    workspaceId: string,
-    requestId: string,
-    connectionId: string,
-    storyId: string,
-    source: { connectionId: string; sourceGeneration: number },
-    pullRequestUrl: string,
-    status: z.infer<typeof storyDeliverySchema>["status"],
-    actor: string,
+  async function recordReviewOutcome({
+    workspaceId,
+    requestId,
+    connectionId,
+    storyId,
+    source,
+    pullRequestUrl,
+    status,
+    actor,
+    mergeOutcome,
+    completionVerified = false,
+  }: {
+    workspaceId: string;
+    requestId: string;
+    connectionId: string;
+    storyId: string;
+    source: { connectionId: string; sourceGeneration: number };
+    pullRequestUrl: string;
+    status: z.infer<typeof storyDeliverySchema>["status"];
+    actor: string;
     mergeOutcome: NonNullable<
       z.infer<typeof deliveryEventSchema>["mergeOutcome"]
-    >,
-    completionVerified = false,
-  ) {
+    >;
+    completionVerified?: boolean;
+  }) {
     const [last] = await db
       .select({ metadata: auditEvents.metadata })
       .from(auditEvents)
@@ -7673,17 +7684,17 @@ export function registerPlatformExtensionRoutes(
           const status =
             storyDeliverySchema.safeParse(story.properties.delivery).data
               ?.status ?? "not-started";
-          await recordReviewOutcome(
+          await recordReviewOutcome({
             workspaceId,
             requestId,
-            run.connectionId,
-            story.id,
+            connectionId: run.connectionId,
+            storyId: story.id,
             source,
-            pullRequest.url,
+            pullRequestUrl: pullRequest.url,
             status,
-            `Request #${pullRequest.number}`,
-            "write-failed",
-          );
+            actor: `Request #${pullRequest.number}`,
+            mergeOutcome: "write-failed",
+          });
         }
       }
       throw error;
@@ -7698,7 +7709,9 @@ export function registerPlatformExtensionRoutes(
     event:
       | GitForgePullRequestEvent
       | { receipt: MergeReceipt; detail: GitForgePullRequestDetail },
-  ): Promise<MergeReceipt["storyOutcome"] | "partial"> {
+  ): Promise<
+    MergeReceipt["storyOutcome"] | { partial: "updated" | "requires_review" }
+  > {
     const { workspaceId, access } = ctx;
     const source = repository.pin;
     const pullRequest = "receipt" in event ? event.detail : event.pullRequest;
@@ -7753,13 +7766,45 @@ export function registerPlatformExtensionRoutes(
       sql`${auditEvents.metadata}->>'connectionId'=${run.connectionId}`,
     );
     const [decision] = await db
-      .select()
+      .select({
+        createdAt: auditEvents.createdAt,
+        metadata: auditEvents.metadata,
+        pending: sql<unknown>`case when audit_events.metadata->>'cause'='git'
+          and audit_events.metadata->>'revision'=${run.revision} then (
+            select proposal.metadata->'delivery' from audit_events proposal
+            where proposal.workspace_id=${workspaceId} and proposal.target_id=${run.connectionId}
+              and proposal.action='story.review_requested'
+              and proposal.metadata#>>'{delivery,storyId}'=${story.stableId}
+              and proposal.metadata->>'sourceGeneration'=${String(row.repo.sourceGeneration)}
+              and proposal.id<audit_events.id
+              and not exists (select from audit_events result where result.workspace_id=${workspaceId}
+                and result.target_id=${run.connectionId} and result.action='story.delivery_reviewed'
+                and result.metadata->>'operationId'=proposal.metadata->>'operationId'
+                and (result.metadata->>'mergeRevision' is not null or result.metadata->>'decision'='closed'))
+            order by proposal.id desc limit 1
+          ) end`,
+      })
       .from(auditEvents)
       .where(
         and(
           scope,
           eq(auditEvents.action, "story.delivery"),
           sql`${auditEvents.metadata}->>'cause' <> 'linked-review'`,
+          sql`not (audit_events.metadata->>'cause' = 'git'
+            and not (audit_events.metadata ? 'scopeChanged')
+            and exists (
+              select from audit_events reviewed
+              where reviewed.workspace_id=${workspaceId} and reviewed.target_id=${run.connectionId}
+                and reviewed.action='story.delivery_reviewed'
+                and reviewed.metadata->>'mergeRevision' is not null
+                and reviewed.metadata#>>'{delivery,storyId}'=${story.stableId}
+                and reviewed.metadata#>>'{delivery,event,cause}'='linked-review'
+                and reviewed.metadata#>'{delivery,event,from}'=audit_events.metadata->'from'
+                and reviewed.metadata#>'{delivery,event,to}'=audit_events.metadata->'to'
+                and reviewed.metadata#>'{delivery,event,added}'=audit_events.metadata->'added'
+                and reviewed.metadata#>'{delivery,event,removed}'=audit_events.metadata->'removed'
+                and ${indexedReviewRevision(run.connectionId, sql`reviewed.metadata`, sql`reviewed.created_at`)}=audit_events.metadata->>'revision'
+            ))`,
           sql`(${auditEvents.metadata} ? 'scopeChanged' or ${auditEvents.metadata}->>'from' <> ${auditEvents.metadata}->>'to')`,
         ),
       )
@@ -7767,6 +7812,14 @@ export function registerPlatformExtensionRoutes(
       .limit(1);
     const url = row.repo.url;
     const storyId = story.stableId;
+    if (decision?.pending) {
+      const proposal = deliveryProposalSchema.safeParse(decision.pending).data;
+      if (
+        proposal?.event.cause === "linked-review" &&
+        matchesReviewedChange(proposal.event, decision.metadata)
+      )
+        return "write_failed";
+    }
     const publish = async (
       target: "in-review" | "in-progress" | "done",
       action: GitForgePullRequestEvent["action"] | "merged",
@@ -7859,8 +7912,7 @@ export function registerPlatformExtensionRoutes(
         if (
           before.status === "in-review" &&
           evidence.status === "in-progress" &&
-          evidence.requests.some((pr) => pr.state === "open") &&
-          !decision
+          evidence.requests.some((pr) => pr.state === "open")
         ) {
           outcome = await publish(
             "in-progress",
@@ -7881,20 +7933,21 @@ export function registerPlatformExtensionRoutes(
           outcome === "requires_review" ? "requires-review" : "write-failed";
       }
       if (mergeOutcome)
-        await recordReviewOutcome(
+        await recordReviewOutcome({
           workspaceId,
           requestId,
-          run.connectionId,
+          connectionId: run.connectionId,
           storyId,
           source,
-          pullRequest.url,
-          before.status,
+          pullRequestUrl: pullRequest.url,
+          status: before.status,
           actor,
           mergeOutcome,
           completionVerified,
-        );
-      return outcome === "updated" && mergeOutcome === "open-work"
-        ? "partial"
+        });
+      return evidence.openWork &&
+        (outcome === "updated" || outcome === "requires_review")
+        ? { partial: outcome }
         : outcome;
     }
     if (!current && evidence.incomplete) return "write_failed";
@@ -10200,8 +10253,9 @@ export function registerPlatformExtensionRoutes(
             { receipt, detail: prDetail },
           ).catch(() => "write_failed" as const);
           if (partial && outcome === "unchanged" && recorded) return recorded;
-          openWork = outcome === "partial";
-          receipt.storyOutcome = outcome === "partial" ? "updated" : outcome;
+          openWork = typeof outcome === "object";
+          receipt.storyOutcome =
+            typeof outcome === "object" ? outcome.partial : outcome;
           receipt.contextUpdated = receipt.storyOutcome === "updated";
           receipt.updatedStoryPath = receipt.contextUpdated
             ? linkedStoryPath
