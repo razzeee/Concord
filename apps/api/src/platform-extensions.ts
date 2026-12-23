@@ -1841,11 +1841,11 @@ export function registerPlatformExtensionRoutes(
         "context_artifact_limit",
         "The context index exceeds its artifact limit",
       );
-    const implicit = stories.filter(
+    const hasImplicit = stories.some(
       (story) => story.properties.delivery === undefined,
     );
-    const work = implicit.length
-      ? await storyListWork(workspaceId, access, run, implicit)
+    const work = hasImplicit
+      ? await storyListWork(workspaceId, access, run, stories)
       : undefined;
     const columns: PriorityColumns = new Map();
     for (const story of stories) {
@@ -7302,13 +7302,11 @@ export function registerPlatformExtensionRoutes(
     },
   );
 
-  const lastCheckedRequest = new Map<string, number>();
-
   async function readPullRequests(
     ctx: Pick<WorkspaceActorContext, "workspaceId" | "access">,
     query: ReturnType<typeof pullRequestsQuerySchema.parse>,
     verifyMerges = false,
-    implicitPaths?: Set<string>,
+    collectionPaths?: Set<string>,
   ) {
     const detailed = query.delivery === "true";
     const includedPr = query.include;
@@ -7387,7 +7385,7 @@ export function registerPlatformExtensionRoutes(
       );
       const missingPaths = new Set<string>();
       async function lookup(number: number) {
-        if (implicitPaths && !cachedPrs.has(number)) {
+        if (collectionPaths && !cachedPrs.has(number)) {
           return null;
         }
         if (!cachedPrs.has(number))
@@ -7525,33 +7523,23 @@ export function registerPlatformExtensionRoutes(
           return [{ url, number, path }];
         },
       );
-      if (implicitPaths && recent.length >= 30) {
+      if (collectionPaths && recent.length >= 30) {
         const missing = new Set<number>();
         for (const { number, path } of links) {
-          if (path && implicitPaths.has(path) && !cachedPrs.has(number))
+          if (path && collectionPaths.has(path) && !cachedPrs.has(number))
             missing.add(number);
         }
-        if (missing.size > 1) {
+        for (let page = 1; missing.size > 1 && page <= 2; page++) {
           const open = await client
-            .listPullRequests({ state: "open", limit: 100 })
+            .listPullRequests({ state: "open", limit: 100, page })
             .catch(() => []);
           for (const pr of open) {
             if (missing.delete(pr.number)) cachedPrs.set(pr.number, pr);
           }
+          if (open.length < 100) break;
         }
-        if (missing.size) {
-          const numbers = [...missing].sort((a, b) => a - b);
-          const sourceKey = `${repository.id}:${repository.pin.sourceGeneration}`;
-          const last = lastCheckedRequest.get(sourceKey) ?? 0;
-          const number = numbers.find((n) => n > last) ?? numbers[0]!;
-          if (numbers.length > 1) {
-            lastCheckedRequest.delete(sourceKey);
-            if (lastCheckedRequest.size >= maxContextArtifacts)
-              lastCheckedRequest.delete(
-                lastCheckedRequest.keys().next().value!,
-              );
-            lastCheckedRequest.set(sourceKey, number);
-          }
+        if (missing.size === 1) {
+          const number = missing.values().next().value!;
           cachedPrs.set(
             number,
             await client.getPullRequest(number).catch(() => null),
@@ -9227,10 +9215,8 @@ export function registerPlatformExtensionRoutes(
           ),
         ),
     ]);
-    const implicitPaths = new Set(
-      paths.filter(
-        (_, i) => !tracked[i] && access.capabilities.includes("delivery"),
-      ),
+    const collectionPaths = new Set(
+      access.capabilities.includes("delivery") ? paths : [],
     );
     const sources = await Promise.allSettled(
       repos.map((repo) =>
@@ -9238,7 +9224,7 @@ export function registerPlatformExtensionRoutes(
           { workspaceId, access },
           { ...repo, storyPath: paths, storyRevision: run.revision },
           true,
-          implicitPaths,
+          collectionPaths,
         ),
       ),
     );
@@ -9501,7 +9487,14 @@ export function registerPlatformExtensionRoutes(
           {
             delivery,
             priority: priority.get(id),
-            ...(unavailableStories.has(id) && {
+            ...((unavailableStories.has(id) ||
+              (access.capabilities.includes("delivery") &&
+                sources.some(
+                  (source) =>
+                    source.status === "fulfilled" &&
+                    "missingPaths" in source.value &&
+                    source.value.missingPaths?.has(story.path),
+                ))) && {
               implementationUnavailable: true,
             }),
             activeThread: active[0]?.number,

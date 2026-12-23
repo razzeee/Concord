@@ -237,7 +237,11 @@ export interface GitForgeProvider extends GitForgeCoreProvider {
   ): Promise<GitForgePullRequest | null>;
   listPullRequests(
     fullName: string,
-    options?: { state?: "open" | "closed" | "all"; limit?: number },
+    options?: {
+      state?: "open" | "closed" | "all";
+      limit?: number;
+      page?: number;
+    },
   ): Promise<GitForgePullRequestDetail[]>;
   getPullRequest(
     fullName: string,

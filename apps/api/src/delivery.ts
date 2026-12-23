@@ -70,6 +70,7 @@ export function forgeDelivery(
     listPullRequests: (options?: {
       state?: "open" | "closed" | "all";
       limit?: number;
+      page?: number;
     }) => provider.listPullRequests(fullName, options),
     getPullRequest: (prNumber: number) =>
       provider.getPullRequest(fullName, prNumber),

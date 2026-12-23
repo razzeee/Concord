@@ -437,10 +437,11 @@ export function createGitHubProvider(
     path: string,
     schema: z.ZodType<T>,
     limit = Infinity,
+    firstPage = 1,
   ) {
     const separator = path.includes("?") ? "&" : "?";
     const size = Math.min(limit, 100);
-    for (let page = 1; limit > 0; page++) {
+    for (let page = firstPage; limit > 0; page++) {
       const response = await request(
         `${path}${separator}per_page=${size}&page=${page}`,
       );
@@ -592,6 +593,7 @@ export function createGitHubProvider(
         `${repo(name)}/pulls?state=${options?.state ?? "all"}`,
         detail,
         options?.limit ?? 30,
+        options?.page,
       ))
         rows.push(pullDetail(row));
       return rows;

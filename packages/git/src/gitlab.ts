@@ -877,7 +877,7 @@ export function createGitLabProvider(
       const limit = options?.limit ?? 30;
       const res = await rawRequest(
         "GET",
-        `${projectPath(fullName)}/merge_requests?state=${state}&per_page=${limit}`,
+        `${projectPath(fullName)}/merge_requests?state=${state}&per_page=${limit}${options?.page ? `&page=${options.page}` : ""}`,
       );
       await assertOk(res);
       const body: unknown = await res.json();

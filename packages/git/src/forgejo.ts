@@ -745,7 +745,7 @@ export function createForgejoProvider(
       const limit = options?.limit ?? 30;
       const res = await repoFetch(
         fullName,
-        `pulls?state=${encodeURIComponent(state)}&limit=${limit}`,
+        `pulls?state=${encodeURIComponent(state)}&limit=${limit}${options?.page ? `&page=${options.page}` : ""}`,
       );
       await assertOk(res);
       const raw: unknown = await res.json();

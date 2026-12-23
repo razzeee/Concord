@@ -14660,13 +14660,12 @@ Merged in 2024. Tracker: completed.
         });
       }
       let outage = false;
-      let overflow = false;
+      let count = 33;
       mock.mockImplementation(async (input) => {
         const url = new URL(String(input));
         const name = decodeURIComponent(url.pathname).includes("/team/other/")
           ? "other"
           : "app";
-        const count = overflow ? 133 : 33;
         const pulls = Array.from({ length: count }, (_, i) => {
           const number = count - i;
           const href = requestUrl(name, number);
@@ -14691,19 +14690,22 @@ Merged in 2024. Tracker: completed.
         const size = Number(
           url.searchParams.get(provider === "forgejo" ? "limit" : "per_page"),
         );
-        url.searchParams.set("page", "2");
-        return Response.json(rows.slice(0, size), {
-          headers: rows.length > size ? { link: `<${url}>; rel="next"` } : {},
+        const page = Number(url.searchParams.get("page") ?? 1);
+        url.searchParams.set("page", String(page + 1));
+        return Response.json(rows.slice((page - 1) * size, page * size), {
+          headers:
+            rows.length > page * size ? { link: `<${url}>; rel="next"` } : {},
         });
       });
-      const list = async () => {
+      const peer = { origin, cookie: await signIn() };
+      const list = async (actor = headers) => {
         mock.mockClear();
         const response = await app.inject({
-          headers,
+          headers: actor,
           url: `${base}/artifacts?type=story&storyWork=true`,
         });
         expect(response.statusCode, response.body).toBe(200);
-        expect(mock.mock.calls.length).toBeLessThanOrEqual(overflow ? 5 : 4);
+        expect(mock.mock.calls.length).toBeLessThanOrEqual(count > 100 ? 6 : 4);
         return response.json().artifacts;
       };
       for (const draft of [false, false, true]) {
@@ -14720,20 +14722,52 @@ Merged in 2024. Tracker: completed.
       expect((await list())[2].delivery.uncertain).toBe(true);
       outage = false;
       expect((await list())[2].delivery.uncertain).toBeUndefined();
-      overflow = true;
+      count = 133;
       pr.draft = false;
-      const checked = new Set<string>();
-      for (let i = 0; i < 2; i++) {
-        const rows = await list();
-        expect(rows[2].delivery.status).toBe("in-review");
-        for (const row of rows.slice(0, 2)) {
-          if (row.openPr) {
-            expect(row.delivery.status).toBe("in-review");
-            checked.add(row.id);
-          } else expect(row.delivery.uncertain).toBe(true);
-        }
-      }
-      expect(checked).toEqual(new Set(["internal-0", "second"]));
+      await database.db.execute(
+        sql`select sync_story_priorities(${run!.connectionId},${run!.id})`,
+      );
+      const rows = await list();
+      expect(await list(peer)).toEqual(rows);
+      expect(
+        rows.map(
+          (row: { delivery: { status: string } }) => row.delivery.status,
+        ),
+      ).toEqual(["in-review", "in-review", "in-review"]);
+      const reordered = await app.inject({
+        headers,
+        method: "POST",
+        url: `${base}/stories/priority`,
+        payload: {
+          id: "second",
+          version: rows[1].priority.version,
+          side: "before",
+          anchor: "internal-0",
+          status: "in-review",
+        },
+      });
+      expect(reordered.statusCode, reordered.body).toBe(200);
+      await database.db
+        .update(indexedContextArtifacts)
+        .set({ properties: { delivery: { status: "done", assignees: [] } } })
+        .where(
+          and(
+            eq(indexedContextArtifacts.runId, run!.id),
+            eq(indexedContextArtifacts.stableId, "second"),
+          ),
+        );
+      expect((await list())[1]).toMatchObject({
+        delivery: { status: "done" },
+        openPr: { number: 2 },
+      });
+      count = 533;
+      const exhausted = await list();
+      expect(await list(peer)).toEqual(exhausted);
+      expect(exhausted[0].delivery.uncertain).toBe(true);
+      expect(exhausted[1]).toMatchObject({
+        delivery: { status: "done" },
+        implementationUnavailable: true,
+      });
     },
     60000,
   );
