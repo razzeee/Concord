@@ -14071,6 +14071,7 @@ integration("walking-skeleton API", () => {
       criterion = "Paid",
       standing = status,
       owner = "Product",
+      renamed?: string,
     ) {
       head = revision;
       if (!accepted) {
@@ -14116,6 +14117,13 @@ Merged in 2024. Tracker: completed.
         ];
       }
       const checkout = repositoryFiles[0]!;
+      if (renamed) {
+        checkout.path = renamed;
+        repositoryFiles.push({
+          path,
+          content: checkout.content.replace("internal-0", "replacement"),
+        });
+      }
       snapshots.set(
         revision,
         structuredClone([
@@ -14139,8 +14147,17 @@ Merged in 2024. Tracker: completed.
       criterion = "Paid",
       standing = status,
       owner = "Product",
+      renamed?: string,
     ) {
-      await stage(revision, frontmatter, accepted, criterion, standing, owner);
+      await stage(
+        revision,
+        frontmatter,
+        accepted,
+        criterion,
+        standing,
+        owner,
+        renamed,
+      );
       await processRevision(revision, accepted);
     }
     async function processRevision(
@@ -14574,6 +14591,320 @@ Merged in 2024. Tracker: completed.
     expect(result.statusCode, result.body).toBe(200);
   }, 60000);
 
+  async function externalFixture() {
+    const fixture = await linkedReviewFixture("github", false, false, true);
+    const { base, path, headers, repo } = fixture;
+    const url = `${base}/stories/internal-0/implementation-requests`;
+    const update = (unlink?: string, currentPath = path) =>
+      app.inject({
+        method: "POST",
+        headers,
+        url,
+        payload: {
+          path: currentPath,
+          baseRevision: head,
+          connectionId: repo.id,
+          sourceGeneration: 1,
+          number: 3,
+          unlink,
+        },
+      });
+    const retry = () =>
+      app.inject({
+        method: "POST",
+        headers,
+        url: `${base}/stories/retry-review`,
+        payload: { path },
+      });
+    return { ...fixture, url, update, retry };
+  }
+
+  test.each(["restored", "replaced"])(
+    "a temporarily unavailable review source is %s without redelivery",
+    async (mode) => {
+      const { repo, send, pr, writes, ready, adminId, path, workspaceId } =
+        await linkedReviewFixture("github", true);
+      const id = crypto.randomUUID();
+      await database.db
+        .update(repositoryConnections)
+        .set({ status: "unavailable" })
+        .where(eq(repositoryConnections.id, repo.id));
+      await send(ready, 2, pr, id);
+      const receipt = async () =>
+        (
+          await database.db
+            .select()
+            .from(gitForgeWebhookDeliveries)
+            .where(eq(gitForgeWebhookDeliveries.deliveryId, id))
+        )[0]!;
+      expect(await receipt()).toMatchObject({
+        linkedReviewPending: true,
+        linkedReviewAttempts: 0,
+      });
+      await database.db
+        .update(repositoryConnections)
+        .set({
+          status: "current",
+          sourceGeneration: mode === "restored" ? 1 : 2,
+        })
+        .where(eq(repositoryConnections.id, repo.id));
+      if (mode === "replaced")
+        await database.db.insert(auditEvents).values({
+          workspaceId,
+          actorId: adminId,
+          targetType: "repository_connection",
+          targetId: repo.id,
+          action: "story.implementation_pr_opened",
+          requestId: "replacement",
+          outcome: "succeeded",
+          metadata: {
+            storyPath: path,
+            storyRevision: head,
+            storyArtifactId: "internal-0",
+            pullRequestNumber: 3,
+            pullRequestUrl: pr.html_url,
+            sourceGeneration: 2,
+          },
+        });
+      await database.db
+        .update(gitForgeWebhookDeliveries)
+        .set({ linkedReviewRetryAt: new Date() })
+        .where(eq(gitForgeWebhookDeliveries.deliveryId, id));
+      await vi.waitFor(
+        async () => expect((await receipt()).linkedReviewPending).toBe(false),
+        { timeout: 15000 },
+      );
+      expect(writes()).toBe(mode === "restored" ? 2 : 1);
+    },
+    60000,
+  );
+
+  test.each(["listing", "publication", "merge"])(
+    "verify an initial implementation link after a concurrent or failed %s",
+    async (problem) => {
+      const {
+        update,
+        retry,
+        repo,
+        workspaceId,
+        pr,
+        mock,
+        writes,
+        read,
+        index,
+      } = await externalFixture();
+      const publish = publishStory;
+      pr.draft = true;
+      if (problem === "listing") {
+        await database.db.insert(repositoryConnections).values({
+          workspaceId,
+          kind: "application",
+          gitForgeConnectionId: repo.gitForgeConnectionId,
+          externalRepositoryId: 8,
+          fullName: "team/other",
+          defaultBranch: "main",
+          url: "https://github.com/team/other.git",
+          status: "current",
+        });
+        mock.mockImplementation(async (input) =>
+          String(input).includes("/other/")
+            ? new Response(null, { status: 503 })
+            : Response.json(String(input).endsWith("/pulls/3") ? pr : [pr]),
+        );
+      } else if (problem === "publication")
+        publishStory = async () => {
+          throw new Error("offline");
+        };
+      else {
+        const snapshot = Response.json(pr);
+        mock.mockImplementationOnce(async () => {
+          pr.state = "closed";
+          pr.merged = true;
+          pr.merge_commit_sha = "b".repeat(40);
+          pr.merged_at = new Date().toISOString();
+          return snapshot;
+        });
+      }
+      const linked = await update();
+      expect(linked.statusCode, linked.body).toBe(200);
+      if (problem !== "merge") {
+        expect((await read()).delivery.uncertain).toBe(true);
+        expect(writes()).toBe(0);
+        publishStory = publish;
+        mock.mockImplementation(async (input) =>
+          Response.json(
+            String(input).includes("/other/")
+              ? []
+              : String(input).endsWith("/pulls/3")
+                ? pr
+                : [pr],
+          ),
+        );
+        const result = await retry();
+        expect(result.statusCode, result.body).toBe(204);
+      }
+      expect(writes()).toBe(1);
+      await index(head, "", true);
+      expect((await read()).delivery).toEqual({
+        status: problem === "merge" ? "done" : "in-progress",
+        assignees: [],
+      });
+      expect((await retry()).statusCode).toBe(204);
+      expect(writes()).toBe(1);
+    },
+    60000,
+  );
+
+  test("an unavailable initial link stops blocking the Story when its source is replaced", async () => {
+    const { update, repo, read, retry, writes } = await externalFixture();
+    publishStory = async () => {
+      throw new Error("offline");
+    };
+    expect((await update()).json().deliveryPending).toBe(true);
+    expect((await read()).delivery.uncertain).toBe(true);
+    await database.db
+      .update(repositoryConnections)
+      .set({ sourceGeneration: 2 })
+      .where(eq(repositoryConnections.id, repo.id));
+    expect((await read()).delivery.uncertain).toBeUndefined();
+    expect((await retry()).statusCode).toBe(204);
+    expect(writes()).toBe(0);
+  }, 60000);
+
+  test("Retry cannot publish an initial observation after authority loss or unlink", async () => {
+    const { update, retry, read, workspaceId, adminId, writes } =
+      await externalFixture();
+    const publish = publishStory;
+    publishStory = async () => {
+      throw new Error("offline");
+    };
+    const linked = await update();
+    expect(linked.json().deliveryPending).toBe(true);
+    publishStory = publish;
+    const roles = async (role: "viewer" | "admin") =>
+      database.db
+        .update(workspaceMemberships)
+        .set({ roles: [role] })
+        .where(
+          and(
+            eq(workspaceMemberships.workspaceId, workspaceId),
+            eq(workspaceMemberships.userId, adminId),
+          ),
+        );
+    await roles("viewer");
+    expect((await retry()).statusCode).toBe(403);
+    await roles("admin");
+    expect((await update(linked.json().linkId)).statusCode).toBe(200);
+    expect((await retry()).statusCode).toBe(204);
+    expect((await read()).delivery.uncertain).toBeUndefined();
+    expect(writes()).toBe(0);
+  }, 60000);
+
+  test("a signed merge during external linking survives the open snapshot and replay", async () => {
+    const { update, mock, send, pr, writes, read, index } =
+      await externalFixture();
+    let start!: () => void, resume!: () => void;
+    const started = new Promise<void>((resolve) => {
+      start = resolve;
+    });
+    const resumed = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    const original = Response.json(pr);
+    mock.mockImplementationOnce(async () => {
+      start();
+      await resumed;
+      return original;
+    });
+    const linking = update().then((response) => response);
+    await started;
+    pr.merged = true;
+    pr.merge_commit_sha = "b".repeat(40);
+    pr.merged_at = new Date().toISOString();
+    const id = crypto.randomUUID();
+    try {
+      await send("closed", 65, pr, id);
+      mock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    } finally {
+      resume();
+    }
+    const linked = await linking;
+    expect(linked.statusCode, linked.body).toBe(200);
+    expect(linked.json().deliveryPending).toBe(true);
+    await vi.waitFor(() => expect(writes()).toBe(1), { timeout: 10000 });
+    await index(head, "", true);
+    expect((await read()).delivery).toEqual({ status: "done", assignees: [] });
+    await send("closed", 65, pr, id);
+    expect(writes()).toBe(1);
+  }, 60000);
+
+  test("an implementation request follows its Story across a rename and path reuse", async () => {
+    const { update, url, headers, path, index, send, pr, writes } =
+      await externalFixture();
+    const { linkId } = (await update()).json();
+    await index(head, "", true);
+    const moved = path.replace("checkout.md", "renamed.md");
+    await index(
+      "c".repeat(40),
+      "delivery: {status: in-review}",
+      false,
+      "Paid",
+      "approved",
+      "Product",
+      moved,
+    );
+    expect((await app.inject({ headers, url })).json()[0].links).toEqual([
+      { linkId, number: 3 },
+    ]);
+    expect(
+      (
+        await app.inject({
+          headers,
+          url: url.replace("internal-0", "replacement"),
+        })
+      ).json()[0].links,
+    ).toEqual([]);
+    pr.draft = true;
+    await send("converted_to_draft", 65);
+    expect(writes()).toBe(2);
+    expect(repositoryFiles[0]?.path).toBe(moved);
+    await index(head, "", true);
+    expect((await update(linkId, moved)).statusCode).toBe(200);
+  }, 60000);
+
+  test("link and verify an external request without a draft indicator", async () => {
+    const { base, path, headers, repo, pr, index, read, send, ready } =
+      await linkedReviewFixture("github", false, false, true);
+    Reflect.deleteProperty(pr, "draft");
+    const linked = await app.inject({
+      method: "POST",
+      headers,
+      url: `${base}/stories/internal-0/implementation-requests`,
+      payload: {
+        path,
+        baseRevision: head,
+        connectionId: repo.id,
+        sourceGeneration: 1,
+        number: 3,
+      },
+    });
+    expect(linked.statusCode, linked.body).toBe(200);
+    await index(head, "", true);
+    expect((await read()).delivery.status).toBe("in-progress");
+    pr.draft = false;
+    await send(ready, 0);
+    expect((await read()).delivery.uncertain).toBe(true);
+    Reflect.deleteProperty(pr, "draft");
+    const result = await app.inject({
+      method: "POST",
+      headers,
+      url: `${base}/stories/retry-review`,
+      payload: { path },
+    });
+    expect(result.statusCode, result.body).toBe(204);
+    expect((await read()).delivery.uncertain).toBeUndefined();
+  }, 60000);
+
   test.each(["github", "forgejo", "gitlab"] as const)(
     "link and unlink a current external %s request without Workbench",
     async (provider) => {
@@ -14796,6 +15127,65 @@ Merged in 2024. Tracker: completed.
     );
     await send(ready, 70);
     expect(writes()).toBe(1);
+  }, 60000);
+
+  test("another linked request cannot hide uncertainty from the list, details or Retry", async () => {
+    const {
+      workspaceId,
+      adminId,
+      path,
+      base,
+      headers,
+      repo,
+      pr,
+      send,
+      read,
+      mock,
+      writes,
+    } = await linkedReviewFixture("github");
+    const other = {
+      ...pr,
+      id: 44,
+      number: 4,
+      html_url: pr.html_url.replace("/3", "/4"),
+    };
+    await linkSecondRequest(
+      workspaceId,
+      adminId,
+      repo.id,
+      path,
+      other.html_url,
+    );
+    mock.mockImplementation(async (input) =>
+      Response.json(String(input).endsWith("/pulls/3") ? pr : [pr, other]),
+    );
+    await send("opened", 2, other);
+    pr.draft = true;
+    await send("converted_to_draft", 1);
+    expect((await read()).delivery.uncertain).toBe(true);
+    await send("synchronize", 3, other);
+    const list = async () =>
+      (
+        await app.inject({
+          headers,
+          url: `${base}/artifacts?type=story&storyWork=true`,
+        })
+      ).json().artifacts[0].delivery;
+    expect.soft((await list()).uncertain).toBe(true);
+    expect((await read()).delivery.uncertain).toBe(true);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/retry-review`,
+          payload: { path },
+        })
+      ).statusCode,
+    ).toBe(204);
+    expect((await list()).uncertain).toBeUndefined();
+    expect((await read()).delivery.uncertain).toBeUndefined();
+    expect(writes()).toBe(2);
   }, 60000);
 
   async function linkSecondRequest(
@@ -15875,13 +16265,24 @@ Merged in 2024. Tracker: completed.
       ).toISOString();
       await retryCurrent();
       expect((await read()).delivery.status).toBe("done");
-      await send("reopened", reopened);
+      if (provider === "github") {
+        pr.updated_at = new Date(
+          Date.parse(created) + (reopened + 2) * 1000,
+        ).toISOString();
+        mock.mockResolvedValueOnce(Response.json([{ ...pr }]));
+        await send("reopened", reopened + 1);
+        expect((await read()).delivery.uncertain).toBe(true);
+        pr.updated_at = new Date(
+          Date.parse(created) + (reopened + 2) * 1000,
+        ).toISOString();
+        await retryCurrent();
+      } else await send("reopened", reopened);
       await accepted("in-review");
       expect((await read()).delivery.uncertain).toBeUndefined();
       await send("reopened", reopened);
       await send("closed", 2);
       expect((await read()).delivery.status).toBe("in-review");
-      await send("closed", reopened);
+      await send("closed", provider === "github" ? reopened + 2 : reopened);
       expect((await read()).delivery).toMatchObject({
         status: "in-review",
         uncertain: true,

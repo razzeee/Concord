@@ -3374,12 +3374,19 @@ export async function createApp(options: AppOptions) {
               receipt,
               trigger.kind === "manual" ? trigger.path : undefined,
             );
-            if (outcome === "awaiting_review") {
+            if (
+              outcome === "awaiting_review" ||
+              outcome === "awaiting_link" ||
+              outcome === "awaiting_source"
+            ) {
               await db
                 .update(receipts)
                 .set({
                   linkedReviewPending: true,
-                  linkedReviewRetryAt: sql`now()+interval '1 minute'`,
+                  linkedReviewRetryAt:
+                    outcome === "awaiting_link"
+                      ? sql`now()+interval '3 seconds'`
+                      : sql`now()+interval '1 minute'`,
                 })
                 .where(owned);
               return;
@@ -3523,6 +3530,20 @@ export async function createApp(options: AppOptions) {
             eventKind,
             rawBody: rawBody.toString("utf8"),
             checksum,
+            linkedReviewSource: review
+              ? sql`(select jsonb_build_object(
+              'connectionId',r.id,'sourceGeneration',r.source_generation,'forgeGeneration',${connection.generation}::integer,
+              'linkId',(select a.metadata->>'linkId' from audit_events a
+                where a.workspace_id=r.workspace_id and a.target_id=r.id::text
+                  and a.action in ('story.implementation_pr_opened','story.implementation_pr_unlinked')
+                  and a.metadata->>'sourceGeneration'=r.source_generation::text
+                  and a.metadata->>'pullRequestUrl'=${review.pullRequest.url}
+                order by a.id desc limit 1),
+              'operationId',(select owner from linked_review_leases where operation=${`merge:${connection.workspaceId}`} and expires_at>now()))
+              from repository_connections r where r.workspace_id=${connection.workspaceId}
+                and r.git_forge_connection_id=${connection.id} and r.external_repository_id=${review.repositoryId}
+                and r.kind in ('primary_application','application') and r.deleted_at is null limit 1)`
+              : null,
             linkedReviewPending: !!review,
             linkedReviewRetryAt: review
               ? sql`now()+interval '3 seconds'`
@@ -11073,15 +11094,24 @@ export async function createApp(options: AppOptions) {
           .limit(1);
         if (!story?.id)
           throw new HttpError(404, "not_found", "Story not found.");
-        const last = await platformExtensions.latestStoryObservation(
-          workspaceId,
-          story.id,
-          context.run.connectionId,
-        );
-        if (
-          last?.metadata.uncertain &&
-          typeof last.metadata.receiptId === "string"
-        ) {
+        const observations =
+          await platformExtensions.uncertainStoryObservations(
+            workspaceId,
+            story.id,
+            context.run.connectionId,
+          );
+        for (const observation of observations) {
+          if (typeof observation.receiptId !== "string") {
+            if (typeof observation.linkId === "string")
+              await platformExtensions.retryImplementationLink(
+                workspaceId,
+                story.id,
+                observation.linkId,
+                request.id,
+                user.id,
+              );
+            continue;
+          }
           const [receipt] = await db
             .select({
               connectionId: receipts.connectionId,
@@ -11094,7 +11124,7 @@ export async function createApp(options: AppOptions) {
             )
             .where(
               and(
-                eq(receipts.id, last.metadata.receiptId),
+                eq(receipts.id, observation.receiptId),
                 eq(gitForgeConnections.workspaceId, workspaceId),
               ),
             );

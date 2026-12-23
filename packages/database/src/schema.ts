@@ -1761,6 +1761,13 @@ export const gitForgeWebhookDeliveries = pgTable(
     linkedReviewAttempts: integer("linked_review_attempts")
       .notNull()
       .default(0),
+    linkedReviewSource: jsonb("linked_review_source").$type<{
+      connectionId: string;
+      sourceGeneration: number;
+      forgeGeneration: number;
+      linkId: string | null;
+      operationId: string | null;
+    }>(),
     linkedReviewRetryAt: timestamp("linked_review_retry_at", {
       withTimezone: true,
     }).defaultNow(),

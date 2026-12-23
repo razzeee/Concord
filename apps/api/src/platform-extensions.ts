@@ -321,6 +321,7 @@ import {
   contextIndexRuns,
   createDatabase,
   gitForgeConnections,
+  gitForgeWebhookDeliveries,
   indexedApplicationFiles,
   indexedApplicationSymbols,
   indexedContextArtifacts,
@@ -578,6 +579,8 @@ function implementationSlug(value: string) {
 }
 
 type ImplementationStory = {
+  originalPath?: string;
+  linkId?: string;
   storyArtifactId?: string | null;
   id: string;
   storyPath: string;
@@ -1943,6 +1946,7 @@ export function registerPlatformExtensionRoutes(
         const allowed = access && deliveryAction(access);
         if (
           !allowed ||
+          (delivery?.review?.linkId && !canLinkImplementation(access)) ||
           (delivery?.review && !access.capabilities.includes("delivery")) ||
           (!delivery && allowed !== "product.use")
         )
@@ -6825,6 +6829,8 @@ export function registerPlatformExtensionRoutes(
     if (!row?.repo.fullName || !row.forge) return null;
     return {
       id: row.repo.id,
+      status: row.repo.status,
+      pendingUrl: row.repo.pendingUrl,
       url: row.repo.url,
       createdAt: row.repo.createdAt,
       currentRevision: row.repo.currentRevision,
@@ -6984,11 +6990,16 @@ export function registerPlatformExtensionRoutes(
     repositoryId: string,
     sourceGeneration: number,
     urls: string[],
-    selection?: { paths: string[]; exactRevision?: string | undefined },
+    selection?: {
+      paths: string[];
+      pathByStoryId: Map<string | null, string>;
+      exactRevision?: string | undefined;
+    },
     stories = new Map<string, ImplementationStory>(),
     reader: Pick<Database, "select"> = db,
   ) {
     const receipts = new Map<string, MergeReceipt>();
+    const pathsById = selection?.pathByStoryId;
     const partialMerges = new Set<string>();
     const unverifiedReceipts = new Set<string>();
     if (!urls.length && !selection)
@@ -7019,9 +7030,17 @@ export function registerPlatformExtensionRoutes(
             repositoryScope,
             eq(auditEvents.action, "story.implementation_pr_opened"),
             activeImplementationLink(),
-            inArray(
-              sql<string>`${auditEvents.metadata}->>'storyPath'`,
-              selection.paths,
+            or(
+              inArray(
+                sql<string>`${auditEvents.metadata}->>'storyPath'`,
+                selection.paths,
+              ),
+              inArray(
+                sql<string>`${auditEvents.metadata}->>'storyArtifactId'`,
+                [...selection.pathByStoryId.keys()].filter(
+                  (id): id is string => !!id,
+                ),
+              ),
             ),
             selection.exactRevision
               ? eq(
@@ -7093,14 +7112,22 @@ export function registerPlatformExtensionRoutes(
         selection.data.storyRevision &&
         typeof metadata.pullRequestUrl === "string"
       ) {
+        const linkId =
+          typeof metadata.linkId === "string" ? metadata.linkId : undefined;
+        const mapped =
+          linkId && selection.data.storyArtifactId
+            ? pathsById?.get(selection.data.storyArtifactId)
+            : undefined;
+        if (linkId && pathsById && !mapped) continue;
         stories.set(metadata.pullRequestUrl, {
+          ...(linkId && { linkId, originalPath: selection.data.storyPath }),
           id: metadata.pullRequestUrl,
           storyArtifactId: selection.data.storyArtifactId ?? null,
           pullRequestNumber:
             typeof metadata.pullRequestNumber === "number"
               ? metadata.pullRequestNumber
               : null,
-          storyPath: selection.data.storyPath,
+          storyPath: mapped ?? selection.data.storyPath,
           storyRevision: selection.data.storyRevision,
           deliveredStoryFingerprint: null,
         });
@@ -7335,6 +7362,7 @@ export function registerPlatformExtensionRoutes(
         query.storyPath?.length && query.storyRevision
           ? {
               paths: query.storyPath,
+              pathByStoryId,
               exactRevision: query.historical ? query.storyRevision : undefined,
             }
           : undefined,
@@ -7468,17 +7496,16 @@ export function registerPlatformExtensionRoutes(
 
   const implementationRoute =
     "/api/workspaces/:workspaceId/stories/:storyArtifactId/implementation-requests";
+  function canLinkImplementation(access: WorkspaceAccess | null | undefined) {
+    return !!access && canAccessPrStack(access) && !!deliveryAction(access);
+  }
   async function implementationEditor(
     request: FastifyRequest,
     reply: FastifyReply,
   ) {
     const ctx = await requireWorkspaceMember(request, reply);
     if (!ctx) return;
-    if (
-      workbenchActor(request) ||
-      !canAccessPrStack(ctx.access) ||
-      !deliveryAction(ctx.access)
-    )
+    if (workbenchActor(request) || !canLinkImplementation(ctx.access))
       throw new ExtensionHttpError(
         403,
         "role_forbidden",
@@ -7495,7 +7522,7 @@ export function registerPlatformExtensionRoutes(
     if (!ctx) return;
     const { workspaceId, storyId, access } = ctx;
     return db.transaction(async (tx) => {
-      const story = await requireVisibleStory(tx, workspaceId, storyId, access);
+      await requireVisibleStory(tx, workspaceId, storyId, access);
       const repos = await tx
         .select({
           connectionId: repositoryConnections.id,
@@ -7537,7 +7564,6 @@ export function registerPlatformExtensionRoutes(
             eq(auditEvents.workspaceId, workspaceId),
             eq(auditEvents.action, "story.implementation_pr_opened"),
             sql`${auditEvents.metadata}->>'storyArtifactId'=${storyId}`,
-            sql`${auditEvents.metadata}->>'storyPath'=${story.path}`,
             sql`${auditEvents.metadata} ? 'linkId'`,
             activeImplementationLink(),
           ),
@@ -7579,7 +7605,6 @@ export function registerPlatformExtensionRoutes(
     );
     if (!repo || repo.pin.kind === "context" || !repo.pin.externalRepositoryId)
       throw conflict;
-    const repositoryId = repo.pin.externalRepositoryId;
     const url = gitForgePullRequestUrl(
       parseGitForgeType(repo.forge.provider),
       repo.forge.baseUrl,
@@ -7590,7 +7615,7 @@ export function registerPlatformExtensionRoutes(
       const access = await loadWorkspaceAccess(tx, user.id, workspaceId, {
         forUpdate: true,
       });
-      if (!access || !canAccessPrStack(access) || !deliveryAction(access))
+      if (!access || !canLinkImplementation(access))
         throw new ExtensionHttpError(
           403,
           "role_forbidden",
@@ -7635,8 +7660,9 @@ export function registerPlatformExtensionRoutes(
           .for("share");
         if (!current) throw conflict;
       }
+      return story.connectionId;
     };
-    return withReviewLease(db, `merge:${workspaceId}`, async () => {
+    return withReviewLease(db, `merge:${workspaceId}`, async (operationId) => {
       await db.transaction(validate);
       const detail = unlink
         ? null
@@ -7651,9 +7677,7 @@ export function registerPlatformExtensionRoutes(
           detail.merged ||
           detail.state !== "open" ||
           !commitShaSchema.safeParse(detail.headSha).success ||
-          !Number.isFinite(Date.parse(detail.updatedAt)) ||
-          !detail.readiness ||
-          detail.readiness === "unknown")
+          !Number.isFinite(Date.parse(detail.updatedAt)))
       )
         throw conflict;
       const linkId = unlink ?? crypto.randomUUID();
@@ -7661,7 +7685,7 @@ export function registerPlatformExtensionRoutes(
         await tx.execute(
           sql`select pg_advisory_xact_lock(hashtext(lower(${workspaceId})))`,
         );
-        await validate(tx);
+        const contextId = await validate(tx);
         const [current] = await tx
           .select({ metadata: auditEvents.metadata })
           .from(auditEvents)
@@ -7686,8 +7710,7 @@ export function registerPlatformExtensionRoutes(
         if (
           unlink
             ? current?.metadata.linkId !== unlink ||
-              current.metadata.storyArtifactId !== storyId ||
-              current.metadata.storyPath !== path
+              current.metadata.storyArtifactId !== storyId
             : current
         )
           throw conflict;
@@ -7721,40 +7744,223 @@ export function registerPlatformExtensionRoutes(
             pullRequestUrl: url,
             sourceGeneration,
             linkId,
+            operationId,
             sourceTimestamp: detail?.updatedAt,
           },
         });
+        if (detail)
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: null,
+            requestId: request.id,
+            targetType: "story",
+            targetId: storyId,
+            action: "story.review_observed",
+            outcome: "succeeded",
+            metadata: {
+              connectionId: contextId,
+              repositoryId: connectionId,
+              sourceGeneration,
+              pullRequestUrl: url,
+              linkId,
+              uncertain: true,
+              sourceTimestamp: detail.updatedAt,
+            },
+          });
       });
       if (!detail) return { linkId, deliveryPending: false };
-      const outcome = await applyStoryReview(
-        ctx,
-        request.id,
-        repo,
-        path,
-        {
-          action: "opened",
-          repositoryId,
-          sourceTimestamp: detail.updatedAt,
-          pullRequest: {
-            number,
-            id: number,
-            url,
-            state: "open",
-            merged: false,
-            mergeRevision: null,
-            head: { ref: detail.headRef, revision: detail.headSha! },
-            base: { ref: detail.baseRef, revision: detail.baseSha ?? "" },
-          },
-        },
-        { linkId, readiness: detail.readiness },
-      ).catch(() => "write_failed");
-      return {
+      const verified = await verifyImplementationLink(
+        workspaceId,
+        storyId,
         linkId,
-        deliveryPending:
-          outcome === "write_failed" || outcome === "awaiting_review",
-      };
+        request.id,
+      ).catch(() => false);
+      return { linkId, deliveryPending: !verified };
     });
   });
+
+  async function reviewActor(
+    workspaceId: string,
+    userId: string | null,
+    external: boolean,
+  ) {
+    if (!userId) return;
+    const access = await loadWorkspaceAccess(db, userId, workspaceId);
+    if (
+      !access?.capabilities.includes("delivery") ||
+      !deliveryAction(access) ||
+      (external && !canLinkImplementation(access))
+    )
+      return;
+    const [user] = await db
+      .select({ id: users.id, name: users.name, email: users.email })
+      .from(users)
+      .where(and(eq(users.id, userId), isNull(users.deactivatedAt)));
+    return user ? { workspaceId, user, access } : undefined;
+  }
+
+  async function verifyImplementationLink(
+    workspaceId: string,
+    storyId: string,
+    linkId: string,
+    requestId: string,
+  ) {
+    const [link] = await db
+      .select({
+        actor: auditEvents.actorId,
+        connectionId: auditEvents.targetId,
+        metadata: auditEvents.metadata,
+      })
+      .from(auditEvents)
+      .where(
+        and(
+          eq(auditEvents.workspaceId, workspaceId),
+          eq(auditEvents.action, "story.implementation_pr_opened"),
+          sql`metadata->>'linkId'=${linkId} and metadata->>'storyArtifactId'=${storyId}`,
+          activeImplementationLink(),
+        ),
+      )
+      .limit(1);
+    if (!link?.connectionId) return false;
+    const {
+      sourceGeneration,
+      pullRequestNumber,
+      pullRequestUrl,
+      sourceTimestamp,
+    } = link.metadata;
+    if (
+      typeof sourceGeneration !== "number" ||
+      typeof pullRequestNumber !== "number" ||
+      typeof sourceTimestamp !== "string"
+    )
+      return false;
+    const ctx = await reviewActor(workspaceId, link.actor, true);
+    const path = await currentImplementationPath(workspaceId, storyId);
+    const repo = await deliveryRepository(workspaceId, {
+      connectionId: link.connectionId,
+      sourceGeneration,
+    });
+    if (
+      !ctx ||
+      !path ||
+      !repo ||
+      repo.forge.status !== "current" ||
+      repo.status !== "current" ||
+      repo.pendingUrl
+    )
+      return false;
+    const snapshot = await forgeProviderFor(
+      repo.forge,
+      options.encryptionKey,
+    ).getPullRequest(repo.fullName, pullRequestNumber);
+    if (
+      !snapshot ||
+      snapshot.url !== pullRequestUrl ||
+      snapshot.number !== pullRequestNumber ||
+      !commitShaSchema.safeParse(snapshot.headSha).success ||
+      !Number.isFinite(Date.parse(snapshot.updatedAt)) ||
+      Date.parse(snapshot.updatedAt) < Date.parse(sourceTimestamp)
+    )
+      return false;
+    if (snapshot.merged) {
+      if (
+        !commitShaSchema.safeParse(snapshot.mergeRevision).success ||
+        !snapshot.mergedAt
+      )
+        return false;
+      const receipt = await recordMerge(
+        ctx,
+        requestId,
+        repo,
+        snapshot,
+        "host",
+        { linkId, leased: true },
+      );
+      return receipt.storyOutcome !== "write_failed";
+    }
+    const outcome = await applyStoryReview(
+      ctx,
+      requestId,
+      repo,
+      path,
+      { snapshot, storyId },
+      { linkId },
+    );
+    return (
+      outcome !== "write_failed" &&
+      outcome !== "awaiting_review" &&
+      outcome !== "story_changed"
+    );
+  }
+
+  async function retryImplementationLink(
+    workspaceId: string,
+    storyId: string,
+    linkId: string,
+    requestId: string,
+    actorId: string,
+  ) {
+    await withReviewLease(db, `merge:${workspaceId}`, async () => {
+      if (
+        !canLinkImplementation(
+          await loadWorkspaceAccess(db, actorId, workspaceId),
+        )
+      )
+        throw new ExtensionHttpError(
+          403,
+          "role_forbidden",
+          "You cannot retry implementation links.",
+        );
+      await db.insert(auditEvents).values({
+        workspaceId,
+        actorId,
+        requestId,
+        action: "story.review_retry_requested",
+        targetType: "story",
+        targetId: storyId,
+        outcome: "succeeded",
+        metadata: { linkId },
+      });
+      if (
+        !(await verifyImplementationLink(
+          workspaceId,
+          storyId,
+          linkId,
+          requestId,
+        ).catch(() => false))
+      )
+        throw new ExtensionHttpError(
+          503,
+          "delivery_unavailable",
+          "Retry the delivery update.",
+        );
+    });
+  }
+
+  async function currentImplementationPath(
+    workspaceId: string,
+    storyId: string,
+  ) {
+    const [story] = await db
+      .select({ path: indexedContextArtifacts.path })
+      .from(indexedContextArtifacts)
+      .innerJoin(
+        contextIndexRuns,
+        eq(contextIndexRuns.id, indexedContextArtifacts.runId),
+      )
+      .where(
+        and(
+          eq(contextIndexRuns.workspaceId, workspaceId),
+          eq(contextIndexRuns.current, true),
+          eq(contextIndexRuns.status, "completed"),
+          eq(indexedContextArtifacts.stableId, storyId),
+          eq(indexedContextArtifacts.type, "story"),
+          eq(indexedContextArtifacts.authoritative, true),
+        ),
+      )
+      .limit(1);
+    return story?.path;
+  }
 
   async function linkedReviewStory(
     workspaceId: string,
@@ -7805,6 +8011,16 @@ export function registerPlatformExtensionRoutes(
       )
       .orderBy(desc(auditEvents.id))
       .limit(1);
+    if (
+      link?.metadata.linkId &&
+      typeof link.metadata.storyArtifactId === "string"
+    ) {
+      const path = await currentImplementationPath(
+        workspaceId,
+        link.metadata.storyArtifactId,
+      );
+      return path ? { ...link, path } : undefined;
+    }
     return link;
   }
 
@@ -7884,16 +8100,22 @@ export function registerPlatformExtensionRoutes(
     connection: typeof gitForgeConnections.$inferSelect,
     event: GitForgePullRequestEvent,
     requestId: string,
-    receipt: { id: string; createdAt: Date },
+    receipt: Pick<
+      typeof gitForgeWebhookDeliveries.$inferSelect,
+      "id" | "createdAt" | "linkedReviewSource"
+    >,
     retryPath?: string,
   ) {
     const { workspaceId } = connection;
     const { pullRequest } = event;
-    if (connection.status !== "current") return;
+    const pin = receipt.linkedReviewSource;
+    if (pin && pin.forgeGeneration !== connection.generation) return;
     const [source] = await db
       .select({
         connectionId: repositoryConnections.id,
         sourceGeneration: repositoryConnections.sourceGeneration,
+        status: repositoryConnections.status,
+        pendingUrl: repositoryConnections.pendingUrl,
       })
       .from(repositoryConnections)
       .where(
@@ -7901,12 +8123,19 @@ export function registerPlatformExtensionRoutes(
           eq(repositoryConnections.workspaceId, workspaceId),
           eq(repositoryConnections.gitForgeConnectionId, connection.id),
           eq(repositoryConnections.externalRepositoryId, event.repositoryId),
+          pin
+            ? and(
+                eq(repositoryConnections.id, pin.connectionId),
+                eq(
+                  repositoryConnections.sourceGeneration,
+                  pin.sourceGeneration,
+                ),
+              )
+            : undefined,
           inArray(repositoryConnections.kind, [
             "application",
             "primary_application",
           ]),
-          eq(repositoryConnections.status, "current"),
-          isNull(repositoryConnections.pendingUrl),
           isNull(repositoryConnections.deletedAt),
         ),
       )
@@ -7942,6 +8171,16 @@ export function registerPlatformExtensionRoutes(
       if (opening) throw retry;
       link = await linkedReviewStory(workspaceId, repository, pullRequest);
     }
+    if (
+      pin?.operationId &&
+      (!link ||
+        ("metadata" in link && link.metadata.operationId === pin.operationId))
+    ) {
+      const active = await db.execute(
+        sql`select from linked_review_leases where operation=${`merge:${workspaceId}`} and owner=${pin.operationId} and expires_at>now()`,
+      );
+      if (active.rowCount) return "awaiting_link";
+    }
     if (!link?.path) return;
     if (retryPath && link.path !== retryPath) throw retry;
     const external = "metadata" in link ? link.metadata : undefined;
@@ -7950,24 +8189,24 @@ export function registerPlatformExtensionRoutes(
     if (
       linkId &&
       external &&
-      (("createdAt" in link && receipt.createdAt < link.createdAt) ||
+      ((pin
+        ? pin.linkId !== linkId &&
+          (!pin.operationId || pin.operationId !== external.operationId)
+        : "createdAt" in link && receipt.createdAt < link.createdAt) ||
         external.pullRequestNumber !== pullRequest.number ||
         Date.parse(event.sourceTimestamp) <
           Date.parse(String(external.sourceTimestamp)))
     )
       return;
+    if (
+      connection.status !== "current" ||
+      source.status !== "current" ||
+      source.pendingUrl
+    )
+      return "awaiting_source";
     try {
-      if (!link.userId) throw retry;
-      const access = await loadWorkspaceAccess(db, link.userId, workspaceId);
-      if (!access?.capabilities.includes("delivery") || !deliveryAction(access))
-        throw retry;
-      if (linkId && !canAccessPrStack(access)) throw retry;
-      const [user] = await db
-        .select({ id: users.id, name: users.name, email: users.email })
-        .from(users)
-        .where(and(eq(users.id, link.userId), isNull(users.deactivatedAt)));
-      if (!user) throw retry;
-      const ctx = { workspaceId, user, access };
+      const ctx = await reviewActor(workspaceId, link.userId, !!linkId);
+      if (!ctx) throw retry;
       if (pullRequest.merged) {
         const current = await forgeProviderFor(
           connection,
@@ -7993,6 +8232,7 @@ export function registerPlatformExtensionRoutes(
           repository,
           current,
           "host",
+          linkId ? { linkId, leased: false } : undefined,
         );
         if (receipt.storyOutcome === "write_failed") throw retry;
         return;
@@ -8053,17 +8293,16 @@ export function registerPlatformExtensionRoutes(
     path: string,
     event:
       | GitForgePullRequestEvent
+      | { snapshot: GitForgePullRequestDetail; storyId: string }
       | { receipt: MergeReceipt; detail: GitForgePullRequestDetail },
     {
       receiptId,
       recheck = false,
       linkId,
-      readiness,
     }: {
       receiptId?: string;
       recheck?: boolean;
       linkId?: string | undefined;
-      readiness?: GitForgePullRequestDetail["readiness"];
     } = {},
   ): Promise<
     | MergeReceipt["storyOutcome"]
@@ -8072,7 +8311,12 @@ export function registerPlatformExtensionRoutes(
   > {
     const { workspaceId, access } = ctx;
     const source = repository.pin;
-    const pullRequest = "receipt" in event ? event.detail : event.pullRequest;
+    const pullRequest =
+      "receipt" in event
+        ? event.detail
+        : "snapshot" in event
+          ? event.snapshot
+          : event.pullRequest;
     const row = await contextRepository(ctx);
     const run = await latestContextRun(workspaceId);
     if (
@@ -8099,7 +8343,14 @@ export function registerPlatformExtensionRoutes(
           ),
         ),
       );
-    if (!story?.stableId) return "story_changed";
+    if (
+      !story?.stableId ||
+      ("snapshot" in event && story.stableId !== event.storyId) ||
+      ("receipt" in event &&
+        event.receipt.linkedStoryId &&
+        event.receipt.linkedStoryId !== story.stableId)
+    )
+      return "story_changed";
     const before = storyDeliverySchema.safeParse(
       story.properties.delivery ?? { status: "not-started" },
     ).data;
@@ -8312,18 +8563,25 @@ export function registerPlatformExtensionRoutes(
         : outcome;
     }
     if (
-      readiness &&
-      (current?.readiness !== readiness ||
-        current.state !== "open" ||
-        !("sourceTimestamp" in event) ||
-        Date.parse(current.updatedAt) !== Date.parse(event.sourceTimestamp) ||
-        current.headSha !== event.pullRequest.head.revision)
+      "snapshot" in event &&
+      (current?.readiness !== (event.snapshot.readiness ?? "unknown") ||
+        current.state !== event.snapshot.state ||
+        Date.parse(current.updatedAt) !==
+          Date.parse(event.snapshot.updatedAt) ||
+        current.headSha !== event.snapshot.headSha)
     )
       return "write_failed";
     if (!current && evidence.incomplete) return "write_failed";
     if ("receipt" in event || !current || current.state === "merged")
       return "unchanged";
-    let { sourceTimestamp, action } = event;
+    let sourceTimestamp =
+      "snapshot" in event ? event.snapshot.updatedAt : event.sourceTimestamp;
+    let action: GitForgePullRequestEvent["action"] =
+      "snapshot" in event
+        ? current.state === "closed"
+          ? "closed"
+          : "opened"
+        : event.action;
     if (recheck) {
       const live = await forgeProviderFor(
         repository.forge,
@@ -8339,15 +8597,16 @@ export function registerPlatformExtensionRoutes(
         !live.headSha ||
         live.headSha !== current.headSha ||
         live.state !== current.state ||
-        live.readiness !== current.readiness ||
-        current.readiness === "unknown" ||
+        (live.readiness ?? "unknown") !== current.readiness ||
         Date.parse(live.updatedAt) !== Date.parse(current.updatedAt) ||
         Date.parse(live.updatedAt) < Date.parse(sourceTimestamp) ||
         evidence.incomplete
       )
         return "write_failed";
       sourceTimestamp = live.updatedAt;
-      action = current.state === "closed" ? "closed" : "synchronized";
+      if (current.state === "closed") action = "closed";
+      else if (action !== "opened" && action !== "reopened")
+        action = "synchronized";
     }
     const [prior] = await db
       .select()
@@ -8388,10 +8647,21 @@ export function registerPlatformExtensionRoutes(
       decision?.createdAt.getTime() ??
       (before.status === "done" ? run.createdAt.getTime() : null);
     const listedAt = Date.parse(current.updatedAt);
-    if (!recheck && manual !== null && at < manual && listedAt < manual)
+    if (
+      !recheck &&
+      !("snapshot" in event) &&
+      manual !== null &&
+      at < manual &&
+      listedAt < manual
+    )
       return "unchanged";
     const transition = reviewTransition({
-      at,
+      at:
+        recheck &&
+        "sourceTimestamp" in event &&
+        (action === "opened" || action === "reopened")
+          ? Date.parse(event.sourceTimestamp)
+          : at,
       action,
       status: before.status,
       previous: last ? String(last.state) : null,
@@ -8402,6 +8672,7 @@ export function registerPlatformExtensionRoutes(
     const mismatch =
       (evidence.status !== "in-review" && evidence.incomplete) ||
       (!recheck &&
+        "pullRequest" in event &&
         (current.headSha !== event.pullRequest.head.revision ||
           current.state !== pullRequest.state)) ||
       listedAt !== at;
@@ -8588,7 +8859,7 @@ export function registerPlatformExtensionRoutes(
             or(
               and(
                 inArray(auditEvents.targetId, ids),
-                activeImplementationLink(),
+                activeStoryObservation(),
                 inArray(auditEvents.action, [
                   "story.delivery",
                   "story.assignment_ended",
@@ -8709,7 +8980,7 @@ export function registerPlatformExtensionRoutes(
     );
     for (const row of ranks.rows)
       if (row.accepted_revision) indexed.add(row.accepted_revision);
-    const uncertain = new Set<string>();
+    const uncertain = new Map<string, Map<string, Record<string, unknown>>>();
     const retained = new Map<
       string,
       z.infer<typeof storyDeliverySchema>["status"]
@@ -8727,10 +8998,7 @@ export function registerPlatformExtensionRoutes(
         if (proposal?.placement)
           reviewed.set(proposal.placement.acceptedVersion, proposal);
       }
-      if (action === "story.delivery" || action === "story.review_observed") {
-        if (metadata.uncertain === true) uncertain.add(id);
-        else uncertain.delete(id);
-      }
+      updateUncertain(uncertain, id, action, metadata);
       if (action === "story.delivery" || action === "story.assignment_ended") {
         changes.set(id, metadata);
         const event = deliveryEventSchema.parse(metadata);
@@ -8836,9 +9104,11 @@ export function registerPlatformExtensionRoutes(
           ...(assignees.some((handle) => removed?.has(handle)) && {
             cleanup: true,
           }),
-          ...((explicit
-            ? access.capabilities.includes("delivery") && uncertain.has(id)
-            : !evidence || evidence.uncertain) && { uncertain: true }),
+          ...(((access.capabilities.includes("delivery") &&
+            uncertain.has(id)) ||
+            (!explicit && (!evidence || evidence.uncertain))) && {
+            uncertain: true,
+          }),
         };
         const requests = sources.flatMap((source) =>
           source.status === "fulfilled"
@@ -8916,29 +9186,71 @@ export function registerPlatformExtensionRoutes(
     );
   }
 
-  async function latestStoryObservation(
+  function activeStoryObservation() {
+    return sql`(${auditEvents.action}<>'story.review_observed' or (
+      ${activeImplementationLink()} and exists (
+        select from repository_connections r
+        where r.workspace_id=audit_events.workspace_id and r.deleted_at is null
+          and r.id::text=audit_events.metadata->>'repositoryId'
+          and r.source_generation::text=audit_events.metadata->>'sourceGeneration'
+      )))`;
+  }
+
+  function updateUncertain(
+    pending: Map<string, Map<string, Record<string, unknown>>>,
+    id: string,
+    action: string,
+    metadata: Record<string, unknown>,
+  ) {
+    if (action === "story.delivery" && metadata.cause !== "linked-review")
+      pending.delete(id);
+    if (action !== "story.review_observed") return;
+    const key = JSON.stringify([
+      metadata.repositoryId,
+      metadata.sourceGeneration,
+      metadata.pullRequestUrl,
+      metadata.linkId,
+    ]);
+    const requests = pending.get(id) ?? new Map();
+    if (metadata.uncertain === true) requests.set(key, metadata);
+    else requests.delete(key);
+    if (requests.size) pending.set(id, requests);
+    else pending.delete(id);
+  }
+
+  async function uncertainStoryObservations(
     workspaceId: string,
     storyId: string,
     connectionId: string,
   ) {
-    const [row] = await db
-      .select({ metadata: auditEvents.metadata })
+    const key = sql`case when ${auditEvents.action}='story.review_observed' then jsonb_build_array(metadata->'repositoryId',metadata->'sourceGeneration',metadata->'pullRequestUrl',metadata->'linkId') end`;
+    const rows = await db
+      .selectDistinctOn([key], {
+        id: auditEvents.id,
+        action: auditEvents.action,
+        metadata: auditEvents.metadata,
+      })
       .from(auditEvents)
       .where(
         and(
           eq(auditEvents.workspaceId, workspaceId),
           eq(auditEvents.targetId, storyId),
-          activeImplementationLink(),
-          inArray(auditEvents.action, [
-            "story.review_observed",
-            "story.delivery",
-          ]),
+          activeStoryObservation(),
+          or(
+            eq(auditEvents.action, "story.review_observed"),
+            and(
+              eq(auditEvents.action, "story.delivery"),
+              sql`metadata->>'cause' is distinct from 'linked-review'`,
+            ),
+          ),
           sql`${auditEvents.metadata}->>'connectionId'=${connectionId}`,
         ),
       )
-      .orderBy(desc(auditEvents.id))
-      .limit(1);
-    return row;
+      .orderBy(key, desc(auditEvents.id));
+    const pending = new Map<string, Map<string, Record<string, unknown>>>();
+    for (const row of rows.sort((a, b) => a.id - b.id))
+      updateUncertain(pending, storyId, row.action, row.metadata);
+    return [...(pending.get(storyId)?.values() ?? [])];
   }
 
   async function storyDelivery(
@@ -8949,21 +9261,19 @@ export function registerPlatformExtensionRoutes(
   ) {
     const { properties } = story;
     const delivery = storyDeliverySchema.safeParse(properties.delivery).data;
+    const observations =
+      run.current && story.stableId && access.capabilities.includes("delivery")
+        ? await uncertainStoryObservations(
+            workspaceId,
+            story.stableId,
+            run.connectionId,
+          )
+        : [];
     if (delivery) {
-      const observation =
-        run.current &&
-        story.stableId &&
-        access.capabilities.includes("delivery")
-          ? await latestStoryObservation(
-              workspaceId,
-              story.stableId,
-              run.connectionId,
-            )
-          : undefined;
       return {
         status: delivery.status,
         assignees: await activeAssignees(db, workspaceId, delivery.assignees),
-        ...(observation?.metadata.uncertain === true && { uncertain: true }),
+        ...(observations.length > 0 && { uncertain: true }),
       };
     }
     if (!run.current || properties.delivery !== undefined)
@@ -8996,7 +9306,11 @@ export function registerPlatformExtensionRoutes(
       run,
       true,
     );
-    return { status, assignees, uncertain };
+    return {
+      status,
+      assignees,
+      uncertain: uncertain || observations.length > 0,
+    };
   }
 
   async function deliveryEvidence(
@@ -9324,6 +9638,7 @@ export function registerPlatformExtensionRoutes(
       );
     const [story] = await tx
       .select({
+        connectionId: contextIndexRuns.connectionId,
         markdown: indexedContextArtifacts.markdown,
         path: indexedContextArtifacts.path,
         properties: indexedContextArtifacts.properties,
@@ -10606,6 +10921,7 @@ export function registerPlatformExtensionRoutes(
     codeRepo: NonNullable<Awaited<ReturnType<typeof deliveryRepository>>>,
     prDetail: GitForgePullRequestDetail,
     strategy: string,
+    association?: { linkId: string; leased: boolean },
   ) {
     const prNumber = prDetail.number;
     const mergeCommitSha = prDetail.mergeRevision;
@@ -10623,130 +10939,178 @@ export function registerPlatformExtensionRoutes(
       )
       .orderBy(desc(interactiveThreads.updatedAt))
       .limit(1);
-    const receipt = await withReviewLease(
-      db,
-      `merge:${ctx.workspaceId}`,
-      async () => {
-        const previous = await loadPullRequestStoriesAndReceipts(
-          ctx.workspaceId,
-          codeRepo.id,
-          codeRepo.pin.sourceGeneration,
-          [prDetail.url],
-          undefined,
-          undefined,
-          db,
+    const record = async () => {
+      const previous = await loadPullRequestStoriesAndReceipts(
+        ctx.workspaceId,
+        codeRepo.id,
+        codeRepo.pin.sourceGeneration,
+        [prDetail.url],
+        undefined,
+        undefined,
+        db,
+      );
+      const implementation = previous.stories.get(prDetail.url);
+      if (
+        association &&
+        (matchingThread || implementation?.linkId !== association.linkId)
+      )
+        throw new ExtensionHttpError(
+          409,
+          "implementation_changed",
+          "The implementation link changed.",
         );
-        const recorded = previous.receipts.get(prDetail.url);
-        if (
-          recorded &&
-          (recorded.reviewedHead !== prDetail.headSha ||
-            recorded.mergeCommitSha !== mergeCommitSha ||
-            recorded.pullRequestNumber !== prNumber ||
-            recorded.repositoryFullName !== codeRepo.fullName ||
-            recorded.sourceGeneration !== codeRepo.pin.sourceGeneration ||
-            recorded.connectionId !== codeRepo.id)
-        )
-          throw new ExtensionHttpError(
-            409,
-            "receipt_source_unverified",
-            "The earlier receipt does not match this merge.",
-          );
-        const partial = previous.partialMerges.has(prDetail.url);
-        if (
-          recorded &&
-          !partial &&
-          recorded.storyOutcome !== "write_failed" &&
-          recorded.storyOutcome !== "unchanged"
-        )
-          return recorded;
-        if (
-          strategy === "host" &&
-          previous.unverifiedReceipts.has(prDetail.url)
-        )
-          throw new ExtensionHttpError(
-            409,
-            "receipt_source_unverified",
-            "An earlier receipt has no verified repository version.",
-          );
-        const linkedStory =
-          matchingThread ?? previous.stories.get(prDetail.url);
-        const linkedStoryPath = linkedStory?.storyPath;
-        const receipt: MergeReceipt = {
-          merged: true,
-          connectionId: codeRepo.id,
-          sourceGeneration: codeRepo.pin.sourceGeneration,
-          repositoryFullName: codeRepo.fullName,
-          pullRequestUrl: prDetail.url,
-          reviewedHead: prDetail.headSha!,
-          pullRequestNumber: prNumber,
-          mergeCommitSha,
-          contextUpdated: false,
-          updatedStoryPath: null,
-          linkedStoryPath: linkedStoryPath ?? null,
-          ...(linkedStory?.storyArtifactId && {
-            linkedStoryId: linkedStory.storyArtifactId,
-          }),
-          storyOutcome: linkedStoryPath ? "unchanged" : "not_linked",
-        };
-        if (
-          linkedStory &&
-          !receipt.linkedStoryId &&
-          followUpStoryPath(receipt)
-        ) {
-          const id = await pinnedStoryId(db, ctx.workspaceId, linkedStory);
-          if (id) receipt.linkedStoryId = id;
-        }
+      const recorded = previous.receipts.get(prDetail.url);
+      if (
+        recorded &&
+        (recorded.reviewedHead !== prDetail.headSha ||
+          recorded.mergeCommitSha !== mergeCommitSha ||
+          recorded.pullRequestNumber !== prNumber ||
+          recorded.repositoryFullName !== codeRepo.fullName ||
+          recorded.sourceGeneration !== codeRepo.pin.sourceGeneration ||
+          recorded.connectionId !== codeRepo.id)
+      )
+        throw new ExtensionHttpError(
+          409,
+          "receipt_source_unverified",
+          "The earlier receipt does not match this merge.",
+        );
+      const partial = previous.partialMerges.has(prDetail.url);
+      if (
+        recorded &&
+        !partial &&
+        recorded.storyOutcome !== "write_failed" &&
+        recorded.storyOutcome !== "unchanged"
+      )
+        return recorded;
+      if (strategy === "host" && previous.unverifiedReceipts.has(prDetail.url))
+        throw new ExtensionHttpError(
+          409,
+          "receipt_source_unverified",
+          "An earlier receipt has no verified repository version.",
+        );
+      const linkedStory = matchingThread ?? previous.stories.get(prDetail.url);
+      const linkedStoryPath =
+        linkedStory &&
+        "linkId" in linkedStory &&
+        linkedStory.linkId &&
+        linkedStory.storyArtifactId
+          ? await currentImplementationPath(
+              ctx.workspaceId,
+              linkedStory.storyArtifactId,
+            )
+          : linkedStory?.storyPath;
+      const receipt: MergeReceipt = {
+        merged: true,
+        connectionId: codeRepo.id,
+        sourceGeneration: codeRepo.pin.sourceGeneration,
+        repositoryFullName: codeRepo.fullName,
+        pullRequestUrl: prDetail.url,
+        reviewedHead: prDetail.headSha!,
+        pullRequestNumber: prNumber,
+        mergeCommitSha,
+        contextUpdated: false,
+        updatedStoryPath: null,
+        linkedStoryPath: linkedStoryPath ?? null,
+        ...(linkedStory?.storyArtifactId && {
+          linkedStoryId: linkedStory.storyArtifactId,
+        }),
+        storyOutcome: linkedStoryPath ? "unchanged" : "not_linked",
+      };
+      if (linkedStory && !receipt.linkedStoryId && followUpStoryPath(receipt)) {
+        const id = await pinnedStoryId(db, ctx.workspaceId, linkedStory);
+        if (id) receipt.linkedStoryId = id;
+      }
 
-        let openWork = false;
-        if (linkedStoryPath && deliveryAction(ctx.access)) {
-          const outcome = await applyStoryReview(
-            ctx,
-            requestId,
-            codeRepo,
-            linkedStoryPath,
-            { receipt, detail: prDetail },
-          ).catch(() => "write_failed" as const);
-          if (partial && outcome === "unchanged" && recorded) return recorded;
-          openWork = typeof outcome === "object";
-          receipt.storyOutcome =
-            typeof outcome === "object"
-              ? outcome.partial
-              : outcome === "awaiting_review"
-                ? "write_failed"
-                : outcome;
-          receipt.contextUpdated = receipt.storyOutcome === "updated";
-          receipt.updatedStoryPath = receipt.contextUpdated
-            ? linkedStoryPath
-            : null;
-        }
-        receipt.storyUpdateRequiresReview =
-          receipt.storyOutcome === "requires_review";
+      let openWork = false;
+      if (linkedStoryPath && deliveryAction(ctx.access)) {
+        const outcome = await applyStoryReview(
+          ctx,
+          requestId,
+          codeRepo,
+          linkedStoryPath,
+          { receipt, detail: prDetail },
+          { linkId: matchingThread ? undefined : implementation?.linkId },
+        ).catch(() => "write_failed" as const);
+        if (partial && outcome === "unchanged" && recorded) return recorded;
+        openWork = typeof outcome === "object";
+        receipt.storyOutcome =
+          typeof outcome === "object"
+            ? outcome.partial
+            : outcome === "awaiting_review"
+              ? "write_failed"
+              : outcome;
+        receipt.contextUpdated = receipt.storyOutcome === "updated";
+        receipt.updatedStoryPath = receipt.contextUpdated
+          ? linkedStoryPath
+          : null;
+      }
+      receipt.storyUpdateRequiresReview =
+        receipt.storyOutcome === "requires_review";
+      if (
+        recorded?.storyOutcome === receipt.storyOutcome &&
+        partial === openWork
+      )
+        return recorded;
+      const event = await db.transaction(async (tx) => {
+        const [created] = await recordAudit(tx, {
+          workspaceId: ctx.workspaceId,
+          actorId: ctx.user.id,
+          action: "pull_request.merged_in_tandem",
+          targetType: "repository_connection",
+          targetId: codeRepo.id,
+          requestId,
+          outcome: "succeeded",
+          metadata: {
+            ...receipt,
+            ...(openWork && { partial: true }),
+            strategy,
+            mergedAt: prDetail.mergedAt,
+          },
+        }).returning({ id: auditEvents.id });
         if (
-          recorded?.storyOutcome === receipt.storyOutcome &&
-          partial === openWork
-        )
-          return recorded;
-        const event = await db.transaction(async (tx) => {
-          const [created] = await recordAudit(tx, {
-            workspaceId: ctx.workspaceId,
-            actorId: ctx.user.id,
-            action: "pull_request.merged_in_tandem",
-            targetType: "repository_connection",
-            targetId: codeRepo.id,
-            requestId,
-            outcome: "succeeded",
-            metadata: {
-              ...receipt,
-              ...(openWork && { partial: true }),
-              strategy,
-              mergedAt: prDetail.mergedAt,
-            },
-          }).returning({ id: auditEvents.id });
-          return created;
-        });
-        return { ...receipt, receiptId: event!.id };
-      },
-    );
+          !matchingThread &&
+          implementation?.linkId &&
+          receipt.linkedStoryId &&
+          receipt.storyOutcome !== "write_failed"
+        ) {
+          const run = await tx
+            .select({ connectionId: contextIndexRuns.connectionId })
+            .from(contextIndexRuns)
+            .where(
+              and(
+                eq(contextIndexRuns.workspaceId, ctx.workspaceId),
+                eq(contextIndexRuns.current, true),
+              ),
+            )
+            .limit(1);
+          if (run[0])
+            await recordAudit(tx, {
+              workspaceId: ctx.workspaceId,
+              actorId: null,
+              requestId,
+              action: "story.review_observed",
+              targetType: "story",
+              targetId: receipt.linkedStoryId,
+              outcome: "succeeded",
+              metadata: {
+                connectionId: run[0].connectionId,
+                repositoryId: codeRepo.id,
+                sourceGeneration: codeRepo.pin.sourceGeneration,
+                pullRequestUrl: prDetail.url,
+                linkId: implementation.linkId,
+                sourceTimestamp: prDetail.updatedAt,
+                state: "merged",
+                uncertain: false,
+              },
+            });
+        }
+        return created;
+      });
+      return { ...receipt, receiptId: event!.id };
+    };
+    const receipt = association?.leased
+      ? await record()
+      : await withReviewLease(db, `merge:${ctx.workspaceId}`, record);
 
     if (
       strategy !== "host" &&
@@ -19412,6 +19776,7 @@ export function registerPlatformExtensionRoutes(
     threads: readonly {
       id: string;
       storyPath: string | null;
+      originalPath?: string;
       storyRevision: string | null;
       deliveredStoryFingerprint: string | null;
     }[],
@@ -19478,7 +19843,12 @@ export function registerPlatformExtensionRoutes(
         and(
           inArray(indexedContextArtifacts.runId, runIds),
           inArray(indexedContextArtifacts.path, [
-            ...new Set(linked.map((thread) => thread.storyPath)),
+            ...new Set(
+              linked.flatMap((thread) => [
+                thread.storyPath,
+                thread.originalPath ?? thread.storyPath,
+              ]),
+            ),
           ]),
           eq(indexedContextArtifacts.authoritative, true),
         ),
@@ -19490,7 +19860,7 @@ export function registerPlatformExtensionRoutes(
       linked
         .filter((thread) => {
           const original = byRunAndPath.get(
-            `${runByRevision.get(thread.storyRevision)}:${thread.storyPath}`,
+            `${runByRevision.get(thread.storyRevision)}:${thread.originalPath ?? thread.storyPath}`,
           );
           const current = byRunAndPath.get(
             `${currentRun.id}:${thread.storyPath}`,
@@ -21774,7 +22144,8 @@ export function registerPlatformExtensionRoutes(
     notifyWorkbenchCommandTerminal,
     notifyThreadUpdated,
     storyDelivery,
-    latestStoryObservation,
+    uncertainStoryObservations,
+    retryImplementationLink,
     inferredDone,
     storyListWork,
     deliveryAction,
