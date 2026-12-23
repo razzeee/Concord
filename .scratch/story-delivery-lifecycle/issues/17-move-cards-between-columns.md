@@ -6,9 +6,9 @@
 
 **Classification:** local-acceptance
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] Allow pointer, keyboard and mobile moves, including a drop onto collapsed Done. Enforce server permissions, manual completion warnings and Reopen behavior.
-- [ ] Moving an unassigned Story into In progress assigns the mover. Preserve existing Assignees without adding the coordinator on an already assigned Story.
-- [ ] Distinguish pending review from accepted moves. Restore the authoritative card on failure or cancellation. Show accepted changes live and provide safe Undo.
-- [ ] Exercise all entry points with two sessions. Reject conflicting moves with current position and actor while independent moves succeed. Verify restored state after Undo and reload.
+- [x] Allow pointer, keyboard and mobile moves, including a drop onto collapsed Done. Enforce server permissions, manual completion warnings and Reopen behavior.
+- [x] Moving an unassigned Story into In progress assigns the mover. Preserve existing Assignees without adding the coordinator on an already assigned Story.
+- [x] Distinguish pending review from accepted moves. Restore the authoritative card on failure or cancellation. Show accepted changes live and provide safe Undo.
+- [x] Exercise all entry points with two sessions. Reject conflicting moves with current position and actor while independent moves succeed. Verify restored state after Undo and reload.

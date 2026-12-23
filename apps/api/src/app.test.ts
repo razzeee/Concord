@@ -14865,6 +14865,66 @@ Merged in 2024. Tracker: completed.
     return forge!;
   }
 
+  test.each(["in-progress", "reopen"])(
+    "board action %s assigns only unassigned Stories",
+    async (action) => {
+      const { index, headers, path, base, read, workspaceId } =
+        await deliveryFixture();
+      const status = action === "reopen" ? "done" : "not-started";
+      await index(pinnedRevision, `delivery: {status: ${status}}`);
+      const coordinator = { origin, cookie: await signIn("other@example.com") };
+      const [other] = await database.db
+        .select()
+        .from(users)
+        .where(eq(users.email, "other@example.com"));
+      await database.db
+        .insert(workspaceMemberships)
+        .values({ workspaceId, userId: other!.id, roles: ["viewer"] });
+      let pushes = 0;
+      publishStory = async (input) => {
+        repositoryFiles = input.files;
+        head = String(++pushes).repeat(40);
+        return {
+          revision: head,
+          branch: input.branch,
+          filesWritten: input.files.length,
+        };
+      };
+      const move = (baseRevision: string, actor = headers) =>
+        app.inject({
+          method: "POST",
+          url: `${base}/stories/delivery`,
+          headers: actor,
+          payload: { path, action, baseRevision, assignIfUnassigned: true },
+        });
+      expect((await move(head, coordinator)).statusCode).toBe(403);
+      await database.db
+        .update(workspaceMemberships)
+        .set({ roles: ["engineer"] })
+        .where(eq(workspaceMemberships.userId, other!.id));
+      const result = await move(head);
+      expect(result.statusCode, result.body).toBe(200);
+      await index(head, "", true);
+      expect((await read()).delivery).toEqual({
+        status: "in-progress",
+        assignees: ["@ada@team.example"],
+      });
+      expect((await move(pinnedRevision, coordinator)).statusCode).toBe(409);
+      await index(
+        "e".repeat(40),
+        `delivery: {status: ${status}, assignees: ["@ada@team.example", "@lin@remote.example"]}`,
+      );
+      expect((await move(head, coordinator)).statusCode).toBe(200);
+      expect(repositoryFiles[0]!.content).toContain("@lin@remote.example");
+      await index(head, "", true);
+      expect((await read()).delivery).toEqual({
+        status: "in-progress",
+        assignees: ["@ada@team.example"],
+      });
+    },
+    45000,
+  );
+
   test("Undo reverses the actor's latest manual delivery change and refuses intervening edits", async () => {
     const { index, headers, path, base, read, workspaceId } =
       await deliveryFixture();

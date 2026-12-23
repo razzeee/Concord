@@ -1,4 +1,11 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type DragEvent,
+} from "react";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import {
   storyDeliverySchema,
   type ArtifactCollection,
@@ -18,6 +25,7 @@ export const deliveryLabels = {
 
 const statuses = storyDeliverySchema.shape.status.options;
 type Story = ArtifactCollection["artifacts"][number];
+type Status = keyof typeof deliveryLabels;
 let position:
   { key: string; left: number; top: number; page: number } | undefined;
 
@@ -36,6 +44,7 @@ export function StoryBoard<T extends Story>({
   expanded,
   toggleDone,
   positionKey,
+  move,
   renderCard,
 }: {
   stories: T[];
@@ -44,10 +53,28 @@ export function StoryBoard<T extends Story>({
   expanded: boolean;
   toggleDone: (() => void) | undefined;
   positionKey: string;
-  renderCard: (story: T) => ReactNode;
+  move: ((story: T, target: Status) => void) | undefined;
+  renderCard: (
+    story: T,
+    drag: {
+      draggable: boolean;
+      onDragStart: (event: DragEvent) => void;
+      onDragEnd: () => void;
+    },
+    actions: ReactNode,
+  ) => ReactNode;
 }) {
   const board = useRef<HTMLDivElement>(null);
   const [column, setColumn] = useState(0);
+  const [dragging, setDragging] = useState<{
+    from: Status;
+    drop: (target: Status) => void;
+  }>();
+  const [over, setOver] = useState<Status>();
+  function clearDrag() {
+    setDragging(undefined);
+    setOver(undefined);
+  }
   useLayoutEffect(() => {
     const node = board.current;
     const saved = position;
@@ -116,7 +143,28 @@ export function StoryBoard<T extends Story>({
             <section
               key={status}
               aria-label={deliveryLabels[status]}
-              className="min-w-0 snap-start rounded-xl bg-muted/60 px-2 pb-2"
+              onDragOver={(event) => {
+                if (!dragging || !move || dragging.from === status) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "move";
+                setOver(status);
+              }}
+              onDragLeave={(event) => {
+                if (
+                  !event.currentTarget.contains(
+                    event.relatedTarget as Node | null,
+                  )
+                )
+                  setOver(undefined);
+              }}
+              onDrop={(event) => {
+                if (!dragging || !move) return;
+                event.preventDefault();
+                dragging.drop(status);
+                clearDrag();
+              }}
+              data-target={over === status || undefined}
+              className="min-w-0 snap-start rounded-xl bg-muted/60 px-2 pb-2 data-target:bg-primary/10 data-target:ring-2 data-target:ring-primary data-target:ring-inset motion-safe:transition-colors"
             >
               <div className="sticky top-0 z-10 flex min-h-12 items-center justify-between gap-1 rounded-t-xl bg-muted px-2">
                 <h2 className="text-sm font-semibold">
@@ -137,7 +185,44 @@ export function StoryBoard<T extends Story>({
                   </Button>
                 )}
               </div>
-              <ul className="grid gap-2 pt-2">{cards.map(renderCard)}</ul>
+              <ul className="grid gap-2 pt-2">
+                {cards.map((story) => {
+                  const enabled =
+                    !!move &&
+                    !story.delivery?.pending &&
+                    !story.delivery?.uncertain;
+                  return renderCard(
+                    story,
+                    {
+                      draggable: enabled,
+                      onDragStart(event) {
+                        if (!enabled) return;
+                        event.dataTransfer.effectAllowed = "move";
+                        event.dataTransfer.setData("text/plain", story.path);
+                        setDragging({
+                          from: status,
+                          drop: (target) => move(story, target),
+                        });
+                      },
+                      onDragEnd: clearDrag,
+                    },
+                    enabled &&
+                      statuses.map(
+                        (target) =>
+                          target !== status && (
+                            <DropdownMenuItem
+                              key={target}
+                              onSelect={() => move(story, target)}
+                            >
+                              {status === "done" && target === "in-progress"
+                                ? "Reopen"
+                                : `Move to ${deliveryLabels[target]}`}
+                            </DropdownMenuItem>
+                          ),
+                      ),
+                  );
+                })}
+              </ul>
             </section>
           );
         })}

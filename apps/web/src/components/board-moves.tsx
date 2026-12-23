@@ -1,0 +1,181 @@
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  storyDeliverySchema,
+  type ArtifactCollection,
+} from "@werkli/contracts";
+import { storyTitle } from "@/story-order";
+import * as werkli from "@/api/generated/werkli";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { toast } from "@/components/ui/toast";
+import { deliveryLabels } from "./story-board";
+
+type Status = keyof typeof deliveryLabels;
+
+export function boardTransition(from: Status, to: Status) {
+  return {
+    action: from === "done" && to === "in-progress" ? ("reopen" as const) : to,
+    ...(to === "in-progress" && { assignIfUnassigned: true }),
+  };
+}
+
+export function useBoardMoves(
+  workspaceId: string,
+  collection?: ArtifactCollection,
+) {
+  const client = useQueryClient();
+  const revision =
+    collection?.sourceStatus === "current" &&
+    collection.indexStatus === "current"
+      ? collection.indexedRevision
+      : undefined;
+  const move = werkli.usePostApiWorkspacesWorkspaceIdStoriesDelivery({
+    mutation: {
+      onSettled: (_, __, { data }) => {
+        void client.invalidateQueries({
+          queryKey:
+            werkli.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(workspaceId),
+        });
+        void client.invalidateQueries({
+          queryKey: werkli.getGetApiWorkspacesWorkspaceIdArtifactQueryKey(
+            workspaceId,
+            { path: data.path },
+          ),
+        });
+      },
+      onSuccess: ({ revision, reviewUrl }, { data }) => {
+        const id = `delivery-${workspaceId}-${data.path}`;
+        const story = collection?.artifacts.find(
+          (item) => item.path === data.path,
+        );
+        const description = story && storyTitle(story);
+        if (reviewUrl) {
+          toast({
+            id,
+            title:
+              data.action === "undo"
+                ? "Undo submitted for review"
+                : "Move submitted for review",
+            description,
+          });
+          return;
+        }
+        if (data.action === "undo") {
+          toast({ id, title: "Move undone" });
+          return;
+        }
+        if (revision === data.baseRevision) return;
+        const target = storyDeliverySchema.shape.status.parse(
+          data.action === "reopen" ? "in-progress" : data.action,
+        );
+        toast({
+          id,
+          title: `Moved to ${deliveryLabels[target]}`,
+          description,
+          duration: 12000,
+          action: {
+            label: "Undo",
+            onAction: () => {
+              toast.dismiss(id);
+              move.mutate({
+                workspaceId,
+                data: {
+                  path: data.path,
+                  baseRevision: revision,
+                  action: "undo",
+                },
+              });
+            },
+          },
+        });
+      },
+      onError: async (error, { data }) => {
+        if (error.code !== "delivery_conflict" && error.code !== "stale_base")
+          return;
+        const latest = await client
+          .fetchQuery({
+            ...werkli.getGetApiWorkspacesWorkspaceIdArtifactQueryOptions(
+              workspaceId,
+              { path: data.path },
+            ),
+            staleTime: 0,
+          })
+          .catch(() => undefined);
+        toast({
+          type: "error",
+          title: "Move declined",
+          description:
+            latest?.delivery &&
+            latest.indexStatus === "current" &&
+            latest.sourceStatus === "current"
+              ? `${deliveryLabels[latest.delivery.status]}. Last change by ${latest.deliveryHistory?.[0]?.actor ?? "Git"}.`
+              : "Refresh the Story to check its current column.",
+        });
+      },
+    },
+  });
+  const warning = move.error?.code === "open_work";
+  const retry = move.error?.status === 503;
+  return {
+    submit:
+      revision && !move.isPending
+        ? (story: ArtifactCollection["artifacts"][number], to: Status) => {
+            if (!story.delivery || story.delivery.status === to) return;
+            move.mutate({
+              workspaceId,
+              data: {
+                path: story.path,
+                baseRevision: revision,
+                ...boardTransition(story.delivery.status, to),
+              },
+            });
+          }
+        : undefined,
+    feedback: move.error &&
+      move.error.code !== "delivery_conflict" &&
+      move.error.code !== "stale_base" && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) move.reset();
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>
+                {warning ? "Mark this Story as Done?" : "Could not move Story"}
+              </DialogTitle>
+              <DialogDescription>{move.error.message}</DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => move.reset()}>
+                Cancel
+              </Button>
+              {(warning || retry) && (
+                <Button
+                  onClick={() =>
+                    move.mutate({
+                      workspaceId,
+                      data: {
+                        ...move.variables!.data,
+                        ...(warning && { confirmOpenWork: true }),
+                      },
+                    })
+                  }
+                >
+                  {warning ? "Mark Done anyway" : "Retry"}
+                </Button>
+              )}
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      ),
+  };
+}

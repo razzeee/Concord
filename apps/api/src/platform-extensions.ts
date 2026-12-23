@@ -5856,6 +5856,7 @@ export function registerPlatformExtensionRoutes(
       baseRevision,
       action,
       confirmOpenWork,
+      assignIfUnassigned,
       assignees,
     }: z.infer<typeof changeStoryDeliverySchema>,
     {
@@ -6032,7 +6033,12 @@ export function registerPlatformExtensionRoutes(
         );
     }
     let starter: string | undefined;
-    if (action === "start") {
+    if (
+      action === "start" ||
+      (assignIfUnassigned &&
+        (action === "in-progress" || action === "reopen") &&
+        !before.assignees.length)
+    ) {
       starter = await personalHandle(db, ctx.user.id);
       if (!starter)
         throw new ExtensionHttpError(

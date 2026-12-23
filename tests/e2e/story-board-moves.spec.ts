@@ -1,0 +1,345 @@
+import { expect, test, type Browser, type Page } from "@playwright/test";
+
+async function boards(page: Page, browser: Browser) {
+  test.setTimeout(60_000);
+  const peer = await browser.newPage({ viewport: page.viewportSize() });
+  const id = "11111111-2222-4333-8444-555555555555";
+  const base = `/api/workspaces/${id}`;
+  let version = 1;
+  const revision = () => String(version).padStart(40, "a");
+  const stories = ["Refund a payment", "Export receipts"].map((title, i) => ({
+    title,
+    id: `story-${i}`,
+    path: `context/product/stories/story-${i}.md`,
+    type: "story",
+    status: "approved",
+    authoritative: true,
+    owners: [],
+    capabilities: ["product"],
+    errors: [],
+    links: [],
+    relationships: [],
+    properties: {},
+    markdown: "Payments",
+    delivery: {
+      status: "not-started",
+      assignees: i ? ["@ada@team.example"] : [],
+      pending: false,
+    },
+  }));
+  const refund = stories[0]!;
+  const receipts = stories[1]!;
+  const state = { offline: false, review: false, pause: false };
+  const initial = structuredClone(stories);
+  const history = new Map<
+    string,
+    { actor: string; revision: string; before: typeof refund.delivery }
+  >();
+  await Promise.all(
+    [page, peer].map(async (client) => {
+      const actor = client === page ? "Sam" : "Ada";
+      await client.route(
+        (url) => url.pathname.startsWith("/api/"),
+        (route) => {
+          const request = route.request();
+          const url = new URL(request.url());
+          const current = {
+            indexedRevision: revision(),
+            sourceStatus: "current",
+            indexStatus: "current",
+            filters: { owners: [] },
+          };
+          if (url.pathname === `${base}/stories/delivery`) {
+            const body = request.postDataJSON();
+            const story = stories.find((item) => item.path === body.path)!;
+            const last = history.get(body.path);
+            if (state.offline)
+              return route.fulfill({
+                status: 503,
+                json: {
+                  error: {
+                    code: "delivery_unavailable",
+                    message: "Git is unavailable.",
+                  },
+                },
+              });
+            if (last && last.revision > body.baseRevision) {
+              state.pause = false;
+              return route.fulfill({
+                status: 409,
+                json: {
+                  error: {
+                    code: "delivery_conflict",
+                    message: "Delivery changed.",
+                  },
+                },
+              });
+            }
+            const before = story.delivery;
+            if (body.action === "done" && !body.confirmOpenWork)
+              return route.fulfill({
+                status: 409,
+                json: {
+                  error: {
+                    code: "open_work",
+                    message: "There may still be open work.",
+                  },
+                },
+              });
+            if (state.review) {
+              before.pending = true;
+              return route.fulfill({
+                json: {
+                  revision: "b".repeat(40),
+                  reviewUrl: "https://git.example/reviews/1",
+                },
+              });
+            }
+            if (before.status === "done" && body.action !== "undo")
+              expect(body.action).toBe("reopen");
+            const status =
+              body.action === "reopen" ? "in-progress" : body.action;
+            story.delivery =
+              body.action === "undo"
+                ? last!.before
+                : {
+                    ...before,
+                    status,
+                    assignees:
+                      body.assignIfUnassigned && !before.assignees.length
+                        ? [`@${actor.toLowerCase()}@team.example`]
+                        : before.assignees,
+                  };
+            version++;
+            history.set(body.path, { actor, revision: revision(), before });
+            return route.fulfill({
+              json: { revision: revision(), reviewUrl: null },
+            });
+          }
+          const story = stories.find(
+            (item) => item.path === url.searchParams.get("path"),
+          );
+          const responses: Record<string, unknown> = {
+            "/api/session": {
+              user: { id: actor, name: actor, email: `${actor}@example.test` },
+            },
+            "/api/workspaces": [
+              {
+                id,
+                slug: "atlas",
+                name: "Atlas",
+                roles: ["engineer"],
+                actions: ["workspace.view", "engineering.use"],
+                capabilities: ["core", "product"],
+                contextPublicationMode: "direct",
+              },
+            ],
+            "/api/account/theme": { themePreference: "system" },
+            [`${base}/stories/view`]: { view: "board" },
+            [`${base}/repositories`]: [
+              { kind: "context", revision: revision() },
+            ],
+            [`${base}/artifacts`]: {
+              ...current,
+              artifacts:
+                url.searchParams.get("type") === "story" ? stories : [],
+            },
+            [`${base}/artifact`]: story && {
+              ...current,
+              artifact: story,
+              delivery: story.delivery,
+              deliveryHistory: history.has(story.path)
+                ? [
+                    {
+                      ...history.get(story.path),
+                      from: history.get(story.path)!.before.status,
+                      to: story.delivery.status,
+                      at: "2026-12-01T10:00:00Z",
+                      cause: story.delivery.status,
+                      added: [],
+                      removed: [],
+                    },
+                  ]
+                : [],
+            },
+          };
+          if (
+            state.pause &&
+            client === page &&
+            url.pathname === `${base}/artifacts` &&
+            url.searchParams.get("type") === "story"
+          )
+            return route.fulfill({
+              json: {
+                ...current,
+                indexedRevision: "a".repeat(39) + "1",
+                artifacts: initial,
+              },
+            });
+          return route.fulfill({ json: responses[url.pathname] ?? [] });
+        },
+      );
+      await client.goto("/atlas/product");
+      await expect(
+        client.getByText("Refund a payment", { exact: true }),
+      ).toBeVisible();
+    }),
+  );
+  const column = (client: Page, name: string) =>
+    client.getByRole("region", { name, exact: true });
+  const menu = (client: Page, title: string) =>
+    client.getByRole("button", { name: `Actions for ${title}` });
+  const move = (client: Page, target: string) =>
+    client.getByRole("menuitem", { name: `Move to ${target}` });
+  return { peer, column, menu, move, refund, receipts, state };
+}
+
+test("move a Story, coordinate assigned work and undo across two boards", async ({
+  page,
+  browser,
+}) => {
+  const { peer, column, menu, move, refund, receipts } = await boards(
+    page,
+    browser,
+  );
+  await menu(page, refund.title).press("Enter");
+  await move(page, "In progress").press("Enter");
+  await expect(
+    column(peer, "In progress").getByLabel("Assignee: @sam@team.example"),
+  ).toBeVisible();
+  await menu(page, receipts.title).click();
+  await move(page, "In progress").click();
+  await expect(
+    column(peer, "In progress").getByLabel(/^Assignee:/),
+  ).toHaveCount(2);
+  await page
+    .locator('[data-slot="toast-content"]')
+    .filter({ hasText: receipts.title })
+    .getByRole("button", { name: "Undo" })
+    .click();
+  await expect(
+    column(peer, "Not started").getByText(receipts.title),
+  ).toBeVisible();
+  await page.reload();
+  await expect(
+    column(page, "Not started").getByLabel("Assignee: @ada@team.example"),
+  ).toBeVisible();
+  await peer.close();
+});
+
+test("the delivery dialog follows the same assignment rule and Undo removes the mover", async ({
+  page,
+  browser,
+}) => {
+  const { peer, column, menu, refund } = await boards(page, browser);
+  await menu(page, refund.title).click();
+  await page.getByRole("menuitem", { name: "Manage delivery" }).click();
+  await page
+    .getByRole("dialog")
+    .getByLabel("Delivery status", { exact: true })
+    .selectOption("in-progress");
+  await expect(
+    column(peer, "In progress").getByLabel("Assignee: @sam@team.example"),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(
+    column(peer, "Not started").getByText("Unassigned"),
+  ).toBeVisible();
+  await page.reload();
+  await expect(
+    column(page, "Not started").getByText("Unassigned"),
+  ).toBeVisible();
+  await peer.close();
+});
+
+test("cancel completion, retry a failed move and reopen after dropping onto collapsed Done", async ({
+  page,
+  browser,
+}) => {
+  const { peer, column, menu, move, refund, state } = await boards(
+    page,
+    browser,
+  );
+  await menu(page, refund.title).click();
+  await move(page, "Done").click();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(
+    column(page, "Not started").getByText(refund.title),
+  ).toBeVisible();
+  state.offline = true;
+  if (test.info().project.name === "desktop") {
+    await column(page, "Not started")
+      .getByRole("listitem")
+      .filter({ hasText: refund.title })
+      .dragTo(column(page, "Done"));
+  } else {
+    await menu(page, refund.title).tap();
+    await move(page, "Done").tap();
+  }
+  await expect(page.getByText("Git is unavailable.")).toBeVisible();
+  state.offline = false;
+  await page.getByRole("button", { name: "Retry" }).click();
+  await page.getByRole("button", { name: "Mark Done anyway" }).click();
+  await peer.getByRole("button", { name: "Show done (1)" }).click();
+  await menu(peer, refund.title).click();
+  await peer.getByRole("menuitem", { name: "Reopen" }).click();
+  await expect(
+    column(page, "In progress").getByLabel("Assignee: @ada@team.example"),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(
+    page.getByText("In progress. Last change by Ada."),
+  ).toBeVisible();
+  await page.reload();
+  await expect(
+    column(page, "In progress").getByText(refund.title),
+  ).toBeVisible();
+  await peer.close();
+});
+
+test("show the other mover, accept an independent move and leave a review in its original column", async ({
+  page,
+  browser,
+}) => {
+  const { peer, column, menu, move, refund, receipts, state } = await boards(
+    page,
+    browser,
+  );
+  state.pause = true;
+  await menu(peer, refund.title).click();
+  await move(peer, "In review").click();
+  await expect(column(peer, "In review").getByText(refund.title)).toBeVisible();
+  await menu(page, receipts.title).click();
+  await move(page, "In progress").click();
+  await expect(
+    column(peer, "In progress").getByText(receipts.title),
+  ).toBeVisible();
+  await menu(page, refund.title).click();
+  await move(page, "In progress").click();
+  await expect(page.getByText("In review. Last change by Ada.")).toBeVisible();
+  await expect(column(page, "In review").getByText(refund.title)).toBeVisible();
+  state.review = true;
+  await menu(page, refund.title).click();
+  await move(page, "Not started").click();
+  await expect(page.getByText("Move submitted for review")).toBeVisible();
+  await expect(
+    column(peer, "In review").getByText("Pending delivery review"),
+  ).toBeVisible();
+  await page.reload();
+  await expect(
+    column(page, "In review").getByText("Pending delivery review"),
+  ).toBeVisible();
+  await menu(page, refund.title).click();
+  await expect(move(page, "In progress")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  refund.delivery.pending = false;
+  refund.delivery.status = "not-started";
+  await expect(
+    column(page, "Not started").getByText(refund.title),
+  ).toBeVisible();
+  await expect(
+    column(peer, "Not started").getByText(refund.title),
+  ).toBeVisible();
+  await peer.close();
+});

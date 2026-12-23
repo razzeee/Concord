@@ -2219,6 +2219,7 @@ export const changeStoryDeliverySchema = z
     baseRevision: runnerCheckoutSchema.shape.revision,
     path: contextDraftPathSchema,
     action: z.enum([...deliveryActionSchema.options, "reconcile"]),
+    assignIfUnassigned: z.boolean().optional(),
     assignees: z.array(z.string().min(1)).optional(),
     confirmOpenWork: z.boolean().optional(),
   })

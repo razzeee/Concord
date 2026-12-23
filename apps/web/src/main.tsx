@@ -174,6 +174,7 @@ import {
   storyTitle,
 } from "@/story-order";
 import { StoryBoard, deliveryLabels } from "@/components/story-board";
+import { boardTransition, useBoardMoves } from "@/components/board-moves";
 import { StoryList, StoryRow } from "@/components/story-list";
 import {
   Tooltip,
@@ -4603,12 +4604,14 @@ function canManageDelivery(workspace: ReturnType<typeof useWorkspace>["data"]) {
 
 function StoryDelivery({
   workspaceId,
+  board = false,
   detail,
   editable,
   refresh,
 }: {
   workspaceId: string;
   detail: GetApiWorkspacesWorkspaceIdArtifact200;
+  board?: boolean;
   editable: boolean;
   refresh: () => void;
 }) {
@@ -4740,7 +4743,9 @@ function StoryDelivery({
           : confirmOpenWork
             ? update.variables!.data.baseRevision
             : detail.indexedRevision,
-        action,
+        ...(board && (action === "in-progress" || action === "reopen")
+          ? boardTransition(status, "in-progress")
+          : { action }),
         ...(action === "assign" && selection && { assignees: selection }),
         confirmOpenWork,
       },
@@ -11398,11 +11403,13 @@ function ListDeliveryDialog({
 
 function ListDeliveryEditor({
   workspaceId,
+  board = false,
   path,
   refresh,
 }: {
   workspaceId: string;
   path: string;
+  board?: boolean;
   refresh: () => void;
 }) {
   const detail = werkli.useGetApiWorkspacesWorkspaceIdArtifact(
@@ -11428,6 +11435,7 @@ function ListDeliveryEditor({
   return (
     <StoryDelivery
       key={path}
+      board={board}
       detail={detail.data}
       workspaceId={workspaceId}
       editable
@@ -11523,6 +11531,7 @@ function ProductStories({
       },
     },
   );
+  const moves = useBoardMoves(workspaceId, stories.data);
   const featureFilters = { type: "feature", capability: "product" };
   const features = werkli.useGetApiWorkspacesWorkspaceIdArtifacts(
     workspaceId,
@@ -12391,6 +12400,7 @@ function ProductStories({
                   </DialogDescription>
                 </DialogHeader>
                 <ListDeliveryEditor
+                  board
                   workspaceId={workspaceId}
                   path={managing.path}
                   refresh={() => {
@@ -12401,8 +12411,10 @@ function ProductStories({
               </DialogContent>
             </Dialog>
           )}
+          {moves.feedback}
           {board && stories.data ? (
             <StoryBoard
+              move={canManageDelivery(workspace) ? moves.submit : undefined}
               stories={visibleStories}
               filter={filters.delivery}
               doneCount={boardDoneCount}
@@ -12422,12 +12434,13 @@ function ProductStories({
                 session.data?.user.id,
                 filters,
               ])}
-              renderCard={(story) => {
+              renderCard={(story, drag, actions) => {
                 const title = storyTitle(story);
                 return (
                   <li
                     key={story.path}
-                    className="grid min-w-0 gap-2 rounded-lg border bg-card p-3 text-card-foreground [overflow-wrap:anywhere] focus-within:border-primary"
+                    {...drag}
+                    className="grid min-w-0 gap-2 rounded-lg border bg-card p-3 text-card-foreground [overflow-wrap:anywhere] focus-within:border-primary [&[draggable=true]]:cursor-grab motion-safe:animate-in motion-safe:fade-in"
                   >
                     <div className="flex items-start justify-between gap-1">
                       <h3 className="text-sm font-semibold">
@@ -12471,6 +12484,7 @@ function ProductStories({
                             >
                               Open story
                             </DropdownMenuItem>
+                            {actions}
                             {canManageDelivery(workspace) && (
                               <DropdownMenuItem
                                 onSelect={() => setManaging(story)}
