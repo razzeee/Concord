@@ -14503,6 +14503,32 @@ Merged in 2024. Tracker: completed.
     expect(partial.json().artifacts[319].delivery.uncertain).toBe(true);
     expect(partial.json().artifacts[0].delivery.status).toBe("in-review");
     expect(mock).toHaveBeenCalledTimes(2);
+    const checkout = and(
+      eq(indexedContextArtifacts.runId, run!.id),
+      eq(indexedContextArtifacts.path, path),
+    );
+    const [existing] = await database.db
+      .select()
+      .from(indexedContextArtifacts)
+      .where(checkout);
+    await database.db
+      .update(indexedContextArtifacts)
+      .set({
+        properties: sql`${indexedContextArtifacts.properties} - 'delivery'`,
+      })
+      .where(checkout);
+    mock.mockResolvedValueOnce(Response.json([]));
+    const missing = await app.inject({
+      headers,
+      url: `${base}/artifacts?type=story&capability=product&storyWork=true`,
+    });
+    expect(missing.json().artifacts[0].delivery.uncertain).toBe(true);
+    expect(missing.json().artifacts[319].delivery.uncertain).toBeUndefined();
+    expect(mock).toHaveBeenCalledTimes(3);
+    await database.db
+      .update(indexedContextArtifacts)
+      .set({ properties: existing!.properties })
+      .where(checkout);
     const detail = await read();
     const result = await app.inject({
       method: "POST",

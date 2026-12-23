@@ -509,6 +509,7 @@ import {
   storyCriterionPassages,
   parseContextSnapshot,
   renderStoryDelivery,
+  hasAssignee,
   renderContextArtifact,
 } from "@werkli/context";
 import {
@@ -6180,7 +6181,8 @@ export function registerPlatformExtensionRoutes(
           "Set up your personal Handle before starting work.",
         );
     }
-    let added = starter && !before.assignees.includes(starter) ? [starter] : [];
+    let added =
+      starter && !hasAssignee(before.assignees, starter) ? [starter] : [];
     let removed: string[] = [];
     let team: string[] | undefined;
     const ended = await endedAssignments(
@@ -7164,10 +7166,9 @@ export function registerPlatformExtensionRoutes(
       const cachedPrs = new Map<number, GitForgePullRequestDetail | null>(
         raw.map((pr) => [pr.number, pr]),
       );
-      let incomplete = false;
+      const missingPaths = new Set<string>();
       async function lookup(number: number) {
         if (summariesOnly && !cachedPrs.has(number)) {
-          incomplete = true;
           return null;
         }
         if (!cachedPrs.has(number))
@@ -7296,14 +7297,23 @@ export function registerPlatformExtensionRoutes(
         )
           continue;
         const pr = await lookup(pullRequestNumber);
-        if (!pr) incomplete = true;
+        if (
+          !pr ||
+          pr.number !== pullRequestNumber ||
+          pr.url !== pullRequestUrl
+        ) {
+          const path =
+            story.storyPath ?? pathByStoryId.get(story.storyArtifactId ?? null);
+          if (path) missingPaths.add(path);
+        }
         if (pr?.number === pullRequestNumber && pr.url === pullRequestUrl) {
           raw.push(pr);
           listed.add(pr.url);
         }
       }
       return {
-        delivery: verifyMerges && incomplete ? { unavailable: true } : delivery,
+        delivery,
+        ...(verifyMerges && missingPaths.size && { missingPaths }),
         ...source,
         pullRequests: await Promise.all(
           raw.map(async (pr) => {
@@ -8304,6 +8314,10 @@ export function registerPlatformExtensionRoutes(
         continue;
       }
       const source = result.value;
+      if ("missingPaths" in source && source.missingPaths?.has(path)) {
+        incomplete = true;
+        uncertain = true;
+      }
       for (const pr of source.pullRequests) {
         if (
           pr.storyPath !== path ||

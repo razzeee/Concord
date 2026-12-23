@@ -28,6 +28,9 @@ test("starting work preserves Git edits, unresolved assignments and the Story bo
   expect(result).toContain("@unknown@remote.example");
   expect(result).toContain("@ada@team.example");
   expect(result.endsWith(body)).toBe(true);
+  expect(renderStoryDelivery(result, "in-progress", "@Ada@Team.example")).toBe(
+    result,
+  );
 });
 
 test("publication resolves a linked image against the last matching definition", () => {

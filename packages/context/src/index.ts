@@ -146,6 +146,10 @@ export function storyScopeChanged(
   );
 }
 
+export function hasAssignee(team: readonly string[], handle: string) {
+  return team.some((member) => member.toLowerCase() === handle.toLowerCase());
+}
+
 export function renderStoryDelivery(
   content: string,
   status: ReturnType<typeof storyDeliverySchema.parse>["status"],
@@ -161,7 +165,7 @@ export function renderStoryDelivery(
     fields.delivery === undefined
       ? []
       : storyDeliverySchema.parse(fields.delivery).assignees;
-  if (typeof assignment === "string" && !assignees.includes(assignment))
+  if (typeof assignment === "string" && !hasAssignee(assignees, assignment))
     assignees.push(assignment);
   document.setIn(["delivery", "status"], status);
   if (assignment || fields.delivery === undefined)
