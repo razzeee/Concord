@@ -114,6 +114,8 @@ import {
   type ForgejoRepository,
 } from "@werkli/git";
 import { createApp } from "./app.js";
+import { sameHandles } from "./delivery-review.js";
+import { sameReviewedHandles } from "./review-index.js";
 import { updateStoryMarkdown } from "@werkli/context";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -14661,6 +14663,20 @@ Merged in 2024. Tracker: completed.
     60000,
   );
 
+  test("indexed review matching treats Assignees as case-insensitive sets", async () => {
+    const expected = ["@ada@team.example", "@max@team.example"];
+    for (const actual of [
+      ["@MAX@team.example", "@Ada@team.example"],
+      [expected[0]!],
+      [...expected, "@sam@team.example"],
+    ]) {
+      const result = await database.db.execute<{ matches: boolean }>(
+        sql`select ${sameReviewedHandles(sql`${JSON.stringify(expected)}::jsonb`, sql`${JSON.stringify(actual)}::jsonb`)} as matches`,
+      );
+      expect(result.rows[0]?.matches).toBe(sameHandles(expected, actual));
+    }
+  });
+
   test("external linking respects legacy request numbers and rechecks the editor after host lookup", async () => {
     const {
       base,
@@ -14708,18 +14724,16 @@ Merged in 2024. Tracker: completed.
           eq(workspaceMemberships.userId, adminId),
         ),
       );
-    await database.db
-      .insert(auditEvents)
-      .values({
-        workspaceId,
-        actorId: adminId,
-        action: "story.implementation_pr_opened",
-        requestId: "legacy",
-        targetType: "repository_connection",
-        targetId: repo.id,
-        outcome: "succeeded",
-        metadata: { branch: pr.head.ref, pullRequestNumber: 3 },
-      });
+    await database.db.insert(auditEvents).values({
+      workspaceId,
+      actorId: adminId,
+      action: "story.implementation_pr_opened",
+      requestId: "legacy",
+      targetType: "repository_connection",
+      targetId: repo.id,
+      outcome: "succeeded",
+      metadata: { branch: pr.head.ref, pullRequestNumber: 3 },
+    });
     expect((await update()).statusCode).toBe(409);
     expect(writes()).toBe(0);
   }, 60000);
