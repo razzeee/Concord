@@ -3284,7 +3284,11 @@ export async function createApp(options: AppOptions) {
         operation,
         async (owner) => {
           const [claimed] = await db
-            .select({ connection: gitForgeConnections, receipt: receipts })
+            .select({
+              connection: gitForgeConnections,
+              receipt: receipts,
+              available: sql<boolean>`${workspaceAvailable(gitForgeConnections.workspaceId)}`,
+            })
             .from(receipts)
             .innerJoin(
               gitForgeConnections,
@@ -3295,7 +3299,6 @@ export async function createApp(options: AppOptions) {
                 eq(receipts.connectionId, connectionId),
                 eq(receipts.deliveryId, deliveryId),
                 eq(receipts.linkedReviewPending, true),
-                workspaceAvailable(gitForgeConnections.workspaceId),
                 signature
                   ? and(
                       eq(receipts.checksum, signature.checksum),
@@ -3310,6 +3313,13 @@ export async function createApp(options: AppOptions) {
             eq(receipts.id, receipt.id),
             sql`exists(select from linked_review_leases where operation=${operation} and owner=${owner})`,
           );
+          if (!claimed.available) {
+            await db
+              .update(receipts)
+              .set({ linkedReviewRetryAt: sql`now()+interval '5 minutes'` })
+              .where(owned);
+            return;
+          }
           try {
             if (
               createHash("sha256").update(receipt.rawBody).digest("hex") !==
@@ -3355,15 +3365,10 @@ export async function createApp(options: AppOptions) {
           deliveryId: receipts.deliveryId,
         })
         .from(receipts)
-        .innerJoin(
-          gitForgeConnections,
-          eq(gitForgeConnections.id, receipts.connectionId),
-        )
         .where(
           and(
             eq(receipts.linkedReviewPending, true),
             sql`${receipts.linkedReviewRetryAt} <= now()`,
-            workspaceAvailable(gitForgeConnections.workspaceId),
             sql`not exists(select from linked_review_leases where operation='delivery:' || ${receipts.connectionId}::text || ':' || ${receipts.deliveryId} and expires_at>now())`,
           ),
         )

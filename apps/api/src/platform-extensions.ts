@@ -7353,11 +7353,7 @@ export function registerPlatformExtensionRoutes(
         )
           continue;
         const pr = await lookup(pullRequestNumber);
-        if (
-          !pr ||
-          pr.number !== pullRequestNumber ||
-          pr.url !== pullRequestUrl
-        ) {
+        if (!pr || pr.number !== pullRequestNumber) {
           const path =
             story.storyPath ?? pathByStoryId.get(story.storyArtifactId ?? null);
           if (path) missingPaths.add(path);
