@@ -93,6 +93,47 @@ async function setupStories(page: Page, teammate?: Page) {
   return { base, revision, stories, freshness };
 }
 
+test("an open request in a secondary repository blocks starting a pending Story", async ({
+  page,
+}) => {
+  const { stories } = await setupStories(page);
+  const story = stories[0]!;
+  const delivery = {
+    status: "not-started",
+    assignees: [] as string[],
+    pending: true,
+  };
+  const openPr = {
+    number: 77,
+    url: "https://forge.example/team/secondary/pulls/77",
+    provider: "forgejo",
+    connectionId: "22222222-2222-4333-8444-555555555555",
+    sourceGeneration: 1,
+  };
+  Object.assign(story, { delivery, openPr });
+  await page.goto("/atlas/product");
+  await page.getByRole("tab", { name: "What's next?" }).click();
+  await page.getByLabel("Goal", { exact: true }).selectOption("signup");
+  const suggestion = page.getByRole("heading", {
+    level: 2,
+    name: /Upgrade a private/,
+  });
+  const request = page.getByRole("link", { name: "Open PR #77" });
+  await expect(request).toHaveAttribute("href", openPr.url);
+  await expect(suggestion).toHaveCount(0);
+  delivery.assignees = ["@ada@example.com"];
+  await page.reload();
+  await expect(request).toBeVisible();
+  Object.assign(story, { openPr: undefined });
+  delivery.pending = false;
+  await page.reload();
+  await expect(page.getByText("Assigned to @ada@example.com")).toBeVisible();
+  await expect(request).toHaveCount(0);
+  delivery.assignees = [];
+  await page.reload();
+  await expect(suggestion).toBeVisible();
+});
+
 test("choose a goal across story filters and inspect its prerequisites", async ({
   page,
 }) => {

@@ -15,7 +15,7 @@ type Thread = Pick<
 type Request = Parameters<typeof matchesStoryPullRequest>[0];
 
 export function storyImplementation(
-  story: { path: string },
+  story: { path: string; openPr?: { number: number; url: string } | undefined },
   revision: string,
   threads: Thread[],
   requests: Request[],
@@ -32,7 +32,7 @@ export function storyImplementation(
   const linked = requests.filter((pr) =>
     matchesStoryPullRequest(pr, story, { revision, threadIds }),
   );
-  const open = linked.find((pr) => pr.state === "open");
+  const open = story.openPr ?? linked.find((pr) => pr.state === "open");
   if (open)
     return {
       state: "active",
