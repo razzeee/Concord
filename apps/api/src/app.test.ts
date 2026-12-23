@@ -14560,9 +14560,171 @@ Merged in 2024. Tracker: completed.
       },
     });
     mock.mockClear();
-    expect((await list()).delivery.uncertain).toBe(true);
+    mock.mockResolvedValueOnce(Response.json(recent)).mockResolvedValueOnce(
+      Response.json([
+        ...recent,
+        pr,
+        {
+          ...pr,
+          number: 2,
+          html_url: "https://github.com/team/app/pull/2",
+          draft: false,
+        },
+      ]),
+    );
+    const both = await list();
+    expect(both.delivery.status).toBe("in-review");
+    expect(both.delivery.uncertain).toBeUndefined();
     expect(mock).toHaveBeenCalledTimes(2);
   }, 60000);
+
+  test.each(["github", "forgejo", "gitlab"] as const)(
+    "older ready links for multiple Stories and repositories stay visible on every %s Board read",
+    async (provider) => {
+      const { index, headers, base, pr, mock, workspaceId, adminId, repo } =
+        await linkedReviewFixture(provider, true);
+      const requestUrl = (name: string, number: number) =>
+        pr.html_url
+          .replace("team/app", `team/${name}`)
+          .replace(/3$/, String(number));
+      const revision = "c".repeat(40);
+      await index(revision, "");
+      const [run] = await database.db
+        .select()
+        .from(contextIndexRuns)
+        .where(
+          and(
+            eq(contextIndexRuns.workspaceId, workspaceId),
+            eq(contextIndexRuns.current, true),
+          ),
+        );
+      const [secondary] = await database.db
+        .insert(repositoryConnections)
+        .values({
+          workspaceId,
+          gitForgeConnectionId: repo.gitForgeConnectionId,
+          externalRepositoryId: 8,
+          kind: "application",
+          fullName: "team/other",
+          defaultBranch: "main",
+          url: `https://${provider}.com/team/other.git`,
+          status: "current",
+          currentRevision: revision,
+        })
+        .returning();
+      for (const [id, source] of [
+        ["second", repo],
+        ["third", secondary!],
+      ] as const) {
+        const path = `context/product/stories/${id}.md`;
+        await database.db.insert(indexedContextArtifacts).values({
+          runId: run!.id,
+          path,
+          stableId: id,
+          title: id,
+          type: "story",
+          status: "approved",
+          capabilities: ["product"],
+          authoritative: true,
+          markdown: "",
+          searchDocument: "",
+        });
+        await database.db.insert(auditEvents).values({
+          workspaceId,
+          actorId: adminId,
+          targetType: "repository_connection",
+          targetId: source.id,
+          action: "story.implementation_pr_opened",
+          requestId: id,
+          outcome: "succeeded",
+          metadata: {
+            storyPath: path,
+            storyRevision: revision,
+            storyArtifactId: id,
+            pullRequestNumber: 2,
+            pullRequestUrl: requestUrl(source === repo ? "app" : "other", 2),
+            sourceGeneration: 1,
+          },
+        });
+      }
+      let outage = false;
+      let overflow = false;
+      mock.mockImplementation(async (input) => {
+        const url = new URL(String(input));
+        const name = decodeURIComponent(url.pathname).includes("/team/other/")
+          ? "other"
+          : "app";
+        const count = overflow ? 133 : 33;
+        const pulls = Array.from({ length: count }, (_, i) => {
+          const number = count - i;
+          const href = requestUrl(name, number);
+          return {
+            ...pr,
+            number,
+            iid: number,
+            id: number,
+            html_url: href,
+            web_url: href,
+            url: href,
+            state: i < 30 ? "closed" : pr.state,
+          };
+        });
+        if (name === "other" && outage)
+          return new Response(null, { status: 503 });
+        const number = Number(url.pathname.split("/").at(-1));
+        if (number)
+          return Response.json(pulls.find((row) => row.number === number));
+        const rows =
+          url.searchParams.get("state") === pr.state ? pulls.slice(30) : pulls;
+        const size = Number(
+          url.searchParams.get(provider === "forgejo" ? "limit" : "per_page"),
+        );
+        url.searchParams.set("page", "2");
+        return Response.json(rows.slice(0, size), {
+          headers: rows.length > size ? { link: `<${url}>; rel="next"` } : {},
+        });
+      });
+      const list = async () => {
+        mock.mockClear();
+        const response = await app.inject({
+          headers,
+          url: `${base}/artifacts?type=story&storyWork=true`,
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        expect(mock.mock.calls.length).toBeLessThanOrEqual(overflow ? 5 : 4);
+        return response.json().artifacts;
+      };
+      for (const draft of [false, false, true]) {
+        pr.draft = draft;
+        expect(await list()).toMatchObject(
+          ["internal-0", "second", "third"].map((id) => ({
+            id,
+            delivery: { status: draft ? "in-progress" : "in-review" },
+            openPr: { number: id === "internal-0" ? 3 : 2 },
+          })),
+        );
+      }
+      outage = true;
+      expect((await list())[2].delivery.uncertain).toBe(true);
+      outage = false;
+      expect((await list())[2].delivery.uncertain).toBeUndefined();
+      overflow = true;
+      pr.draft = false;
+      const checked = new Set<string>();
+      for (let i = 0; i < 2; i++) {
+        const rows = await list();
+        expect(rows[2].delivery.status).toBe("in-review");
+        for (const row of rows.slice(0, 2)) {
+          if (row.openPr) {
+            expect(row.delivery.status).toBe("in-review");
+            checked.add(row.id);
+          } else expect(row.delivery.uncertain).toBe(true);
+        }
+      }
+      expect(checked).toEqual(new Set(["internal-0", "second"]));
+    },
+    60000,
+  );
 
   test("one forge listing supplies delivery for 320 Stories before a manual update", async () => {
     const { workspaceId, headers, base, path, mock, read } =

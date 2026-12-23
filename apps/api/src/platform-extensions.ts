@@ -7282,11 +7282,13 @@ export function registerPlatformExtensionRoutes(
     },
   );
 
+  const lastCheckedRequest = new Map<string, number>();
+
   async function readPullRequests(
     ctx: Pick<WorkspaceActorContext, "workspaceId" | "access">,
     query: ReturnType<typeof pullRequestsQuerySchema.parse>,
     verifyMerges = false,
-    collection?: { implicitPaths: Set<string>; remainingLookups: number },
+    implicitPaths?: Set<string>,
   ) {
     const detailed = query.delivery === "true";
     const includedPr = query.include;
@@ -7365,7 +7367,7 @@ export function registerPlatformExtensionRoutes(
       );
       const missingPaths = new Set<string>();
       async function lookup(number: number) {
-        if (collection && !cachedPrs.has(number)) {
+        if (implicitPaths && !cachedPrs.has(number)) {
           return null;
         }
         if (!cachedPrs.has(number))
@@ -7494,39 +7496,52 @@ export function registerPlatformExtensionRoutes(
           threadByPrUrl.set(thread.pullRequestUrl, thread);
       }
       const listed = new Set(raw.map((pr) => pr.url));
-      for (const [pullRequestUrl, story] of [
-        ...implementationStories,
-        ...threadByPrUrl,
-      ]) {
-        const { pullRequestNumber } = story;
-        if (
-          listed.has(pullRequestUrl) ||
-          !pullRequestNumber ||
-          !matchesSelection(story)
-        )
-          continue;
-        const path =
-          story.storyPath ?? pathByStoryId.get(story.storyArtifactId ?? null);
-        if (
-          collection &&
-          recent.length >= 30 &&
-          path &&
-          collection.implicitPaths.has(path) &&
-          collection.remainingLookups > 0 &&
-          !cachedPrs.has(pullRequestNumber)
-        ) {
-          collection.remainingLookups--;
+      const links = [...implementationStories, ...threadByPrUrl].flatMap(
+        ([url, story]) => {
+          const number = story.pullRequestNumber;
+          if (!number || listed.has(url) || !matchesSelection(story)) return [];
+          const path =
+            story.storyPath ?? pathByStoryId.get(story.storyArtifactId ?? null);
+          return [{ url, number, path }];
+        },
+      );
+      if (implicitPaths && recent.length >= 30) {
+        const missing = new Set<number>();
+        for (const { number, path } of links) {
+          if (path && implicitPaths.has(path) && !cachedPrs.has(number))
+            missing.add(number);
+        }
+        if (missing.size > 1) {
+          const open = await client
+            .listPullRequests({ state: "open", limit: 100 })
+            .catch(() => []);
+          for (const pr of open) {
+            if (missing.delete(pr.number)) cachedPrs.set(pr.number, pr);
+          }
+        }
+        if (missing.size) {
+          const numbers = [...missing].sort((a, b) => a - b);
+          const sourceKey = `${repository.id}:${repository.pin.sourceGeneration}`;
+          const last = lastCheckedRequest.get(sourceKey) ?? 0;
+          const number = numbers.find((n) => n > last) ?? numbers[0]!;
+          if (numbers.length > 1) {
+            lastCheckedRequest.delete(sourceKey);
+            if (lastCheckedRequest.size >= maxContextArtifacts)
+              lastCheckedRequest.delete(
+                lastCheckedRequest.keys().next().value!,
+              );
+            lastCheckedRequest.set(sourceKey, number);
+          }
           cachedPrs.set(
-            pullRequestNumber,
-            await client.getPullRequest(pullRequestNumber).catch(() => null),
+            number,
+            await client.getPullRequest(number).catch(() => null),
           );
         }
-        const pr = await lookup(pullRequestNumber);
-        if (
-          !pr ||
-          pr.number !== pullRequestNumber ||
-          pr.url !== pullRequestUrl
-        ) {
+      }
+      for (const { url, number, path } of links) {
+        if (listed.has(url)) continue;
+        const pr = await lookup(number);
+        if (!pr || pr.number !== number || pr.url !== url) {
           if (path) missingPaths.add(path);
         } else {
           raw.push(pr);
@@ -9181,21 +9196,18 @@ export function registerPlatformExtensionRoutes(
           ),
         ),
     ]);
-    const collection = {
-      implicitPaths: new Set(
-        paths.filter(
-          (_, i) => !tracked[i] && access.capabilities.includes("delivery"),
-        ),
+    const implicitPaths = new Set(
+      paths.filter(
+        (_, i) => !tracked[i] && access.capabilities.includes("delivery"),
       ),
-      remainingLookups: 1,
-    };
+    );
     const sources = await Promise.allSettled(
       repos.map((repo) =>
         readPullRequests(
           { workspaceId, access },
           { ...repo, storyPath: paths, storyRevision: run.revision },
           true,
-          collection,
+          implicitPaths,
         ),
       ),
     );
