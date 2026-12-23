@@ -353,6 +353,8 @@ import {
   workspaces,
   storyScopeProperties,
   activeImplementationLink,
+  activeStoryObservation,
+  storyObservationKey,
   workspaceAvailable,
   webSearchSettings,
   loadEnabledAgentProfiles,
@@ -7344,12 +7346,22 @@ export function registerPlatformExtensionRoutes(
       const sortedThreads = [
         ...workspaceThreads.filter((t) => t.status === "active"),
         ...workspaceThreads.filter((t) => t.status !== "active"),
-      ].filter(
-        (t) =>
-          repository.pin.kind !== "context" &&
-          (!t.applicationRepositoryUrl ||
-            t.applicationRepositoryUrl === `${repositoryUrl}.git`),
-      );
+      ]
+        .filter(
+          (t) =>
+            repository.pin.kind !== "context" &&
+            (!t.applicationRepositoryUrl ||
+              t.applicationRepositoryUrl === `${repositoryUrl}.git`),
+        )
+        .map((thread) =>
+          thread.storyArtifactId && run
+            ? {
+                ...thread,
+                storyPath: pathByStoryId.get(thread.storyArtifactId) ?? null,
+                originalPath: thread.storyPath ?? undefined,
+              }
+            : thread,
+        );
       const {
         stories: implementationStories,
         receipts,
@@ -7810,6 +7822,7 @@ export function registerPlatformExtensionRoutes(
     const [link] = await db
       .select({
         actor: auditEvents.actorId,
+        linkedAt: auditEvents.createdAt,
         connectionId: auditEvents.targetId,
         metadata: auditEvents.metadata,
       })
@@ -7885,7 +7898,7 @@ export function registerPlatformExtensionRoutes(
       requestId,
       repo,
       path,
-      { snapshot, storyId },
+      { snapshot, storyId, linkedAt: link.linkedAt },
       { linkId, mergeLease },
     );
     return (
@@ -7973,6 +7986,7 @@ export function registerPlatformExtensionRoutes(
     const [thread] = await db
       .select({
         path: interactiveThreads.storyPath,
+        storyId: interactiveThreads.storyArtifactId,
         userId: interactiveThreads.createdByUserId,
       })
       .from(interactiveThreads)
@@ -7987,6 +8001,10 @@ export function registerPlatformExtensionRoutes(
       )
       .orderBy(desc(interactiveThreads.updatedAt))
       .limit(1);
+    if (thread?.storyId) {
+      const path = await currentImplementationPath(workspaceId, thread.storyId);
+      return path ? { ...thread, path } : undefined;
+    }
     if (thread?.path) return thread;
     const [link] = await db
       .select({
@@ -8250,7 +8268,17 @@ export function registerPlatformExtensionRoutes(
         repository,
         link.path,
         event,
-        { receiptId: receipt.id, recheck: !!retryPath, linkId },
+        {
+          receiptId: receipt.id,
+          recheck: !!retryPath,
+          linkId,
+          expectedStoryId:
+            "storyId" in link
+              ? link.storyId
+              : typeof external?.storyArtifactId === "string"
+                ? external.storyArtifactId
+                : undefined,
+        },
       );
       if (outcome === "awaiting_review") return outcome;
       if (outcome === "write_failed") throw retry;
@@ -8301,16 +8329,18 @@ export function registerPlatformExtensionRoutes(
     path: string,
     event:
       | GitForgePullRequestEvent
-      | { snapshot: GitForgePullRequestDetail; storyId: string }
+      | { snapshot: GitForgePullRequestDetail; storyId: string; linkedAt: Date }
       | { receipt: MergeReceipt; detail: GitForgePullRequestDetail },
     {
       receiptId,
       recheck = false,
+      expectedStoryId,
       linkId,
       mergeLease,
     }: {
       receiptId?: string;
       recheck?: boolean;
+      expectedStoryId?: string | null | undefined;
       linkId?: string | undefined;
       mergeLease?: string | undefined;
     } = {},
@@ -8355,6 +8385,7 @@ export function registerPlatformExtensionRoutes(
       );
     if (
       !story?.stableId ||
+      (expectedStoryId && expectedStoryId !== story.stableId) ||
       ("snapshot" in event && story.stableId !== event.storyId) ||
       ("receipt" in event &&
         event.receipt.linkedStoryId &&
@@ -8583,8 +8614,42 @@ export function registerPlatformExtensionRoutes(
     )
       return "write_failed";
     if (!current && evidence.incomplete) return "write_failed";
-    if ("receipt" in event || !current || current.state === "merged")
+    if ("receipt" in event || !current) return "unchanged";
+    const observe = (sourceTimestamp: string, uncertain: boolean) =>
+      db.insert(auditEvents).values({
+        workspaceId,
+        actorId: null,
+        action: "story.review_observed",
+        targetType: "story",
+        targetId: storyId,
+        requestId,
+        outcome: "succeeded",
+        metadata: {
+          connectionId: run.connectionId,
+          repositoryId: source.connectionId,
+          sourceGeneration: source.sourceGeneration,
+          pullRequestUrl: pullRequest.url,
+          sourceTimestamp,
+          state: current.state,
+          readiness: current.readiness,
+          uncertain,
+          ...(uncertain && { receiptId }),
+          ...(recheck && { rechecked: true }),
+          ...(linkId && { linkId }),
+        },
+      });
+    if (current.state === "merged") {
+      if (!recheck) return "unchanged";
+      const receipt = current.mergeReceipt;
+      if (
+        !receipt ||
+        !evidence.verifiedMerges.has(receipt) ||
+        receipt.storyOutcome === "write_failed"
+      )
+        return "write_failed";
+      await observe(current.updatedAt, false);
       return "unchanged";
+    }
     let sourceTimestamp =
       "snapshot" in event ? event.snapshot.updatedAt : event.sourceTimestamp;
     let action: GitForgePullRequestEvent["action"] =
@@ -8626,10 +8691,8 @@ export function registerPlatformExtensionRoutes(
         and(
           scope,
           eq(auditEvents.action, "story.review_observed"),
-          activeImplementationLink(),
-          linkId
-            ? sql`${auditEvents.metadata}->>'linkId'=${linkId}`
-            : undefined,
+          activeStoryObservation(),
+          sql`${auditEvents.metadata}->>'linkId' is not distinct from ${linkId ?? null}`,
           sql`${auditEvents.metadata}->>'uncertain' = 'false'`,
           sql`${auditEvents.metadata}->>'pullRequestUrl'=${pullRequest.url}`,
           sql`${auditEvents.metadata}->>'repositoryId'=${source.connectionId}`,
@@ -8666,13 +8729,23 @@ export function registerPlatformExtensionRoutes(
       listedAt < manual
     )
       return "unchanged";
+    let decisionTime = at;
+    if ("snapshot" in event && action === "opened")
+      decisionTime =
+        before.status === "done"
+          ? Math.min(
+              event.linkedAt.getTime(),
+              Date.parse(event.snapshot.createdAt),
+            )
+          : event.linkedAt.getTime();
+    else if (
+      recheck &&
+      "sourceTimestamp" in event &&
+      (action === "opened" || action === "reopened")
+    )
+      decisionTime = Date.parse(event.sourceTimestamp);
     const transition = reviewTransition({
-      at:
-        recheck &&
-        "sourceTimestamp" in event &&
-        (action === "opened" || action === "reopened")
-          ? Date.parse(event.sourceTimestamp)
-          : at,
+      at: decisionTime,
       action,
       status: before.status,
       previous: last ? String(last.state) : null,
@@ -8773,28 +8846,7 @@ export function registerPlatformExtensionRoutes(
       )
         return "write_failed";
     }
-    await db.insert(auditEvents).values({
-      workspaceId,
-      actorId: null,
-      action: "story.review_observed",
-      targetType: "story",
-      targetId: story.stableId,
-      requestId,
-      outcome: "succeeded",
-      metadata: {
-        connectionId: run.connectionId,
-        repositoryId: source.connectionId,
-        sourceGeneration: source.sourceGeneration,
-        pullRequestUrl: pullRequest.url,
-        sourceTimestamp,
-        state: current.state,
-        readiness: current.readiness,
-        uncertain,
-        ...(uncertain && { receiptId }),
-        ...(recheck && { rechecked: true }),
-        ...(linkId && { linkId }),
-      },
-    });
+    await observe(sourceTimestamp, uncertain);
     if (
       mismatch &&
       !tied &&
@@ -8951,7 +9003,7 @@ export function registerPlatformExtensionRoutes(
       const path = thread.storyArtifactId
         ? pathById.get(thread.storyArtifactId)
         : thread.storyPath;
-      if (!path || (thread.storyPath && thread.storyPath !== path)) continue;
+      if (!path) continue;
       const group = byPath.get(path) ?? [];
       group.push(thread);
       byPath.set(path, group);
@@ -9209,16 +9261,6 @@ export function registerPlatformExtensionRoutes(
     );
   }
 
-  function activeStoryObservation() {
-    return sql`(${auditEvents.action}<>'story.review_observed' or (
-      ${activeImplementationLink()} and exists (
-        select from repository_connections r
-        where r.workspace_id=audit_events.workspace_id and r.deleted_at is null
-          and r.id::text=audit_events.metadata->>'repositoryId'
-          and r.source_generation::text=audit_events.metadata->>'sourceGeneration'
-      )))`;
-  }
-
   function updateUncertain(
     pending: Map<string, Map<string, Record<string, unknown>>>,
     id: string,
@@ -9250,7 +9292,7 @@ export function registerPlatformExtensionRoutes(
     storyId: string,
     connectionId: string,
   ) {
-    const key = sql`case when ${auditEvents.action}='story.review_observed' then jsonb_build_array(metadata->'repositoryId',metadata->'sourceGeneration',metadata->'pullRequestUrl',metadata->'linkId') end`;
+    const key = storyObservationKey();
     const rows = await db
       .selectDistinctOn([key], {
         id: auditEvents.id,
@@ -9373,6 +9415,7 @@ export function registerPlatformExtensionRoutes(
         id: interactiveThreads.id,
         storyRevision: interactiveThreads.storyRevision,
         storyPath: interactiveThreads.storyPath,
+        storyArtifactId: interactiveThreads.storyArtifactId,
         deliveredStoryFingerprint: interactiveThreads.deliveredStoryFingerprint,
       })
       .from(interactiveThreads)
@@ -9385,20 +9428,14 @@ export function registerPlatformExtensionRoutes(
             : undefined,
           eq(interactiveThreads.status, "active"),
           or(
-            eq(interactiveThreads.storyPath, path),
+            and(
+              isNull(interactiveThreads.storyArtifactId),
+              eq(interactiveThreads.storyPath, path),
+            ),
             stableId
-              ? and(
-                  isNull(interactiveThreads.storyPath),
-                  eq(interactiveThreads.storyArtifactId, stableId),
-                )
+              ? eq(interactiveThreads.storyArtifactId, stableId)
               : undefined,
           ),
-          stableId
-            ? or(
-                isNull(interactiveThreads.storyArtifactId),
-                eq(interactiveThreads.storyArtifactId, stableId),
-              )
-            : undefined,
         ),
       );
     const current = await findThreadsWithUnchangedStories(
@@ -9460,7 +9497,7 @@ export function registerPlatformExtensionRoutes(
     let uncertain = active.some((thread) => !thread.storyRevision);
     let incomplete = false;
     let started = active.length > 0;
-    let verified = false;
+    const verifiedMerges = new Set<MergeReceipt>();
     let open = false;
     const requests = [];
     const mergedThreads = new Set<string>();
@@ -9516,17 +9553,18 @@ export function registerPlatformExtensionRoutes(
           uncertain = true;
           continue;
         }
-        verified = true;
+        verifiedMerges.add(receipt);
         if (pr.workbenchThreadId) mergedThreads.add(pr.workbenchThreadId);
       }
     }
     const done =
-      verified &&
+      verifiedMerges.size > 0 &&
       !open &&
       !uncertain &&
       active.every((thread) => mergedThreads.has(thread.id));
     return {
       requests,
+      verifiedMerges,
       incomplete,
       status: requests.some(
         (pr) => pr.state === "open" && pr.readiness === "ready",
@@ -11037,10 +11075,8 @@ export function registerPlatformExtensionRoutes(
         );
       const linkedStory = matchingThread ?? previous.stories.get(prDetail.url);
       const linkedStoryPath =
-        linkedStory &&
-        "linkId" in linkedStory &&
-        linkedStory.linkId &&
-        linkedStory.storyArtifactId
+        linkedStory?.storyArtifactId &&
+        (matchingThread || ("linkId" in linkedStory && linkedStory.linkId))
           ? await currentImplementationPath(
               ctx.workspaceId,
               linkedStory.storyArtifactId,
@@ -11117,10 +11153,10 @@ export function registerPlatformExtensionRoutes(
           },
         }).returning({ id: auditEvents.id });
         if (
-          !matchingThread &&
-          implementation?.linkId &&
           receipt.linkedStoryId &&
-          receipt.storyOutcome !== "write_failed"
+          receipt.storyOutcome !== "write_failed" &&
+          receipt.storyOutcome !== "story_changed" &&
+          receipt.storyOutcome !== "not_linked"
         ) {
           const run = await tx
             .select({ connectionId: contextIndexRuns.connectionId })
@@ -11146,7 +11182,8 @@ export function registerPlatformExtensionRoutes(
                 repositoryId: codeRepo.id,
                 sourceGeneration: codeRepo.pin.sourceGeneration,
                 pullRequestUrl: prDetail.url,
-                linkId: implementation.linkId,
+                ...(!matchingThread &&
+                  implementation?.linkId && { linkId: implementation.linkId }),
                 sourceTimestamp: prDetail.updatedAt,
                 state: "merged",
                 uncertain: false,
@@ -19825,7 +19862,8 @@ export function registerPlatformExtensionRoutes(
     threads: readonly {
       id: string;
       storyPath: string | null;
-      originalPath?: string;
+      originalPath?: string | undefined;
+      storyArtifactId?: string | null;
       storyRevision: string | null;
       deliveredStoryFingerprint: string | null;
     }[],
@@ -19874,9 +19912,13 @@ export function registerPlatformExtensionRoutes(
       );
     const runByRevision = new Map(runs.map((run) => [run.revision, run.id]));
     const runIds = [currentRun.id, ...runs.map((run) => run.id)];
+    const storyIds = linked.flatMap((t) =>
+      t.storyArtifactId ? [t.storyArtifactId] : [],
+    );
     const artifacts = await db
       .select({
         runId: indexedContextArtifacts.runId,
+        stableId: indexedContextArtifacts.stableId,
         path: indexedContextArtifacts.path,
         scope: storyFingerprint(
           storyScopeProperties(indexedContextArtifacts.properties),
@@ -19891,19 +19933,30 @@ export function registerPlatformExtensionRoutes(
       .where(
         and(
           inArray(indexedContextArtifacts.runId, runIds),
-          inArray(indexedContextArtifacts.path, [
-            ...new Set(
-              linked.flatMap((thread) => [
-                thread.storyPath,
-                thread.originalPath ?? thread.storyPath,
-              ]),
+          or(
+            and(
+              eq(indexedContextArtifacts.runId, currentRun.id),
+              inArray(indexedContextArtifacts.stableId, storyIds),
             ),
-          ]),
+            inArray(indexedContextArtifacts.path, [
+              ...new Set(
+                linked.flatMap((thread) => [
+                  thread.storyPath,
+                  thread.originalPath ?? thread.storyPath,
+                ]),
+              ),
+            ]),
+          ),
           eq(indexedContextArtifacts.authoritative, true),
         ),
       );
     const byRunAndPath = new Map(
       artifacts.map((a) => [`${a.runId}:${a.path}`, a]),
+    );
+    const currentById = new Map(
+      artifacts
+        .filter((a) => a.runId === currentRun.id)
+        .map((a) => [a.stableId, a]),
     );
     return new Set(
       linked
@@ -19911,9 +19964,9 @@ export function registerPlatformExtensionRoutes(
           const original = byRunAndPath.get(
             `${runByRevision.get(thread.storyRevision)}:${thread.originalPath ?? thread.storyPath}`,
           );
-          const current = byRunAndPath.get(
-            `${currentRun.id}:${thread.storyPath}`,
-          );
+          const current = thread.storyArtifactId
+            ? currentById.get(thread.storyArtifactId)
+            : byRunAndPath.get(`${currentRun.id}:${thread.storyPath}`);
           return (
             current !== undefined &&
             (current.scope === original?.scope ||

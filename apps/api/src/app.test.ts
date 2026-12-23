@@ -14624,6 +14624,71 @@ Merged in 2024. Tracker: completed.
     return { ...fixture, url, update, retry };
   }
 
+  test.each(["start", "retry", "later decision", "done"])(
+    "an old ready request uses the original link time after %s",
+    async (mode) => {
+      const {
+        update,
+        retry,
+        index,
+        read,
+        pr,
+        mock,
+        send,
+        writes,
+        base,
+        headers,
+        path,
+      } = await externalFixture();
+      const change = async (action: string) => {
+        const response = await app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/delivery`,
+          payload: { path, baseRevision: head, action },
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        await index(head, "", true);
+      };
+      await change("in-progress");
+      if (mode === "done") {
+        await change("done");
+        pr.updated_at = new Date(Date.now() + 5000).toISOString();
+      }
+      const before = writes();
+      if (mode === "retry" || mode === "later decision")
+        mock
+          .mockResolvedValueOnce(Response.json(pr))
+          .mockRejectedValueOnce(new Error("offline"));
+      const link = await update();
+      expect(link.statusCode, link.body).toBe(200);
+      if (mode === "later decision") {
+        await index("e".repeat(40), "delivery: {status: not-started}");
+        expect((await retry()).statusCode).toBe(204);
+        expect(writes()).toBe(before);
+        expect((await read()).delivery.status).toBe("not-started");
+        return;
+      }
+      if (mode === "retry") {
+        mock.mockRejectedValueOnce(new Error("offline"));
+        expect((await retry()).statusCode).toBe(503);
+        expect((await read()).delivery.canRetry).toBe(true);
+        expect((await retry()).statusCode).toBe(204);
+      }
+      if (mode === "done") {
+        expect(writes()).toBe(before);
+        expect((await read()).delivery.status).toBe("done");
+        return;
+      }
+      expect(writes()).toBe(before + 1);
+      await index(head, "", true);
+      expect((await read()).delivery.status).toBe("in-review");
+      await send("synchronize", 65);
+      expect(writes()).toBe(before + 1);
+    },
+    60000,
+  );
+
   test("an assignment-only Git edit preserves initial verification and Retry", async () => {
     const { update, retry, index, read, base, headers, mock, writes, pr } =
       await externalFixture();
@@ -15267,64 +15332,81 @@ Merged in 2024. Tracker: completed.
     expect(writes()).toBe(1);
   }, 60000);
 
-  test("another linked request cannot hide uncertainty from the list, details or Retry", async () => {
-    const {
-      workspaceId,
-      adminId,
-      path,
-      base,
-      headers,
-      repo,
-      pr,
-      send,
-      read,
-      mock,
-      writes,
-    } = await linkedReviewFixture("github");
-    const other = {
-      ...pr,
-      id: 44,
-      number: 4,
-      html_url: pr.html_url.replace("/3", "/4"),
-    };
-    await linkSecondRequest(
-      workspaceId,
-      adminId,
-      repo.id,
-      path,
-      other.html_url,
-    );
-    mock.mockImplementation(async (input) =>
-      Response.json(String(input).endsWith("/pulls/3") ? pr : [pr, other]),
-    );
-    await send("opened", 2, other);
-    pr.draft = true;
-    await send("converted_to_draft", 1);
-    expect((await read()).delivery.uncertain).toBe(true);
-    await send("synchronize", 3, other);
-    const list = async () =>
-      (
-        await app.inject({
-          headers,
-          url: `${base}/artifacts?type=story&storyWork=true`,
-        })
-      ).json().artifacts[0].delivery;
-    expect.soft((await list()).uncertain).toBe(true);
-    expect((await read()).delivery.uncertain).toBe(true);
-    expect(
-      (
-        await app.inject({
-          method: "POST",
-          headers,
-          url: `${base}/stories/retry-review`,
-          payload: { path },
-        })
-      ).statusCode,
-    ).toBe(204);
-    expect((await list()).uncertain).toBeUndefined();
-    expect((await read()).delivery.uncertain).toBeUndefined();
-    expect(writes()).toBe(2);
-  }, 60000);
+  test.each(["synchronize", "merge"])(
+    "another linked request cannot hide uncertainty from the list, details or Retry: %s",
+    async (action) => {
+      const {
+        workspaceId,
+        adminId,
+        path,
+        base,
+        headers,
+        repo,
+        pr,
+        send,
+        read,
+        mock,
+        writes,
+        index,
+      } = await linkedReviewFixture("github");
+      const other = {
+        ...pr,
+        id: 44,
+        number: 4,
+        html_url: pr.html_url.replace("/3", "/4"),
+      };
+      await linkSecondRequest(
+        workspaceId,
+        adminId,
+        repo.id,
+        path,
+        other.html_url,
+      );
+      mock.mockImplementation(async (input) =>
+        Response.json(
+          [pr, other].find((r) =>
+            String(input).endsWith(`/pulls/${r.number}`),
+          ) ?? [pr, other],
+        ),
+      );
+      await send("opened", 2, other);
+      pr.draft = true;
+      await send("converted_to_draft", 1);
+      expect((await read()).delivery.uncertain).toBe(true);
+      if (action === "merge") {
+        other.merged = true;
+        other.merge_commit_sha = "b".repeat(40);
+        other.merged_at = new Date(
+          Date.parse(pr.created_at) + 3000,
+        ).toISOString();
+        await send("closed", 3, other);
+        await index(head, "", true);
+      } else await send("synchronize", 3, other);
+      const list = async () =>
+        (
+          await app.inject({
+            headers,
+            url: `${base}/artifacts?type=story&storyWork=true`,
+          })
+        ).json().artifacts[0].delivery;
+      expect.soft((await list()).uncertain).toBe(true);
+      expect((await read()).delivery.uncertain).toBe(true);
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            headers,
+            url: `${base}/stories/retry-review`,
+            payload: { path },
+          })
+        ).statusCode,
+      ).toBe(204);
+      expect((await list()).uncertain).toBeUndefined();
+      expect((await read()).delivery.uncertain).toBeUndefined();
+      expect(writes()).toBe(action === "merge" ? 3 : 2);
+    },
+    60000,
+  );
 
   async function linkSecondRequest(
     workspaceId: string,
@@ -15895,70 +15977,189 @@ Merged in 2024. Tracker: completed.
     expect(writes()).toBe(before + 1);
   }, 60000);
 
-  test("an external merge preserves unpublished Workbench files", async () => {
-    const { workspaceId, adminId, path, pr, send, created, accepted } =
-      await linkedReviewFixture("github", true);
-    const worktreePath = await mkdtemp(join(tmpdir(), "implementation-"));
-    onTestFinished(() => rm(worktreePath, { recursive: true, force: true }));
-    const file = join(worktreePath, "unpublished.txt");
-    await writeFile(file, "local edit");
-    const [profile] = await database.db
-      .insert(workspaceAgentProfiles)
-      .values({
+  test.each(["original", "renamed", "legacy receipt"])(
+    "an external merge preserves unpublished Workbench files for the %s Story",
+    async (mode) => {
+      const {
         workspaceId,
-        createdByUserId: adminId,
-        scope: "workspace_bot",
-        name: "Implementation",
-        provider: "fixture",
-        model: "fixture",
-      })
-      .returning();
-    const [thread] = await database.db
-      .insert(interactiveThreads)
-      .values({
-        workspaceId,
-        createdByUserId: adminId,
-        agentProfileId: profile!.id,
-        title: "Implementation",
-        branch: "topic",
-        storyPath: path,
-        storyRevision: pinnedRevision,
-        storagePath: "unused",
-        worktreePath,
-      })
-      .returning();
-    await database.db
-      .delete(auditEvents)
-      .where(
-        and(
-          eq(auditEvents.workspaceId, workspaceId),
-          eq(auditEvents.action, "story.implementation_pr_opened"),
-        ),
+        adminId,
+        path,
+        pr,
+        send,
+        created,
+        accepted,
+        read,
+        base,
+        headers,
+        index,
+      } = await linkedReviewFixture("github", true);
+      const worktreePath = await mkdtemp(join(tmpdir(), "implementation-"));
+      onTestFinished(() => rm(worktreePath, { recursive: true, force: true }));
+      const file = join(worktreePath, "unpublished.txt");
+      await writeFile(file, "local edit");
+      const [profile] = await database.db
+        .insert(workspaceAgentProfiles)
+        .values({
+          workspaceId,
+          createdByUserId: adminId,
+          scope: "workspace_bot",
+          name: "Implementation",
+          provider: "fixture",
+          model: "fixture",
+        })
+        .returning();
+      const [thread] = await database.db
+        .insert(interactiveThreads)
+        .values({
+          workspaceId,
+          createdByUserId: adminId,
+          agentProfileId: profile!.id,
+          title: "Implementation",
+          branch: "topic",
+          storyPath: path,
+          storyArtifactId: "internal-0",
+          storyRevision: pinnedRevision,
+          storagePath: "unused",
+          worktreePath,
+        })
+        .returning();
+      await database.db
+        .delete(auditEvents)
+        .where(
+          and(
+            eq(auditEvents.workspaceId, workspaceId),
+            eq(auditEvents.action, "story.implementation_pr_opened"),
+          ),
+        );
+      await database.db.insert(workbenchForgeRequests).values({
+        id: crypto.randomUUID(),
+        threadId: thread!.id,
+        actorId: adminId,
+        digest: "pending",
+      });
+      const early = crypto.randomUUID();
+      await send("ready_for_review", 3, pr, early, 503);
+      await send("opened", 2, { ...pr, head: { ...pr.head, ref: "other" } });
+      await database.db
+        .update(interactiveThreads)
+        .set({ pullRequestNumber: pr.number, pullRequestUrl: pr.url })
+        .where(eq(interactiveThreads.id, thread!.id));
+      await vi.waitFor(
+        () =>
+          expect(repositoryFiles[0]!.content).toContain("status: in-review"),
+        { timeout: 15000, interval: 250 },
       );
-    await database.db.insert(workbenchForgeRequests).values({
-      id: crypto.randomUUID(),
-      threadId: thread!.id,
-      actorId: adminId,
-      digest: "pending",
-    });
-    const early = crypto.randomUUID();
-    await send("ready_for_review", 3, pr, early, 503);
-    await send("opened", 2, { ...pr, head: { ...pr.head, ref: "other" } });
-    await database.db
-      .update(interactiveThreads)
-      .set({ pullRequestNumber: pr.number, pullRequestUrl: pr.url })
-      .where(eq(interactiveThreads.id, thread!.id));
-    await vi.waitFor(
-      () => expect(repositoryFiles[0]!.content).toContain("status: in-review"),
-      { timeout: 15000, interval: 250 },
-    );
-    await accepted("in-review");
-    pr.merged = true;
-    pr.merge_commit_sha = "b".repeat(40);
-    pr.merged_at = new Date(Date.parse(created) + 4000).toISOString();
-    await send("closed", 4);
-    expect(await readFile(file, "utf8")).toBe("local edit");
-  }, 60000);
+      await accepted("in-review");
+      const currentPath =
+        mode === "renamed" ? path.replace("checkout.md", "renamed.md") : path;
+      if (mode === "renamed") {
+        await index(
+          "c".repeat(40),
+          "delivery: {status: in-review}",
+          false,
+          "Paid",
+          "approved",
+          "Product",
+          currentPath,
+        );
+        const board = await app.inject({
+          headers,
+          url: `${base}/artifacts?type=story&storyWork=true`,
+        });
+        const stories = board.json().artifacts;
+        expect
+          .soft(
+            stories.find((s: { path: string }) => s.path === currentPath)
+              .activeThread,
+          )
+          .toBe(thread!.number);
+        expect(
+          stories.find((s: { path: string }) => s.path === path).activeThread,
+        ).toBeUndefined();
+        const threads = await app.inject({
+          headers,
+          url: `${base}/workbench/threads?storyArtifactId=internal-0&storyPath=${currentPath}`,
+        });
+        expect(threads.statusCode, threads.body).toBe(200);
+        expect.soft(threads.json()[0].storyMatchesCurrent).toBe(true);
+        const replacement = repositoryFiles.find((file) => file.path === path)!;
+        const publish = publishStory;
+        publishStory = async (input) => {
+          expect(input.files.map((file) => file.path)).toEqual([currentPath]);
+          const result = await publish(input);
+          repositoryFiles.push(replacement);
+          return result;
+        };
+        pr.draft = true;
+        await send("converted_to_draft", 65);
+        expect(repositoryFiles[0]?.path).toBe(currentPath);
+        expect(repositoryFiles[0]?.content).toContain("status: in-progress");
+        await index(head, "", true);
+      } else {
+        pr.draft = true;
+        await send("converted_to_draft", 3);
+        expect((await read()).delivery.uncertain).toBe(true);
+      }
+      pr.merged = true;
+      pr.merge_commit_sha = "b".repeat(40);
+      pr.merged_at = new Date(Date.parse(created) + 68000).toISOString();
+      await send("closed", 68);
+      expect(await readFile(file, "utf8")).toBe("local edit");
+      expect(repositoryFiles[0]!.content).toContain("status: done");
+      await index(head, "", true);
+      if (mode === "legacy receipt") {
+        await database.db
+          .delete(auditEvents)
+          .where(
+            and(
+              eq(auditEvents.workspaceId, workspaceId),
+              eq(auditEvents.action, "story.review_observed"),
+              sql`metadata->>'state'='merged'`,
+            ),
+          );
+        expect((await read()).delivery.uncertain).toBe(true);
+        const result = await app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/retry-review`,
+          payload: { path },
+        });
+        expect(result.statusCode, result.body).toBe(204);
+      }
+      const list = await app.inject({
+        headers,
+        url: `${base}/artifacts?type=story&storyWork=true`,
+      });
+      const detail = async () =>
+        (
+          await app.inject({
+            headers,
+            url: `${base}/artifact?path=${currentPath}`,
+          })
+        ).json().delivery;
+      expect
+        .soft(
+          list
+            .json()
+            .artifacts.find((s: { path: string }) => s.path === currentPath)
+            .delivery.uncertain,
+        )
+        .toBeUndefined();
+      expect.soft((await detail()).uncertain).toBeUndefined();
+      if (mode === "renamed")
+        expect((await read()).delivery.status).toBe("in-review");
+      const reopen = await app.inject({
+        method: "POST",
+        headers,
+        url: `${base}/stories/delivery`,
+        payload: { path: currentPath, baseRevision: head, action: "reopen" },
+      });
+      expect(reopen.statusCode, reopen.body).toBe(200);
+      await index(head, "", true);
+      expect((await detail()).status).toBe("in-progress");
+    },
+    60000,
+  );
 
   async function notifyReview(
     connectionId: string,

@@ -181,7 +181,8 @@ import {
   workspaceImports,
   workspaces,
   storyScopeProperties,
-  activeImplementationLink,
+  activeStoryObservation,
+  storyObservationKey,
   workspaceAvailable,
 } from "@werkli/database";
 import {
@@ -6263,34 +6264,22 @@ async function recordExternalDelivery(
     story.id && story.properties.delivery === undefined ? [story.id] : [],
   );
   const ongoing = new Map<string, "in-progress" | "in-review">();
-  const activeObservation = sql`${activeImplementationLink()} and exists (
-    select from repository_connections r where r.workspace_id=${data.workspaceId}
-      and r.id::text=audit_events.metadata->>'repositoryId' and r.deleted_at is null
-      and r.source_generation::text=audit_events.metadata->>'sourceGeneration')
-    and (metadata ? 'linkId' or not exists (
-      select from audit_events removal where removal.workspace_id=audit_events.workspace_id
-        and removal.action='story.implementation_pr_unlinked' and removal.id>audit_events.id
-        and removal.target_id=audit_events.metadata->>'repositoryId'
-        and removal.metadata->>'sourceGeneration'=audit_events.metadata->>'sourceGeneration'
-        and removal.metadata->>'pullRequestUrl'=audit_events.metadata->>'pullRequestUrl'
-        and removal.metadata->>'storyArtifactId'=audit_events.target_id))`;
+  const activeObservation = activeStoryObservation();
   if (legacy.length) {
     const active = await tx.execute<{ story: string }>(sql`
       select distinct s.stable_id as story from indexed_context_artifacts s
       join interactive_threads t on t.workspace_id=${data.workspaceId}
-        and (t.story_path=s.path or (t.story_path is null and t.story_artifact_id=s.stable_id))
-        and (t.story_artifact_id is null or t.story_artifact_id=s.stable_id)
+        and (t.story_artifact_id=s.stable_id or (t.story_artifact_id is null and t.story_path=s.path))
       where s.run_id=${previous!.id} and s.type='story' and s.authoritative
         and not (s.properties ? 'delivery')
         and t.status='active' and not t.review_handoff and coalesce(t.client_request_id,'') not like 'coding:%'
         and (t.story_revision is null or exists(
           select from context_index_runs r join indexed_context_artifacts a on a.run_id=r.id
           where r.connection_id=${data.connectionId} and r.revision=t.story_revision and r.status='completed'
-            and a.path=s.path and a.stable_id=s.stable_id and a.markdown=s.markdown
+            and a.path=coalesce(t.story_path,s.path) and a.stable_id=s.stable_id and a.markdown=s.markdown
             and ${storyScopeProperties(sql`a.properties`)} = ${storyScopeProperties(sql`s.properties`)}))`);
     for (const row of active.rows) ongoing.set(row.story, "in-progress");
-    const requestKey = sql`case when action<>'story.delivery' then jsonb_build_array(
-      metadata->'repositoryId',metadata->'sourceGeneration',metadata->'pullRequestUrl',metadata->'linkId') end`;
+    const requestKey = storyObservationKey();
     const observations = await tx.execute<{
       story: string;
       metadata: Record<string, unknown>;

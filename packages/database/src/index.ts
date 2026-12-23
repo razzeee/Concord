@@ -11,6 +11,26 @@ export function activeImplementationLink(before?: number) {
       ${before === undefined ? sql`` : sql`and removal.id<${before}`}))`;
 }
 
+export function storyObservationKey() {
+  return sql`case when audit_events.action in ('story.review_observed','story.merge_observed') then jsonb_build_array(
+    metadata->'repositoryId',metadata->'sourceGeneration',metadata->'pullRequestUrl',metadata->'linkId') end`;
+}
+
+export function activeStoryObservation() {
+  return sql`(audit_events.action not in ('story.review_observed','story.merge_observed') or (
+    ${activeImplementationLink()} and exists (
+      select from repository_connections r where r.workspace_id=audit_events.workspace_id
+        and r.id::text=audit_events.metadata->>'repositoryId' and r.deleted_at is null
+        and r.source_generation::text=audit_events.metadata->>'sourceGeneration')
+    and (metadata ? 'linkId' or not exists (
+      select from audit_events removal where removal.workspace_id=audit_events.workspace_id
+        and removal.action='story.implementation_pr_unlinked' and removal.id>audit_events.id
+        and removal.target_id=audit_events.metadata->>'repositoryId'
+        and removal.metadata->>'sourceGeneration'=audit_events.metadata->>'sourceGeneration'
+        and removal.metadata->>'pullRequestUrl'=audit_events.metadata->>'pullRequestUrl'
+        and removal.metadata->>'storyArtifactId'=audit_events.target_id))))`;
+}
+
 export function storyScopeProperties(properties: SQLWrapper) {
   return sql`((jsonb_build_object('werkli_version', 1, 'relationships', '[]'::jsonb) || ${properties}) - array['delivery','status','owners'])`;
 }
