@@ -173,6 +173,7 @@ import {
   StoryOrderSelect,
   storyTitle,
 } from "@/story-order";
+import { StoryBoard, deliveryLabels } from "@/components/story-board";
 import { StoryList, StoryRow } from "@/components/story-list";
 import {
   Tooltip,
@@ -4589,13 +4590,6 @@ const mergeOutcomes = {
   unverified: "Werkli could not verify completion for this Story revision.",
   "requires-review": "The delivery update needs review.",
   "write-failed": "Werkli could not confirm the delivery update.",
-};
-
-const deliveryLabels = {
-  "not-started": "Not started",
-  "in-progress": "In progress",
-  "in-review": "In review",
-  done: "Done",
 };
 
 function canManageDelivery(workspace: ReturnType<typeof useWorkspace>["data"]) {
@@ -11475,6 +11469,26 @@ function ProductStories({
     (repo) => repo.kind === "context" && repo.revision,
   );
   const filters = productSearch(productModuleRoute.useSearch());
+  const client = useQueryClient();
+  const preference = werkli.useGetApiWorkspacesWorkspaceIdStoriesView(
+    workspaceId,
+    { query: { retry: false } },
+  );
+  const saveView = werkli.usePutApiWorkspacesWorkspaceIdStoriesView({
+    mutation: {
+      onSuccess: (value, { workspaceId }) => {
+        client.setQueryData(
+          werkli.getGetApiWorkspacesWorkspaceIdStoriesViewQueryKey(workspaceId),
+          value,
+        );
+      },
+    },
+  });
+  const layout = preference.data?.view ?? "list";
+  const board = layout === "board";
+  const [managing, setManaging] = useState<
+    ArtifactCollection["artifacts"][number] | null
+  >(null);
   const [searchInput, setSearchInput] = useState(filters.q ?? "");
   const tab = filters.tab ?? "stories";
   const [threadSeed, setThreadSeed] = useState<{
@@ -11695,8 +11709,17 @@ function ProductStories({
       .map((draft) => [draft.path, draft]),
   );
   let doneCount = 0;
+  let boardDoneCount = 0;
   const visibleStories = storyList.filter((story) => {
     const delivery = story.delivery;
+    if (
+      board &&
+      (!story.authoritative ||
+        !story.id ||
+        !delivery ||
+        ["archived", "deprecated", "superseded"].includes(story.status ?? ""))
+    )
+      return false;
     if (!delivery) return !filteringDelivery;
     const finishing = delivery.status === "done" && completed.has(story.path);
     if (!finishing && filters.delivery && delivery.status !== filters.delivery)
@@ -11708,6 +11731,7 @@ function ProductStories({
         filters.assignee === "me" ? currentUserHandle : filters.assignee;
       if (!handle || !delivery.assignees.includes(handle)) return false;
     }
+    if (delivery.status === "done") boardDoneCount++;
     if (
       delivery.status !== "done" ||
       delivery.uncertain ||
@@ -11743,7 +11767,9 @@ function ProductStories({
             }),
         };
       }),
-      ...visibleDrafts.filter((draft) => !publishedPaths.has(draft.path)),
+      ...visibleDrafts.filter(
+        (draft) => !board && !publishedPaths.has(draft.path),
+      ),
     ],
     order,
   );
@@ -11753,10 +11779,11 @@ function ProductStories({
   const bulk = useBulkStoryEdit({
     workspaceId,
     publicationMode: workspace?.contextPublicationMode,
-    enabled: canEdit && !workspace?.archivedAt,
+    enabled: !board && canEdit && !workspace?.archivedAt,
     scope: JSON.stringify([
       tab,
       storyFilters(filters),
+      board,
       filters.showDelivered,
       filters.delivery,
       filters.assignee,
@@ -11826,8 +11853,172 @@ function ProductStories({
       )
     );
   }
+  function storyMetadata(story: ArtifactCollection["artifacts"][number]) {
+    const { delivery, activeThread, openPr } = story;
+    const changes = byPath.get(story.path) ?? [];
+    const pending = pendingEdits.get(story.path);
+    const latest = changes.find(isSharedStoryEdit);
+    const parents = story.relationships.filter((r) => r.type === "part-of");
+    return (
+      <>
+        {" "}
+        {delivery?.status === "done" &&
+          !activeThread &&
+          !openPr &&
+          (story.mergedPr || story.mergedThread) && (
+            <span className="text-xs text-muted-foreground">
+              {story.mergedPr
+                ? `Merged PR #${story.mergedPr}`
+                : `Merged in thread #${story.mergedThread}`}
+            </span>
+          )}
+        {delivery && delivery.assignees.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+            Assignees
+            {delivery.assignees.map((handle) => {
+              const member = membersByHandle.get(handle);
+              const name = member?.name ?? handle;
+              return (
+                <Tooltip key={handle}>
+                  <TooltipTrigger
+                    aria-label={`Assignee: ${name}`}
+                    render={<span tabIndex={0} />}
+                  >
+                    <Avatar className="size-6">
+                      <WorkspaceAvatarImage
+                        workspaceId={workspaceId}
+                        identity={member?.id}
+                      />
+                      <AvatarFallback>
+                        {name.replace(/^@/, "").slice(0, 1).toUpperCase()}
+                      </AvatarFallback>
+                    </Avatar>
+                  </TooltipTrigger>
+                  <TooltipContent>{name}</TooltipContent>
+                </Tooltip>
+              );
+            })}
+          </div>
+        )}
+        {pending && (
+          <Link
+            to="/$workspaceSlug/drafts/$draftNumber"
+            params={{
+              workspaceSlug,
+              draftNumber: String(pending.number),
+            }}
+            search={filters}
+            className="text-xs text-primary hover:underline"
+          >
+            Pending edits
+          </Link>
+        )}
+        {changes.map((draft) => (
+          <div key={draft.id} className="flex items-center gap-2">
+            {!board && draft !== latest && bulk.checkbox(draft.id)}
+            <Link
+              to="/$workspaceSlug/drafts/$draftNumber"
+              params={{
+                workspaceSlug,
+                draftNumber: String(draft.number),
+              }}
+              search={filters}
+              className="text-xs text-primary hover:underline"
+            >
+              {draft.status === "draft"
+                ? "Unpublished changes"
+                : draftGuidance(draft)}
+              {draft.savedBy && ` by ${draft.savedBy}`}
+            </Link>
+            {mergeLink(draft)}
+          </div>
+        ))}
+        {delivery?.uncertain && (
+          <span className="text-xs font-medium">Check delivery status</span>
+        )}
+        {delivery?.pending && (
+          <span className="text-xs font-medium">Pending delivery review</span>
+        )}
+        {story.scopeChanged && (
+          <span className="text-xs font-medium">Specification changed</span>
+        )}
+        {parents.map((parent, index) => (
+          <span
+            key={index}
+            className="text-xs text-muted-foreground [overflow-wrap:anywhere]"
+          >
+            {options.find(
+              (item) =>
+                item.id === parent.target || item.path === parent.targetPath,
+            )?.title ?? parent.target}
+          </span>
+        ))}
+        {story.errors.length > 0 ? (
+          <Alert variant="destructive">
+            <AlertDescription className="text-xs">
+              {story.errors.map((e) => e.message).join(" ")}
+            </AlertDescription>
+          </Alert>
+        ) : null}
+        {activeThread || openPr ? (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {activeThread ? (
+              <Link
+                to="/$workspaceSlug/workbench/$threadNumber"
+                params={{
+                  workspaceSlug,
+                  threadNumber: String(activeThread),
+                }}
+                state={{ storyFilters: filters }}
+                className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-2xs text-primary no-underline hover:border-primary/50"
+              >
+                <TerminalSquareIcon className="size-3" />
+                Thread #{activeThread}
+              </Link>
+            ) : null}
+            {openPr ? (
+              <>
+                {hasDeliveryCapability ? (
+                  <Link
+                    to="/$workspaceSlug/delivery"
+                    params={{ workspaceSlug }}
+                    search={deliveryPullRequestSearch(openPr)}
+                    state={{ storyFilters: filters }}
+                    className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-2xs text-primary no-underline hover:border-primary/50"
+                  >
+                    <GitPullRequestIcon className="size-3" />
+                    PR #{openPr.number}
+                  </Link>
+                ) : (
+                  <a
+                    href={browserForgeUrl(openPr.url)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-2xs text-primary no-underline hover:border-primary/50"
+                  >
+                    <GitPullRequestIcon className="size-3" />
+                    PR #{openPr.number}
+                  </a>
+                )}
+                {hasDeliveryCapability ? (
+                  <a
+                    href={browserForgeUrl(openPr.url)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-2xs text-muted-foreground hover:text-foreground hover:underline"
+                  >
+                    {openInForgeLabel(openPr.provider)}
+                  </a>
+                ) : null}
+              </>
+            ) : null}
+          </div>
+        ) : null}
+      </>
+    );
+  }
   return (
-    <div className="flex max-w-6xl flex-col gap-5">
+    <div className="flex min-w-0 max-w-6xl flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className={pageTitle}>Stories</h1>
         {canEdit && (
@@ -11891,7 +12082,7 @@ function ProductStories({
         >
           <TabsList variant="line" aria-label="Story views">
             <TabsTrigger value="stories">
-              Stories list
+              {board ? "Story board" : "Stories list"}
               <Badge variant="secondary">{rows.length}</Badge>
             </TabsTrigger>
             {canEdit && <TabsTrigger value="reviews">In review</TabsTrigger>}
@@ -11954,6 +12145,39 @@ function ProductStories({
         />
       ) : (
         <div className="flex flex-col gap-3">
+          <div className="flex gap-1" role="group" aria-label="Story layout">
+            {(["list", "board"] as const).map((view) => (
+              <Button
+                key={view}
+                size="sm"
+                variant={layout === view ? "secondary" : "ghost"}
+                aria-pressed={layout === view}
+                disabled={
+                  saveView.isPending || preference.isPending || bulk.selecting
+                }
+                onClick={() => {
+                  if (view !== layout)
+                    saveView.mutate({ workspaceId, data: { view } });
+                }}
+              >
+                {view === "board" ? "Board" : "List"}
+              </Button>
+            ))}
+          </div>
+          {saveView.error && (
+            <ErrorAlert
+              title="Could not save Story view"
+              message={saveView.error.message}
+              onRetry={() => saveView.mutate(saveView.variables)}
+            />
+          )}
+          {preference.error && (
+            <ErrorAlert
+              title="Could not load Story view"
+              message={preference.error.message}
+              onRetry={() => void preference.refetch()}
+            />
+          )}
           <form
             className="flex flex-wrap items-center gap-2"
             onSubmit={(event) => {
@@ -12070,7 +12294,8 @@ function ProductStories({
               />
             ) : null}
 
-            {filters.delivery === undefined &&
+            {!board &&
+            filters.delivery === undefined &&
             (doneCount > 0 || filters.showDelivered) ? (
               <Button
                 type="button"
@@ -12105,7 +12330,7 @@ function ProductStories({
             ) : null}
             <div className="flex flex-wrap items-center justify-between gap-2 max-sm:basis-full sm:ms-auto">
               {sortControl}
-              {!bulk.selecting && bulk.toolbar}
+              {!board && !bulk.selecting && bulk.toolbar}
             </div>
           </form>
           {bulk.selecting && bulk.toolbar}
@@ -12151,7 +12376,151 @@ function ProductStories({
               onRetry={() => void stories.refetch()}
             />
           ) : null}
-          {rows.length > 0 ? (
+          {managing && (
+            <Dialog
+              open
+              onOpenChange={(open) => {
+                if (!open) setManaging(null);
+              }}
+            >
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Manage delivery</DialogTitle>
+                  <DialogDescription className="wrap-anywhere">
+                    {managing.title}
+                  </DialogDescription>
+                </DialogHeader>
+                <ListDeliveryEditor
+                  workspaceId={workspaceId}
+                  path={managing.path}
+                  refresh={() => {
+                    void stories.refetch();
+                    if (matchingPaths.size) void matchingStories.refetch();
+                  }}
+                />
+              </DialogContent>
+            </Dialog>
+          )}
+          {board && stories.data ? (
+            <StoryBoard
+              stories={visibleStories}
+              filter={filters.delivery}
+              doneCount={boardDoneCount}
+              expanded={Boolean(
+                filters.showDelivered || filters.delivery === "done",
+              )}
+              toggleDone={
+                filters.delivery
+                  ? undefined
+                  : () =>
+                      updateFilter({
+                        showDelivered: filters.showDelivered ? undefined : true,
+                      })
+              }
+              positionKey={JSON.stringify([
+                workspaceId,
+                session.data?.user.id,
+                filters,
+              ])}
+              renderCard={(story) => {
+                const title = storyTitle(story);
+                return (
+                  <li
+                    key={story.path}
+                    className="grid min-w-0 gap-2 rounded-lg border bg-card p-3 text-card-foreground [overflow-wrap:anywhere] focus-within:border-primary"
+                  >
+                    <div className="flex items-start justify-between gap-1">
+                      <h3 className="text-sm font-semibold">
+                        <Link
+                          to="/$workspaceSlug/artifacts/$"
+                          params={{ workspaceSlug, _splat: story.path }}
+                          search={artifactNavigationSearch(undefined, {
+                            ...filters,
+                            product: true,
+                          })}
+                          className="hover:text-primary"
+                        >
+                          {title}
+                        </Link>
+                      </h3>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          render={
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label={`Actions for ${title}`}
+                            />
+                          }
+                        >
+                          <MoreHorizontalIcon />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-max">
+                          <DropdownMenuGroup>
+                            <DropdownMenuItem
+                              render={
+                                <Link
+                                  to="/$workspaceSlug/artifacts/$"
+                                  params={{ workspaceSlug, _splat: story.path }}
+                                  search={artifactNavigationSearch(undefined, {
+                                    ...filters,
+                                    product: true,
+                                  })}
+                                />
+                              }
+                            >
+                              Open story
+                            </DropdownMenuItem>
+                            {canManageDelivery(workspace) && (
+                              <DropdownMenuItem
+                                onSelect={() => setManaging(story)}
+                              >
+                                Manage delivery
+                              </DropdownMenuItem>
+                            )}
+                            {story.activeThread ? (
+                              <DropdownMenuItem
+                                render={
+                                  <Link
+                                    to="/$workspaceSlug/workbench/$threadNumber"
+                                    params={{
+                                      workspaceSlug,
+                                      threadNumber: String(story.activeThread),
+                                    }}
+                                    state={{ storyFilters: filters }}
+                                  />
+                                }
+                              >
+                                Resume thread
+                              </DropdownMenuItem>
+                            ) : (
+                              canStartCoding && (
+                                <DropdownMenuItem
+                                  onSelect={() => submitStartCoding(story)}
+                                >
+                                  Start coding
+                                </DropdownMenuItem>
+                              )
+                            )}
+                          </DropdownMenuGroup>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </div>
+                    <Badge variant="outline" className="capitalize">
+                      <span className="sr-only">Artifact status: </span>
+                      {story.status}
+                    </Badge>
+                    {storyMetadata(story)}
+                    {!story.delivery?.assignees.length && (
+                      <span className="text-xs text-muted-foreground">
+                        Unassigned
+                      </span>
+                    )}
+                  </li>
+                );
+              }}
+            />
+          ) : rows.length > 0 ? (
             <StoryList dateLabel={dateLabel}>
               {rows.map((story) => {
                 if ("artifact" in story) {
@@ -12204,9 +12573,7 @@ function ProductStories({
                   );
                 }
                 const index = threadIndex.get(story.path)!;
-                const { delivery, activeThread, openPr } = story;
-                const changes = byPath.get(story.path) ?? [];
-                const pending = pendingEdits.get(story.path);
+                const { delivery, activeThread } = story;
                 const { latest } = story;
                 const selectionKey =
                   bulk.unpublished && latest ? latest.id : story.path;
@@ -12222,10 +12589,6 @@ function ProductStories({
                     .map((p) => p[0])
                     .join("")
                     .toUpperCase() || "?";
-                const parents = story.relationships.filter(
-                  (r) => r.type === "part-of",
-                );
-
                 return (
                   <StoryRow
                     key={story.path}
@@ -12369,169 +12732,7 @@ function ProductStories({
                       ) : null
                     }
                   >
-                    {delivery?.status === "done" &&
-                      !activeThread &&
-                      !openPr &&
-                      (story.mergedPr || story.mergedThread) && (
-                        <span className="text-xs text-muted-foreground">
-                          {story.mergedPr
-                            ? `Merged PR #${story.mergedPr}`
-                            : `Merged in thread #${story.mergedThread}`}
-                        </span>
-                      )}
-                    {delivery && delivery.assignees.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
-                        Assignees
-                        {delivery.assignees.map((handle) => {
-                          const member = membersByHandle.get(handle);
-                          const name = member?.name ?? handle;
-                          return (
-                            <Tooltip key={handle}>
-                              <TooltipTrigger
-                                aria-label={`Assignee: ${name}`}
-                                render={<span tabIndex={0} />}
-                              >
-                                <Avatar className="size-6">
-                                  <WorkspaceAvatarImage
-                                    workspaceId={workspaceId}
-                                    identity={member?.id}
-                                  />
-                                  <AvatarFallback>
-                                    {name
-                                      .replace(/^@/, "")
-                                      .slice(0, 1)
-                                      .toUpperCase()}
-                                  </AvatarFallback>
-                                </Avatar>
-                              </TooltipTrigger>
-                              <TooltipContent>{name}</TooltipContent>
-                            </Tooltip>
-                          );
-                        })}
-                      </div>
-                    )}
-                    {pending && (
-                      <Link
-                        to="/$workspaceSlug/drafts/$draftNumber"
-                        params={{
-                          workspaceSlug,
-                          draftNumber: String(pending.number),
-                        }}
-                        search={filters}
-                        className="text-xs text-primary hover:underline"
-                      >
-                        Pending edits
-                      </Link>
-                    )}
-                    {changes.map((draft) => (
-                      <div key={draft.id} className="flex items-center gap-2">
-                        {draft !== latest && bulk.checkbox(draft.id)}
-                        <Link
-                          to="/$workspaceSlug/drafts/$draftNumber"
-                          params={{
-                            workspaceSlug,
-                            draftNumber: String(draft.number),
-                          }}
-                          search={filters}
-                          className="text-xs text-primary hover:underline"
-                        >
-                          {draft.status === "draft"
-                            ? "Unpublished changes"
-                            : draftGuidance(draft)}
-                          {draft.savedBy && ` by ${draft.savedBy}`}
-                        </Link>
-                        {mergeLink(draft)}
-                      </div>
-                    ))}
-                    {delivery?.uncertain && (
-                      <span className="text-xs font-medium">
-                        Check delivery status
-                      </span>
-                    )}
-                    {delivery?.pending && (
-                      <span className="text-xs font-medium">
-                        Pending delivery review
-                      </span>
-                    )}
-                    {story.scopeChanged && (
-                      <span className="text-xs font-medium">
-                        Specification changed
-                      </span>
-                    )}
-                    {parents.map((parent, index) => (
-                      <span
-                        key={index}
-                        className="text-xs text-muted-foreground [overflow-wrap:anywhere]"
-                      >
-                        {options.find(
-                          (item) =>
-                            item.id === parent.target ||
-                            item.path === parent.targetPath,
-                        )?.title ?? parent.target}
-                      </span>
-                    ))}
-                    {story.errors.length > 0 ? (
-                      <Alert variant="destructive">
-                        <AlertDescription className="text-xs">
-                          {story.errors.map((e) => e.message).join(" ")}
-                        </AlertDescription>
-                      </Alert>
-                    ) : null}
-
-                    {activeThread || openPr ? (
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        {activeThread ? (
-                          <Link
-                            to="/$workspaceSlug/workbench/$threadNumber"
-                            params={{
-                              workspaceSlug,
-                              threadNumber: String(activeThread),
-                            }}
-                            state={{ storyFilters: filters }}
-                            className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-2xs text-primary no-underline hover:border-primary/50"
-                          >
-                            <TerminalSquareIcon className="size-3" />
-                            Thread #{activeThread}
-                          </Link>
-                        ) : null}
-                        {openPr ? (
-                          <>
-                            {hasDeliveryCapability ? (
-                              <Link
-                                to="/$workspaceSlug/delivery"
-                                params={{ workspaceSlug }}
-                                search={deliveryPullRequestSearch(openPr)}
-                                state={{ storyFilters: filters }}
-                                className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-2xs text-primary no-underline hover:border-primary/50"
-                              >
-                                <GitPullRequestIcon className="size-3" />
-                                PR #{openPr.number}
-                              </Link>
-                            ) : (
-                              <a
-                                href={browserForgeUrl(openPr.url)}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-2xs text-primary no-underline hover:border-primary/50"
-                              >
-                                <GitPullRequestIcon className="size-3" />
-                                PR #{openPr.number}
-                              </a>
-                            )}
-                            {hasDeliveryCapability ? (
-                              <a
-                                href={browserForgeUrl(openPr.url)}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="text-2xs text-muted-foreground hover:text-foreground hover:underline"
-                              >
-                                {openInForgeLabel(openPr.provider)}
-                              </a>
-                            ) : null}
-                          </>
-                        ) : null}
-                      </div>
-                    ) : null}
+                    {storyMetadata(story)}
                   </StoryRow>
                 );
               })}
@@ -12569,7 +12770,7 @@ function ProductStories({
               ) : null}
             </Empty>
           ) : null}
-          {abandonedDrafts.length > 0 ? (
+          {!board && abandonedDrafts.length > 0 ? (
             <details className="group/discarded rounded-xl bg-card p-4 text-sm">
               <summary className="flex cursor-pointer list-none items-center gap-2 rounded-sm font-semibold text-foreground hover:text-primary [&::-webkit-details-marker]:hidden">
                 <ChevronRightIcon

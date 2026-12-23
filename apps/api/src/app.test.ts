@@ -14387,6 +14387,46 @@ Merged in 2024. Tracker: completed.
     };
   }
 
+  test("Story view belongs to one member in one workspace", async () => {
+    const cookie = await signIn();
+    const viewer = await signIn("viewer@example.com");
+    const [member] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.email, "viewer@example.com"));
+    const create = async (slug: string) => {
+      const created = await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: { name: slug, slug, capabilities: ["core", "product"] },
+      });
+      return created.json<{ id: string }>().id;
+    };
+    const first = await create("atlas");
+    const second = await create("ledger");
+    const view = (workspaceId: string, session: string, value?: string) =>
+      app.inject({
+        method: value ? "PUT" : "GET",
+        url: `/api/workspaces/${workspaceId}/stories/view`,
+        headers: { cookie: session, origin },
+        ...(value && { payload: { view: value } }),
+      });
+    expect((await view(first, cookie)).json()).toEqual({ view: "list" });
+    expect((await view(first, viewer, "board")).statusCode).toBe(404);
+    await database.db
+      .insert(workspaceMemberships)
+      .values({ workspaceId: first, userId: member!.id, roles: ["viewer"] });
+    expect((await view(first, viewer, "board")).statusCode).toBe(200);
+    expect((await view(first, cookie)).json()).toEqual({ view: "list" });
+    await view(first, cookie, "board");
+    expect((await view(first, cookie)).json()).toEqual({ view: "board" });
+    expect((await view(second, cookie)).json()).toEqual({ view: "list" });
+    await view(first, cookie, "list");
+    expect((await view(first, cookie)).json()).toEqual({ view: "list" });
+    expect((await view(first, viewer)).json()).toEqual({ view: "board" });
+  });
+
   test("one forge listing supplies delivery for 320 Stories before a manual update", async () => {
     const { workspaceId, headers, base, path, mock, read } =
       await linkedReviewFixture("github");

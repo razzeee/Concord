@@ -1987,6 +1987,8 @@ const artifactIndexMetadataSchema = z
     indexStatus: artifactIndexStatusSchema,
   })
   .strict();
+export const storyViewSchema = z.object({ view: z.enum(["list", "board"]) });
+
 export const storyDeliverySchema = z.object({
   status: z.enum(["not-started", "in-progress", "in-review", "done"]),
   assignees: z.array(z.string()).default([]),

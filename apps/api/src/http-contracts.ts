@@ -906,6 +906,8 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.artifactNeighborhoodSchema,
     object({ depth: optionalString, type: repeatedText }),
   ),
+  "GET /stories/view": read(c.storyViewSchema),
+  "PUT /stories/view": response(200, c.storyViewSchema, c.storyViewSchema),
   "POST /stories/delivery": response(
     200,
     c.bulkStoryResultSchema,

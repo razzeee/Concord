@@ -240,6 +240,7 @@ import {
   artifactDetailSchema,
   deliveryEventSchema,
   storyDeliverySchema,
+  storyViewSchema,
   type DeliveryDecision,
   type ContextDraftPreview,
   deliveryProposalSchema,
@@ -10770,6 +10771,44 @@ export async function createApp(options: AppOptions) {
         openCount: items.filter((item) => item.status === "open").length,
       };
     });
+
+    const storyViewPath = "/api/workspaces/:workspaceId/stories/view";
+    async function storyView(request: FastifyRequest, reply: FastifyReply) {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const { workspaceId } = request.params as { workspaceId: string };
+      const access = await authorizeWorkspace(
+        db,
+        user.id,
+        workspaceId,
+        "workspace.view",
+        { indexedRead: true },
+      );
+      if (!access.capabilities.includes("product"))
+        throw new HttpError(
+          403,
+          "product_disabled",
+          "Stories are unavailable.",
+        );
+      const member = sql`workspace_id = ${workspaceId} and user_id = ${user.id}`;
+      if (request.method === "GET") {
+        const result = await db.execute(
+          sql`select 1 from story_board_preferences where ${member}`,
+        );
+        return { view: result.rowCount ? "board" : "list" };
+      }
+      const preference = storyViewSchema.parse(request.body);
+      if (preference.view === "board")
+        await db.execute(sql`insert into story_board_preferences (workspace_id, user_id)
+          values (${workspaceId}, ${user.id}) on conflict do nothing`);
+      else
+        await db.execute(
+          sql`delete from story_board_preferences where ${member}`,
+        );
+      return preference;
+    }
+    app.get(storyViewPath, storyView);
+    app.put(storyViewPath, storyView);
 
     app.get(
       "/api/workspaces/:workspaceId/artifacts",
