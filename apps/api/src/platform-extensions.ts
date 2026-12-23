@@ -2,7 +2,7 @@ import {
   matchesReviewedChange,
   sameHandles,
   reviewReachedIndex,
-  reviewedChangeUntil,
+  placementFeedback,
   undoUntil,
 } from "./delivery-review.js";
 import { withReviewLease } from "./review-lease.js";
@@ -11,6 +11,7 @@ import {
   hasStoryPriority,
   priorityRows,
   unchangedPlacementScope,
+  originalDeliveryScope,
   maxContextArtifacts,
   type PriorityColumns,
 } from "./story-priority.js";
@@ -2390,6 +2391,12 @@ export function registerPlatformExtensionRoutes(
             outcome: "succeeded",
             metadata: {
               ...delivery.event,
+              sourceGeneration: repo.sourceGeneration,
+              storyPath: files[0]!.path,
+              scopeRevision: delivery.scopeRevision,
+              ...(delivery.event.cause === "assign" && {
+                assignedTeam: delivery.proposal.assignees,
+              }),
               ...(placement && { placement }),
               ...(delivery.threadId && { threadId: delivery.threadId }),
               ...(delivery.review && { review: delivery.review }),
@@ -6256,7 +6263,7 @@ export function registerPlatformExtensionRoutes(
           select a.metadata,a.actor_id,a.action from audit_events a
           left join story_placement_results r on r.connection_id=${repo.id} and r.story_id=${base.stableId}
             and r.indexed_revision=${baseRevision} and r.applied
-          where a.workspace_id=${ctx.workspaceId} and (
+          where a.workspace_id=${ctx.workspaceId} and ${originalDeliveryScope(run, sql`${base.stableId}`, sql`a.metadata`)} and (
             (a.target_id=${repo.id} and a.action='story.delivery_reviewed'
               and a.metadata#>>'{delivery,storyId}'=${base.stableId}
               and a.metadata->>'mergeRevision' is not null
@@ -6284,12 +6291,15 @@ export function registerPlatformExtensionRoutes(
         accepted = reviewed.placement;
         reversal = deliveryEventSchema.parse({
           ...last.metadata,
+          ...(merge?.action === "story.delivery" && { at: merge.metadata.at }),
           cause: reviewed.event.cause,
         });
       }
       if (
         !current ||
         !last ||
+        (last.metadata.sourceGeneration !== undefined &&
+          last.metadata.sourceGeneration !== repo.sourceGeneration) ||
         (!reversal && last.actorId !== ctx.user.id) ||
         last.metadata.revision !== baseRevision ||
         (revision !== baseRevision && revision !== run.revision)
@@ -6301,19 +6311,24 @@ export function registerPlatformExtensionRoutes(
         : undefined;
       if (placement && placement.version !== original?.acceptedVersion)
         throw conflict;
-      if (original) {
+      if (original || reversal.from !== reversal.to) {
+        const scopeRevision =
+          typeof last.metadata.scopeRevision === "string"
+            ? last.metadata.scopeRevision
+            : baseRevision;
         if (
           storyScopeChanged(base, story) ||
-          (baseRevision !== run.revision &&
+          (scopeRevision !== run.revision &&
             !(
               await db.execute<{ ok: boolean }>(
-                sql`select ${unchangedPlacementScope(run, sql`${base.stableId}`, sql`${baseRevision}`)} as ok`,
+                sql`select ${unchangedPlacementScope(run, sql`${base.stableId}`, sql`${scopeRevision}`)} as ok`,
               )
             ).rows[0]?.ok)
         )
           throw conflict;
-        placement = { version: original.acceptedVersion, ...original.restore };
       }
+      if (original)
+        placement = { version: original.acceptedVersion, ...original.restore };
       if (
         !manualDeliveryActionSchema.safeParse(reversal.cause).success ||
         !undoUntil(reversal.at) ||
@@ -6327,6 +6342,39 @@ export function registerPlatformExtensionRoutes(
         )
       )
         throw conflict;
+    }
+    if (
+      placement &&
+      action !== "undo" &&
+      current &&
+      current.status !== previous?.status
+    ) {
+      const latest = await latestContextRun(ctx.workspaceId);
+      if (latest?.connectionId === repo.id && latest.revision === revision) {
+        const columns = await priorityColumns(
+          ctx.workspaceId,
+          ctx.access,
+          latest,
+        );
+        const rows = (await priorityRows(db, repo.id, columns)).filter(
+          (row) => row.status === current.status,
+        );
+        const index = rows.findIndex((row) => row.id === base.stableId);
+        const card = rows[index];
+        if (card) {
+          const label = {
+            "not-started": "Not started",
+            "in-progress": "In progress",
+            "in-review": "In review",
+            done: "Done",
+          }[card.status];
+          throw new ExtensionHttpError(
+            409,
+            "move_conflict",
+            `${label}, position ${index + 1}. Last move by ${card.actor ?? "another member"}.`,
+          );
+        }
+      }
     }
     if (
       (action !== "undo" &&
@@ -6551,6 +6599,7 @@ export function registerPlatformExtensionRoutes(
       files: [{ path, content }],
       delivery: {
         storyId: base.stableId,
+        ...(before.status !== status && { scopeRevision: run.revision }),
         ...(placement && { placement }),
         actorId: ctx.user.id,
         proposal: {
@@ -9197,6 +9246,11 @@ export function registerPlatformExtensionRoutes(
       db
         .select({
           id: sql<string>`coalesce(${reviewStory}, ${auditEvents.targetId})`,
+          originalScope: originalDeliveryScope(
+            run,
+            sql`coalesce(${reviewStory},${auditEvents.targetId})`,
+            sql`${auditEvents.metadata}`,
+          ),
           indexedAfter: sql<boolean>`case when ${auditEvents.action}='story.delivery_reviewed' then ${reviewMergedAt(sql`${auditEvents.metadata}`, sql`${auditEvents.createdAt}`)} <= ${run.createdAt.toISOString()}::timestamptz end`,
           action: auditEvents.action,
           actorId: auditEvents.actorId,
@@ -9353,6 +9407,7 @@ export function registerPlatformExtensionRoutes(
       action,
       metadata,
       indexedAfter,
+      originalScope,
       actorId,
       legacyEvent,
       removed,
@@ -9365,7 +9420,7 @@ export function registerPlatformExtensionRoutes(
         const proposal = deliveryProposalSchema.safeParse(
           metadata.delivery,
         ).data;
-        if (proposal?.placement)
+        if (proposal?.placement && originalScope)
           reviewed.set(proposal.placement.acceptedVersion, proposal);
       }
       updateUncertain(uncertain, id, action, metadata);
@@ -9401,7 +9456,12 @@ export function registerPlatformExtensionRoutes(
         const placement = acceptedPlacementSchema.safeParse(
           metadata.placement,
         ).data;
-        if (placement && actorId && action === "story.delivery")
+        if (
+          placement &&
+          actorId &&
+          action === "story.delivery" &&
+          originalScope
+        )
           reviewed.set(placement.acceptedVersion, { actorId, event });
         const removed = ended.get(id) ?? new Set<string>();
         updateEndedAssignments(removed, action, event);
@@ -9434,34 +9494,19 @@ export function registerPlatformExtensionRoutes(
         const version = row.failed ?? row.version;
         const change = changes.get(row.story_id);
         const proposal = reviewed.get(version);
-        const revision = row.indexed_revision;
-        const until =
-          revision &&
-          userId &&
-          deliveryAction(access) &&
-          proposal?.actorId === userId &&
-          change?.revision === revision &&
-          (change.cause === "git"
-            ? reviewedChangeUntil(userId, revision, proposal, change)
-            : manualDeliveryActionSchema.safeParse(change.cause).success &&
-              change.scopeChanged === undefined &&
-              acceptedPlacementSchema.safeParse(change.placement).data
-                ?.acceptedVersion === version &&
-              undoUntil(change.at));
+        const reviewedPlacement = placementFeedback(
+          deliveryAction(access) ? userId : undefined,
+          row,
+          proposal,
+          change,
+        );
         return [
           row.story_id,
           {
             position: row.position,
             version: row.version,
             ...(row.failed && { failedPlacement: row.failed }),
-            ...(until && {
-              reviewedPlacement: {
-                version,
-                applied: !row.failed,
-                until,
-                revision,
-              },
-            }),
+            reviewedPlacement,
           },
         ] as const;
       }),

@@ -12,6 +12,7 @@ import type { GetApiWorkspacesWorkspaceIdArtifact200DeliveryReview } from './get
 import type { GetApiWorkspacesWorkspaceIdArtifact200IncomingRelationshipsItem } from './getApiWorkspacesWorkspaceIdArtifact200IncomingRelationshipsItem';
 import type { GetApiWorkspacesWorkspaceIdArtifact200IndexStatus } from './getApiWorkspacesWorkspaceIdArtifact200IndexStatus';
 import type { GetApiWorkspacesWorkspaceIdArtifact200OutgoingRelationshipsItem } from './getApiWorkspacesWorkspaceIdArtifact200OutgoingRelationshipsItem';
+import type { GetApiWorkspacesWorkspaceIdArtifact200ReviewedPlacement } from './getApiWorkspacesWorkspaceIdArtifact200ReviewedPlacement';
 import type { GetApiWorkspacesWorkspaceIdArtifact200SourceStatus } from './getApiWorkspacesWorkspaceIdArtifact200SourceStatus';
 
 export type GetApiWorkspacesWorkspaceIdArtifact200 = {
@@ -28,6 +29,7 @@ export type GetApiWorkspacesWorkspaceIdArtifact200 = {
   deliveryHistory?: GetApiWorkspacesWorkspaceIdArtifact200DeliveryHistoryItem[];
   /** @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z))$ */
   reviewedUndoUntil?: string;
+  reviewedPlacement?: GetApiWorkspacesWorkspaceIdArtifact200ReviewedPlacement;
   /** @pattern ^[0-9a-f]{40,64}$ */
   reviewedUndoRevision?: string;
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */

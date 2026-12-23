@@ -1,5 +1,6 @@
 import {
   matchesReviewedChange,
+  placementFeedback,
   reviewedChangeUntil,
 } from "./delivery-review.js";
 import { withReviewLease } from "./review-lease.js";
@@ -8,6 +9,7 @@ import {
   hasStoryPriority,
   priorityRows,
   unchangedPlacementScope,
+  originalDeliveryScope,
   maxContextArtifacts,
 } from "./story-priority.js";
 import { registerAccountPreferenceRoutes } from "./account-preferences.js";
@@ -253,6 +255,7 @@ import {
   artifactCollectionSchema,
   artifactDetailSchema,
   deliveryEventSchema,
+  acceptedPlacementSchema,
   storyDeliverySchema,
   storyViewSchema,
   reorderStorySchema,
@@ -11608,7 +11611,7 @@ export async function createApp(options: AppOptions) {
               context.run,
             )
           : undefined;
-      const priorityVersion =
+      const priority =
         delivery &&
         artifact.stableId &&
         context.run.current &&
@@ -11616,10 +11619,15 @@ export async function createApp(options: AppOptions) {
           ? (
               await db.execute<{
                 version: string;
-              }>(sql`select version from story_priorities
+                failed: string | null;
+                indexed_revision: string | null;
+              }>(sql`select version,case when not applied then requested_version end as failed,
+              case when indexed_revision is not null and ${unchangedPlacementScope(context.run, sql`p.story_id`, sql`r0.indexed_revision`)} then indexed_revision end as indexed_revision
+              from story_priorities p left join story_placement_results r0 using(connection_id,story_id)
             where connection_id=${context.run.connectionId} and story_id=${artifact.stableId}`)
-            ).rows[0]?.version
+            ).rows[0]
           : undefined;
+      const priorityVersion = priority?.version;
       const history =
         delivery && artifact.stableId && context.run.current
           ? await db
@@ -11627,6 +11635,11 @@ export async function createApp(options: AppOptions) {
                 action: auditEvents.action,
                 metadata: auditEvents.metadata,
                 actorId: auditEvents.actorId,
+                originalScope: originalDeliveryScope(
+                  context.run,
+                  sql`${artifact.stableId}`,
+                  sql`${auditEvents.metadata}`,
+                ),
                 indexedReview: sql<
                   string | null
                 >`case when ${auditEvents.action}='story.delivery_reviewed' then ${indexedReviewRevision(context.run.connectionId, sql`${auditEvents.metadata}`, sql`${auditEvents.createdAt}`)} end`,
@@ -11666,10 +11679,12 @@ export async function createApp(options: AppOptions) {
       const merged = new Map(
         history
           ?.filter((row) => row.action === "story.delivery_reviewed")
-          .map(({ metadata, indexedPlacement, indexedReview }) => [
-            indexedPlacement ?? indexedReview ?? metadata.mergeRevision,
-            metadata.delivery,
-          ]),
+          .map(
+            ({ metadata, indexedPlacement, indexedReview, originalScope }) => [
+              indexedPlacement ?? indexedReview ?? metadata.mergeRevision,
+              { delivery: metadata.delivery, originalScope },
+            ],
+          ),
       );
       const decision = history?.find(
         ({ action, metadata }) =>
@@ -11686,13 +11701,41 @@ export async function createApp(options: AppOptions) {
           ? lastChange.metadata.revision
           : undefined;
       const proposal = deliveryProposalSchema.safeParse(
-        merged.get(reviewedUndoRevision),
+        merged.get(reviewedUndoRevision)?.delivery,
       ).data;
+      const direct =
+        priority &&
+        history?.find(
+          (row) =>
+            row.originalScope &&
+            row.action === "story.delivery" &&
+            acceptedPlacementSchema.safeParse(row.metadata.placement).data
+              ?.acceptedVersion === (priority.failed ?? priority.version),
+        );
+      const originalScope = merged.get(reviewedUndoRevision)?.originalScope;
+      const reviewedPlacement =
+        priority && platformExtensions.deliveryAction(context.access)
+          ? placementFeedback(
+              user.id,
+              priority,
+              direct?.actorId
+                ? {
+                    actorId: direct.actorId,
+                    event: deliveryEventSchema.parse(direct.metadata),
+                  }
+                : originalScope &&
+                    proposal?.placement?.acceptedVersion ===
+                      (priority.failed ?? priority.version)
+                  ? proposal
+                  : undefined,
+              lastChange?.metadata,
+            )
+          : undefined;
       const reviewedUndoUntil =
         platformExtensions.deliveryAction(context.access) &&
+        originalScope &&
         reviewedUndoRevision &&
-        (!proposal?.placement ||
-          proposal.placement.acceptedVersion === priorityVersion) &&
+        (!proposal?.placement || reviewedPlacement?.applied) &&
         (reviewedUndoRevision === context.run.revision ||
           (proposal &&
             (
@@ -11727,7 +11770,7 @@ export async function createApp(options: AppOptions) {
             )
               return [];
           }
-          const review = merged.get(metadata.revision);
+          const review = merged.get(metadata.revision)?.delivery;
           if (!review || event.cause !== "git") return { event, actorId };
           const { event: proposed, actorId: proposer } =
             deliveryProposalSchema.parse(review);
@@ -11767,6 +11810,7 @@ export async function createApp(options: AppOptions) {
             .data?.assignees.filter((handle) => ended.has(handle.toLowerCase()))
         : undefined;
       return artifactDetailSchema.parse({
+        reviewedPlacement,
         reviewedUndoUntil,
         reviewedUndoRevision: reviewedUndoUntil
           ? reviewedUndoRevision

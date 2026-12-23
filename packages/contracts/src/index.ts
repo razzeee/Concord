@@ -2102,6 +2102,7 @@ export const acceptedPlacementSchema = boardPlacementSchema.extend({
   }),
 });
 export const deliveryProposalSchema = z.object({
+  scopeRevision: runnerCheckoutSchema.shape.revision.optional(),
   placement: acceptedPlacementSchema.optional(),
   storyId: z.string(),
   actorId: idSchema.optional(),
@@ -2127,6 +2128,7 @@ export const artifactDetailSchema = artifactIndexMetadataSchema
       .optional(),
     deliveryHistory: z.array(deliveryEventSchema).optional(),
     reviewedUndoUntil: z.string().datetime().optional(),
+    reviewedPlacement: storyPrioritySchema.shape.reviewedPlacement,
     reviewedUndoRevision: runnerCheckoutSchema.shape.revision.optional(),
     reviewedUndoPlacementVersion: idSchema.optional(),
     priorityVersion: idSchema.optional(),

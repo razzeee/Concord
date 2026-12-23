@@ -3,6 +3,7 @@ import {
   storyDeliverySchema,
   deliveryEventSchema,
   manualDeliveryActionSchema,
+  acceptedPlacementSchema,
 } from "@werkli/contracts";
 import { hasAssignee } from "@werkli/context";
 import type { z } from "zod";
@@ -69,4 +70,45 @@ export function undoUntil(at: unknown) {
   if (typeof at !== "string") return;
   const until = Date.parse(at) + 60_000;
   return until > Date.now() ? new Date(until).toISOString() : undefined;
+}
+
+export function placementFeedback(
+  userId: string | undefined,
+  result: {
+    version: string;
+    failed: string | null;
+    indexed_revision: string | null;
+  },
+  proposal:
+    | Pick<z.infer<typeof deliveryProposalSchema>, "actorId" | "event">
+    | undefined,
+  change: Record<string, unknown> | undefined,
+) {
+  const revision = result.indexed_revision;
+  const version = result.failed ?? result.version;
+  if (
+    !userId ||
+    !revision ||
+    proposal?.actorId !== userId ||
+    change?.revision !== revision ||
+    change.scopeChanged !== undefined ||
+    !(
+      manualDeliveryActionSchema.safeParse(proposal.event.cause).success ||
+      (result.failed && proposal.event.cause === "undo")
+    )
+  )
+    return;
+  if (
+    change.cause === "git"
+      ? !matchesReviewedChange(proposal.event, change)
+      : acceptedPlacementSchema.safeParse(change.placement).data
+          ?.acceptedVersion !== version
+  )
+    return;
+  const until = undoUntil(
+    "at" in proposal.event ? proposal.event.at : change.at,
+  );
+  return until
+    ? { version, revision, applied: !result.failed, until }
+    : undefined;
 }

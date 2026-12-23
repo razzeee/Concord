@@ -144,6 +144,7 @@ import {
 } from "@werkli/contracts";
 import {
   parseContextSnapshot,
+  hasAssignee,
   storyScopeChanged,
   validateContextDraft,
 } from "@werkli/context";
@@ -6228,6 +6229,7 @@ async function recordExternalDelivery(
   const stories = await tx
     .select({
       run: indexedContextArtifacts.runId,
+      storyRevision: indexedContextArtifacts.storyRevision,
       id: indexedContextArtifacts.stableId,
       path: indexedContextArtifacts.path,
       markdown: indexedContextArtifacts.markdown,
@@ -6422,14 +6424,23 @@ async function recordExternalDelivery(
       and(
         eq(auditEvents.workspaceId, data.workspaceId),
         eq(auditEvents.action, "story.delivery"),
-        inArray(sql`${auditEvents.metadata}->>'revision'`, [
-          data.revision,
-          ...departures.map(({ metadata }) => String(metadata.revision)),
-        ]),
+        or(
+          inArray(sql`${auditEvents.metadata}->>'revision'`, [
+            data.revision,
+            ...departures.map(({ metadata }) => String(metadata.revision)),
+          ]),
+          previous &&
+            sql`${auditEvents.metadata} ? 'storyPath'
+            and ${auditEvents.metadata}->>'sourceGeneration'=${String(sourceGeneration)}
+            and ${auditEvents.id} > (select max(i.id) from audit_events i
+              where i.workspace_id=${data.workspaceId} and i.action='context.indexed'
+              and i.target_id=${previous.id})`,
+        ),
         sql`${auditEvents.metadata}->>'connectionId' = ${data.connectionId}`,
         sql`${auditEvents.metadata}->>'cause' <> 'git'`,
       ),
-    );
+    )
+    .orderBy(desc(auditEvents.id));
   function read(value: unknown) {
     return storyDeliverySchema.safeParse(
       value === undefined ? { status: "not-started" } : value,
@@ -6439,14 +6450,33 @@ async function recordExternalDelivery(
   for (const story of stories) {
     if (story.run !== runId || !story.id) continue;
     const recorded = manual.filter((row) => row.id === story.id);
-    const published = recorded.some(
-      (row) => row.metadata.revision === data.revision,
-    );
+    const latest = recorded[0]?.metadata;
+    const skipped =
+      latest?.sourceGeneration === sourceGeneration &&
+      latest.storyPath === story.path &&
+      latest.revision !== data.revision &&
+      !latest.placement
+        ? latest
+        : undefined;
+    const published =
+      recorded.some((row) => row.metadata.revision === data.revision) ||
+      (!!skipped && skipped.revision === story.storyRevision);
 
     const old = prior.get(story.id);
     const before = read(old?.properties.delivery);
     const after = read(story.properties.delivery);
     if (!before || !after) continue;
+    if (skipped?.cause === "assign" && !published && !departures.length) {
+      const assigned = storyDeliverySchema.parse({
+        status: skipped.to,
+        assignees: skipped.assignedTeam,
+      });
+      if (
+        assigned.assignees.some((ref) => !hasAssignee(after.assignees, ref)) ||
+        after.assignees.some((ref) => !hasAssignee(assigned.assignees, ref))
+      )
+        before.assignees = assigned.assignees;
+    }
     const retained = retainedStatuses.get(story.id) ?? ongoing.get(story.id);
     if (retained) {
       before.status = retained;
@@ -6460,7 +6490,8 @@ async function recordExternalDelivery(
       (published
         ? recorded.some(
             ({ metadata }) =>
-              metadata.revision === data.revision &&
+              (metadata.revision === data.revision ||
+                metadata.revision === story.storyRevision) &&
               metadata.from === after.status &&
               metadata.to === after.status,
           )
@@ -6469,8 +6500,12 @@ async function recordExternalDelivery(
       materialized.push(sql`(${story.id},${after.status})`);
     const original = new Set(before.assignees.map((ref) => ref.toLowerCase()));
     for (const { metadata } of recorded)
-      for (const ref of deliveryEventSchema.parse(metadata).added)
-        original.add(ref.toLowerCase());
+      if (
+        metadata.revision === data.revision ||
+        departures.some((row) => row.metadata.revision === metadata.revision)
+      )
+        for (const ref of deliveryEventSchema.parse(metadata).added)
+          original.add(ref.toLowerCase());
     const current = new Set(after.assignees.map((ref) => ref.toLowerCase()));
     const added = after.assignees.filter(
       (ref) => !original.has(ref.toLowerCase()),

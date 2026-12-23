@@ -298,6 +298,7 @@ export * from './getApiWorkspacesWorkspaceIdArtifact200IncomingRelationshipsItem
 export * from './getApiWorkspacesWorkspaceIdArtifact200IndexStatus';
 export * from './getApiWorkspacesWorkspaceIdArtifact200OutgoingRelationshipsItem';
 export * from './getApiWorkspacesWorkspaceIdArtifact200OutgoingRelationshipsItemType';
+export * from './getApiWorkspacesWorkspaceIdArtifact200ReviewedPlacement';
 export * from './getApiWorkspacesWorkspaceIdArtifact200SourceStatus';
 export * from './getApiWorkspacesWorkspaceIdArtifactParams';
 export * from './getApiWorkspacesWorkspaceIdArtifacts200';

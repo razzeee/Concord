@@ -27,6 +27,14 @@ export function unchangedPlacementScope(
 }
 
 export const maxContextArtifacts = 500;
+export function originalDeliveryScope(
+  run: Parameters<typeof unchangedPlacementScope>[0],
+  story: SQL,
+  metadata: SQL,
+) {
+  const revision = sql`coalesce(${metadata}#>>'{delivery,scopeRevision}',${metadata}->>'scopeRevision')`;
+  return sql<boolean>`(${revision} is null or ${unchangedPlacementScope(run, story, revision)})`;
+}
 export type PriorityColumns = Map<
   string,
   z.infer<typeof storyDeliverySchema>["status"]
