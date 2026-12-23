@@ -15223,6 +15223,20 @@ Merged in 2024. Tracker: completed.
       await database.db
         .insert(workspaceMemberships)
         .values({ workspaceId, userId: other!.id, roles: ["viewer"] });
+      const readerLinks = async () => {
+        const result = await app.inject({ headers: viewer, url });
+        expect(result.statusCode, result.body).toBe(200);
+        return result.json();
+      };
+      expect(await readerLinks()).toEqual([]);
+      expect(
+        (
+          await app.inject({
+            headers: viewer,
+            url: url.replace("internal-0", "missing"),
+          })
+        ).statusCode,
+      ).toBe(404);
       expect((await update({}, viewer)).statusCode).toBe(403);
       expect((await update({ sourceGeneration: 2 })).statusCode).toBe(409);
       expect((await update({ baseRevision: "f".repeat(40) })).statusCode).toBe(
@@ -15246,6 +15260,9 @@ Merged in 2024. Tracker: completed.
       expect(await list()).toMatchObject([
         { connectionId: repo.id, links: [{ number: 3, linkId }] },
       ]);
+      expect(await readerLinks()).toMatchObject([
+        { connectionId: repo.id, links: [{ number: 3 }] },
+      ]);
       expect(writes()).toBe(1);
       await index(head, "", true);
       expect((await read()).delivery.status).toBe("in-review");
@@ -15259,9 +15276,15 @@ Merged in 2024. Tracker: completed.
       expect((await update({ unlink: linkId }, viewer)).statusCode).toBe(403);
       expect((await update({ unlink: linkId })).statusCode).toBe(200);
       expect(await list()).toMatchObject([{ links: [] }]);
+      expect(await readerLinks()).toEqual([]);
       pr.draft = false;
       await send(ready, 70);
       expect(writes()).toBe(2);
+      await database.db
+        .update(workspaces)
+        .set({ capabilities: ["core", "product"] })
+        .where(eq(workspaces.id, workspaceId));
+      expect((await app.inject({ headers: viewer, url })).statusCode).toBe(403);
       expect(
         mock.mock.calls.some(
           ([, init]) => init?.method && init.method !== "GET",

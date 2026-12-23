@@ -5446,11 +5446,9 @@ function ArtifactPage() {
     );
   const storyThreads = storyThreadsQuery.data ?? [];
   const showDelivery = workspace?.capabilities.includes("delivery");
-  const canLink = Boolean(
+  const canReadLinks = Boolean(
     showDelivery &&
-    workspace?.actions.includes("delivery.use") &&
-    workspace.actions.includes("engineering.use") &&
-    canManageDelivery(workspace) &&
+    workspace?.capabilities.includes("product") &&
     artifact?.type === "story" &&
     artifact.id &&
     !revision &&
@@ -5458,13 +5456,20 @@ function ArtifactPage() {
     detail.data?.indexStatus === "current" &&
     detail.data.sourceStatus === "current",
   );
+  const canLink =
+    canReadLinks &&
+    workspace?.actions.includes("delivery.use") &&
+    workspace.actions.includes("engineering.use") &&
+    canManageDelivery(workspace);
   const implementation =
     werkli.useGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdImplementationRequests(
       workspaceId,
       artifact?.id ?? "",
-      { query: { enabled: canLink, retry: false, refetchInterval: 15000 } },
+      {
+        query: { enabled: canReadLinks, retry: false, refetchInterval: 15000 },
+      },
     );
-  const sources = canLink ? (implementation.data ?? []) : [];
+  const sources = canReadLinks ? (implementation.data ?? []) : [];
   const storyLists = useStoryPullRequests(
     workspaceId,
     isStoryOrFeature && artifact
@@ -6303,7 +6308,22 @@ function ArtifactPage() {
                       </div>
                     ) : null}
 
-                    {sources.length > 0 && artifact.id && (
+                    {canReadLinks && implementation.isError && (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span role="status">
+                          Could not load implementation requests.
+                        </span>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={implementation.isFetching}
+                          onClick={() => void implementation.refetch()}
+                        >
+                          Retry loading requests
+                        </Button>
+                      </div>
+                    )}
+                    {canLink && sources.length > 0 && artifact.id && (
                       <ImplementationRequests
                         allowNew={!retiredStory(artifact.status)}
                         key={`${artifact.id}:${detail.data.indexedRevision}:${sources.map((repo) => `${repo.connectionId}:${repo.sourceGeneration}`).join(",")}`}

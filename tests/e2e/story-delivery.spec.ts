@@ -59,6 +59,16 @@ async function trackWork(
   const path = "context/product/stories/refunds.md";
   const url = `/atlas/artifacts/${path}`;
   const reader = await browser.newPage({ viewport: page.viewportSize() });
+  let discoveryUnavailable = collaborate === "link";
+  if (collaborate === "link") {
+    test.setTimeout(80000);
+    await reader.emulateMedia({
+      colorScheme: await page.evaluate(() =>
+        matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
+      ),
+      reducedMotion: "reduce",
+    });
+  }
   let revision = "a".repeat(40);
   let teamRevision = revision;
   let delivery = { status: "not-started", assignees: ["@ada@team.example"] };
@@ -83,8 +93,8 @@ async function trackWork(
         const request = route.request();
         const endpoint = new URL(request.url()).pathname;
         if (endpoint === `${base}/stories/refunds/implementation-requests`) {
-          expect(editor).toBe(true);
           if (request.method() === "POST") {
+            expect(editor).toBe(true);
             if (request.postDataJSON().number === 40)
               return route.fulfill({
                 status: 409,
@@ -121,15 +131,23 @@ async function trackWork(
               json: { linkId, deliveryPending: uncertain },
             });
           }
+          if (editor && discoveryUnavailable)
+            return route.fulfill({
+              status: 503,
+              json: { error: { code: "unavailable", message: "Try again." } },
+            });
           return route.fulfill({
-            json: [
-              {
-                connectionId: workspaceId,
-                sourceGeneration: 1,
-                fullName: "atlas/storefront",
-                links: linked ? [{ linkId, number: 42 }] : [],
-              },
-            ],
+            json:
+              !editor && !linked
+                ? []
+                : [
+                    {
+                      connectionId: workspaceId,
+                      sourceGeneration: 1,
+                      fullName: "atlas/storefront",
+                      links: linked ? [{ linkId, number: 42 }] : [],
+                    },
+                  ],
           });
         }
         if (editor && request.method() === "GET") reads.push(endpoint);
@@ -307,7 +325,7 @@ async function trackWork(
               roles: [
                 collaborate === "owner"
                   ? "product_owner"
-                  : editor || collaborate
+                  : editor || (collaborate && collaborate !== "link")
                     ? "engineer"
                     : "viewer",
               ],
@@ -381,7 +399,31 @@ async function trackWork(
             attempts: [],
           },
           [`${base}/analysis-sessions`]: { sessions: [] },
-          [`${base}/pull-requests`]: { pullRequests: [] },
+          [`${base}/pull-requests`]: {
+            connectionId: workspaceId,
+            sourceGeneration: 1,
+            provider: "github",
+            repositoryFullName: "atlas/storefront",
+            pullRequests:
+              linked &&
+              new URL(request.url()).searchParams.get("connectionId") ===
+                workspaceId
+                ? [
+                    {
+                      number: 42,
+                      url: "https://github.com/atlas/storefront/pull/42",
+                      storyPath: path,
+                      storyRevision: revision,
+                      state: "open",
+                      title: "Refunds",
+                      body: "",
+                      headRef: "refunds",
+                      baseRef: "main",
+                      headSha: null,
+                    },
+                  ]
+                : [],
+          },
         };
         return route.fulfill({ json: responses[endpoint] ?? [] });
       },
@@ -432,6 +474,14 @@ async function trackWork(
       await badge.evaluate((node) => node.scrollHeight - node.clientHeight),
     ).toBeLessThanOrEqual(1);
     const link = page.getByRole("button", { name: "Link pull request" });
+    const retryDiscovery = page.getByRole("button", {
+      name: "Retry loading requests",
+    });
+    await expect(retryDiscovery).toBeVisible();
+    await expect(link).toHaveCount(0);
+    discoveryUnavailable = false;
+    await retryDiscovery.click();
+    await expect(retryDiscovery).toHaveCount(0);
     const region = page.getByRole("region", {
       name: "Implementation requests",
     });
@@ -459,6 +509,9 @@ async function trackWork(
       name: "Unlink atlas/storefront #42",
     });
     await expect(unlink).toBeVisible();
+    const request = reader.getByRole("link", { name: "PR #42 open" });
+    await expect(request).toBeVisible({ timeout: 20000 });
+    await expect(reader.getByRole("button", { name: /Unlink/ })).toHaveCount(0);
     await expect(
       page
         .getByText(
@@ -479,6 +532,7 @@ async function trackWork(
     await expect(link).toHaveCount(0);
     await unlink.click();
     await expect(unlink).toHaveCount(0);
+    await expect(request).toHaveCount(0, { timeout: 20000 });
     await expect(link).toHaveCount(0);
     standing = "approved";
     await page.reload();

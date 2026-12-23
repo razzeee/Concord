@@ -7605,17 +7605,20 @@ export function registerPlatformExtensionRoutes(
   function canLinkImplementation(access: WorkspaceAccess | null | undefined) {
     return !!access && canAccessPrStack(access) && !!deliveryAction(access);
   }
-  async function implementationEditor(
+  async function implementationAccess(
     request: FastifyRequest,
     reply: FastifyReply,
   ) {
     const ctx = await requireWorkspaceMember(request, reply);
     if (!ctx) return;
-    if (workbenchActor(request) || !canLinkImplementation(ctx.access))
+    if (
+      workbenchActor(request) ||
+      !ctx.access.capabilities.includes("delivery")
+    )
       throw new ExtensionHttpError(
         403,
         "role_forbidden",
-        "You cannot change implementation links.",
+        "You cannot access implementation links.",
       );
     return {
       ...ctx,
@@ -7624,7 +7627,7 @@ export function registerPlatformExtensionRoutes(
   }
 
   app.get(implementationRoute, async (request, reply) => {
-    const ctx = await implementationEditor(request, reply);
+    const ctx = await implementationAccess(request, reply);
     if (!ctx) return;
     const { workspaceId, storyId, access } = ctx;
     return db.transaction(async (tx) => {
@@ -7675,21 +7678,36 @@ export function registerPlatformExtensionRoutes(
           ),
         )
         .orderBy(desc(auditEvents.id));
-      return repos.map((repo) => ({
-        ...repo,
-        links: links.flatMap(({ connectionId, metadata }) =>
-          repo.connectionId === connectionId &&
-          metadata.sourceGeneration === repo.sourceGeneration
-            ? [{ linkId: metadata.linkId, number: metadata.pullRequestNumber }]
-            : [],
-        ),
-      }));
+      return repos
+        .map((repo) => ({
+          ...repo,
+          links: links.flatMap(({ connectionId, metadata }) =>
+            repo.connectionId === connectionId &&
+            metadata.sourceGeneration === repo.sourceGeneration
+              ? [
+                  {
+                    linkId: metadata.linkId,
+                    number: metadata.pullRequestNumber,
+                  },
+                ]
+              : [],
+          ),
+        }))
+        .filter(
+          (repo) => canLinkImplementation(access) || repo.links.length > 0,
+        );
     });
   });
 
   app.post(implementationRoute, async (request, reply) => {
-    const ctx = await implementationEditor(request, reply);
+    const ctx = await implementationAccess(request, reply);
     if (!ctx) return;
+    if (!canLinkImplementation(ctx.access))
+      throw new ExtensionHttpError(
+        403,
+        "role_forbidden",
+        "You cannot change implementation links.",
+      );
     const { workspaceId, storyId, user } = ctx;
     const input = implementationRequestSchema.parse(request.body);
     const {
