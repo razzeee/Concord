@@ -19738,6 +19738,29 @@ Merged in 2024. Tracker: completed.
       expect(response.statusCode, response.body).toBe(200);
       expect(response.json()).toMatchObject({ reviewUrl });
       expect((await change()).json()).toMatchObject({ reviewUrl });
+      if (reset) {
+        expect(response.json().placementVersion).toEqual(expect.any(String));
+        expect((await change()).json().placementVersion).toBe(
+          response.json().placementVersion,
+        );
+        const peer = { origin, cookie: await signIn("other@example.com") };
+        const [member] = await database.db
+          .select()
+          .from(users)
+          .where(eq(users.email, "other@example.com"));
+        await database.db
+          .insert(workspaceMemberships)
+          .values({ workspaceId, userId: member!.id, roles: ["engineer"] });
+        const duplicate = await app.inject({
+          method: "POST",
+          url: `${base}/stories/delivery`,
+          headers: peer,
+          payload: { path, action, baseRevision: pinnedRevision, placement },
+        });
+        expect(duplicate.statusCode, duplicate.body).toBe(200);
+        expect(duplicate.json()).toMatchObject({ reviewUrl });
+        expect(duplicate.json().placementVersion).toBeUndefined();
+      }
       expect(submissions).toBe(1);
       expect(writes).toBe(1);
       const other = async () =>

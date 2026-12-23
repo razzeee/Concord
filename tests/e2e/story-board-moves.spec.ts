@@ -33,6 +33,7 @@ async function boards(page: Page, browser: Browser) {
   const state = {
     offline: false,
     review: false,
+    reviewer: undefined as string | undefined,
     pause: false,
     placementVersion: crypto.randomUUID(),
   };
@@ -99,12 +100,16 @@ async function boards(page: Page, browser: Browser) {
                 },
               });
             if (state.review) {
+              state.reviewer ??= actor;
               before.pending = true;
               return route.fulfill({
                 json: {
                   revision: "b".repeat(40),
                   reviewUrl: "https://git.example/reviews/1",
-                  placementVersion: state.placementVersion,
+                  placementVersion:
+                    state.reviewer === actor
+                      ? state.placementVersion
+                      : undefined,
                 },
               });
             }
@@ -264,6 +269,34 @@ async function boards(page: Page, browser: Browser) {
   }
   return { peer, column, menu, move, refund, receipts, state, acceptReview };
 }
+
+test("only the original editor can undo duplicate pending moves without reloading", async ({
+  page,
+  browser,
+}) => {
+  const { peer, menu, move, refund, state, acceptReview, column } =
+    await boards(page, browser);
+  state.review = true;
+  await menu(peer, refund.title).click();
+  await menu(page, refund.title).click();
+  await move(page, "In review").click();
+  await expect(
+    page.getByText("Move submitted for review", { exact: true }),
+  ).toBeVisible();
+  await move(peer, "In review").click();
+  await expect(
+    peer.getByText("Move submitted for review", { exact: true }),
+  ).toBeVisible();
+  acceptReview();
+  await expect(column(peer, "In review").getByText(refund.title)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Undo", exact: true }),
+  ).toBeVisible();
+  await expect(
+    peer.getByRole("button", { name: "Undo", exact: true }),
+  ).toHaveCount(0);
+  await peer.close();
+});
 
 test("Board sends Story searches to the server with delivery enabled", async ({
   page,

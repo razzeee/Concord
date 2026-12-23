@@ -1792,6 +1792,7 @@ export function registerPlatformExtensionRoutes(
       ...proposal,
       state: "pending" as const,
       placement: delivery.placement,
+      actorId: delivery.actorId,
     };
   }
 
@@ -2191,7 +2192,10 @@ export function registerPlatformExtensionRoutes(
               return {
                 revision: existing.revision,
                 reviewUrl: existing.url,
-                placementVersion: prior?.acceptedVersion,
+                placementVersion:
+                  existing.actorId === ctx.user.id
+                    ? prior?.acceptedVersion
+                    : undefined,
               };
           }
           throw new ExtensionHttpError(
