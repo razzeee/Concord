@@ -1987,6 +1987,10 @@ const artifactIndexMetadataSchema = z
     indexStatus: artifactIndexStatusSchema,
   })
   .strict();
+export const storyDeliverySchema = z.object({
+  status: z.enum(["not-started", "in-progress", "in-review", "done"]),
+  assignees: z.array(z.string()).default([]),
+});
 export const artifactCollectionSchema = z
   .object({
     ...artifactIndexMetadataSchema.shape,
@@ -1994,6 +1998,25 @@ export const artifactCollectionSchema = z
     artifacts: z.array(
       indexedContextArtifactSchema.extend({
         scopeChanged: z.boolean().optional(),
+        delivery: storyDeliverySchema
+          .extend({
+            uncertain: z.boolean().optional(),
+            pending: z.boolean().optional(),
+            cleanup: z.boolean().optional(),
+          })
+          .optional(),
+        activeThread: z.number().int().positive().optional(),
+        mergedThread: z.number().int().positive().optional(),
+        mergedPr: z.number().int().positive().optional(),
+        openPr: z
+          .object({
+            number: z.number().int().positive(),
+            url: z.string(),
+            provider: gitForgeProviderSchema.nullable(),
+            connectionId: idSchema.optional(),
+            sourceGeneration: z.number().int().positive().optional(),
+          })
+          .optional(),
         storyDates: storyDatesSchema.optional(),
       }),
     ),
@@ -2012,10 +2035,6 @@ export const indexedArtifactRelationshipSchema = artifactRelationshipSchema
     resolvedTargetArtifactId: idSchema.nullable(),
   })
   .strict();
-export const storyDeliverySchema = z.object({
-  status: z.enum(["not-started", "in-progress", "in-review", "done"]),
-  assignees: z.array(z.string()).default([]),
-});
 const deliveryActionSchema = z.enum([
   "assign",
   "start",

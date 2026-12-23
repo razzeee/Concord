@@ -74013,6 +74013,17 @@
         "parameters": [
           {
             "schema": {
+              "type": "string",
+              "enum": [
+                "true"
+              ]
+            },
+            "in": "query",
+            "name": "storyWork",
+            "required": false
+          },
+          {
+            "schema": {
               "type": "string"
             },
             "in": "query",
@@ -74475,6 +74486,100 @@
                           },
                           "scopeChanged": {
                             "type": "boolean"
+                          },
+                          "delivery": {
+                            "type": "object",
+                            "properties": {
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "not-started",
+                                  "in-progress",
+                                  "in-review",
+                                  "done"
+                                ]
+                              },
+                              "assignees": {
+                                "default": [],
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "uncertain": {
+                                "type": "boolean"
+                              },
+                              "pending": {
+                                "type": "boolean"
+                              },
+                              "cleanup": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "status",
+                              "assignees"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "activeThread": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "mergedThread": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "mergedPr": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "openPr": {
+                            "type": "object",
+                            "properties": {
+                              "number": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "url": {
+                                "type": "string"
+                              },
+                              "provider": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "forgejo",
+                                      "gitlab",
+                                      "github"
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "connectionId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "sourceGeneration": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "number",
+                              "url",
+                              "provider"
+                            ],
+                            "additionalProperties": false
                           },
                           "storyDates": {
                             "type": "object",

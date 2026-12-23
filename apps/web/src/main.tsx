@@ -51,7 +51,6 @@ import {
   QueryClient,
   QueryClientProvider,
   useMutation,
-  useQueries,
   useQuery,
   useQueryClient,
   type UseQueryResult,
@@ -116,10 +115,8 @@ import { Toaster, toast } from "@/components/ui/toast";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CommandPalette } from "@/components/command-palette";
 import { useCreateStoryDraft } from "@/lib/use-create-story-draft";
-import { storyImplementation } from "@/lib/story-implementation";
 import {
   useStoryPullRequests,
-  useStoryWork,
   deliveryPullRequestSearch,
   matchesStoryPullRequest,
 } from "@/lib/story-pull-requests";
@@ -1041,18 +1038,9 @@ function prefetchModuleData(
       werkli.getGetApiWorkspacesWorkspaceIdArtifactsQueryOptions(workspaceId, {
         type: "story",
         capability: "product",
+        storyWork: "true",
         ...storyFilters(deps),
       }),
-    );
-    void queryClient.prefetchQuery(
-      werkli.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(
-        workspaceId,
-      ),
-    );
-    void queryClient.prefetchQuery(
-      werkli.getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions(
-        workspaceId,
-      ),
     );
   } else if (module === "design") {
     void queryClient.prefetchQuery(
@@ -11277,6 +11265,90 @@ function StoryReviewList({
   );
 }
 
+function ListDeliveryDialog({
+  workspaceId,
+  path,
+  title,
+  refresh,
+}: {
+  workspaceId: string;
+  path: string;
+  title: string;
+  refresh: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger
+        render={
+          <Button size="sm" variant="outline" aria-label="Manage delivery" />
+        }
+      >
+        Delivery
+      </DialogTrigger>
+      {open && (
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Manage delivery</DialogTitle>
+            <DialogDescription className="wrap-anywhere">
+              {title}
+            </DialogDescription>
+          </DialogHeader>
+          <ListDeliveryEditor
+            workspaceId={workspaceId}
+            path={path}
+            refresh={refresh}
+          />
+        </DialogContent>
+      )}
+    </Dialog>
+  );
+}
+
+function ListDeliveryEditor({
+  workspaceId,
+  path,
+  refresh,
+}: {
+  workspaceId: string;
+  path: string;
+  refresh: () => void;
+}) {
+  const detail = werkli.useGetApiWorkspacesWorkspaceIdArtifact(
+    workspaceId,
+    { path },
+    {
+      query: {
+        retry: false,
+        refetchOnMount: "always",
+        refetchInterval: (query) =>
+          query.state.data?.indexStatus === "stale" ? 5000 : false,
+      },
+    },
+  );
+  if (detail.isPending) return <Spinner aria-label="Loading delivery" />;
+  if (detail.isError || !detail.data.delivery || detail.data.historical)
+    return (
+      <ErrorAlert
+        title="Could not load delivery"
+        message={detail.error?.message ?? "The current Story is unavailable."}
+        onRetry={() => void detail.refetch()}
+      />
+    );
+  return (
+    <StoryDelivery
+      key={detail.data.indexedRevision}
+      detail={detail.data}
+      workspaceId={workspaceId}
+      editable
+      refresh={() => {
+        void detail.refetch();
+        refresh();
+      }}
+    />
+  );
+}
+
 function ProductStories({
   workspaceId,
   canEdit,
@@ -11329,10 +11401,15 @@ function ProductStories({
   );
   const stories = werkli.useGetApiWorkspacesWorkspaceIdArtifacts(
     workspaceId,
-    { type: "story", capability: "product", ...storyFilters(filters) },
+    {
+      type: "story",
+      capability: "product",
+      storyWork: "true",
+      ...storyFilters(filters),
+    },
     {
       query: {
-        refetchInterval: 5_000,
+        refetchInterval: 30_000,
       },
     },
   );
@@ -11373,12 +11450,13 @@ function ProductStories({
     {
       type: "story",
       capability: "product",
+      storyWork: "true",
       ...storyFilters({ ...filters, q: "" }),
     },
     {
       query: {
         enabled: searching && matchingPaths.size > 0,
-        refetchInterval: 5000,
+        refetchInterval: 30000,
       },
     },
   );
@@ -11407,32 +11485,6 @@ function ProductStories({
     ],
     order,
   );
-  const { storyThreadQueries, prsByPath } = useStoryWork(
-    workspaceId,
-    tab === "next" ? [] : storyList,
-    stories.data?.indexedRevision,
-    true,
-  );
-  const deliveries = useQueries({
-    queries: storyList.map((story) =>
-      werkli.getGetApiWorkspacesWorkspaceIdArtifactQueryOptions(
-        workspaceId,
-        { path: story.path },
-        {
-          query: {
-            enabled: tab === "stories" && story.authoritative,
-            retry: false,
-            staleTime: 30_000,
-            refetchInterval: (query) =>
-              query.state.data?.indexedRevision ===
-              stories.data?.indexedRevision
-                ? 30_000
-                : 5_000,
-          },
-        },
-      ),
-    ),
-  });
   const membersByHandle = new Map(
     members.map((member) => [member.handle, member]),
   );
@@ -11503,9 +11555,8 @@ function ProductStories({
   const assignees = new Set(
     members.flatMap((member) => (member.handle ? [member.handle] : [])),
   );
-  for (const query of deliveries) {
-    for (const handle of query.data?.delivery?.assignees ?? [])
-      assignees.add(handle);
+  for (const story of storyList) {
+    for (const handle of story.delivery?.assignees ?? []) assignees.add(handle);
   }
   const filteringDelivery = Boolean(filters.delivery || filters.assignee);
   const pendingEdits = new Map(
@@ -11519,11 +11570,9 @@ function ProductStories({
       )
       .map((draft) => [draft.path, draft]),
   );
-  const failedDeliveries = deliveries.filter((query) => query.isError);
   let doneCount = 0;
-  const visibleStories = storyList.filter((story, index) => {
-    const detail = deliveries[index]?.data;
-    const delivery = detail?.delivery;
+  const visibleStories = storyList.filter((story) => {
+    const delivery = story.delivery;
     if (!delivery) return !filteringDelivery;
     if (filters.delivery && delivery.status !== filters.delivery) return false;
     if (filters.assignee === "unassigned") {
@@ -11536,18 +11585,14 @@ function ProductStories({
     if (
       delivery.status !== "done" ||
       delivery.uncertain ||
-      delivery.scopeChanged ||
       story.scopeChanged ||
       byPath.has(story.path) ||
       pendingEdits.has(story.path) ||
       !draftsReady ||
-      deliveries[index]?.isError ||
-      detail.indexedRevision !== stories.data?.indexedRevision ||
-      detail.sourceStatus !== "current" ||
-      detail.indexStatus !== "current" ||
-      detail.deliveryCleanup?.length ||
-      (detail.deliveryReview &&
-        !["closed", "rejected"].includes(detail.deliveryReview.state))
+      stories.data?.sourceStatus !== "current" ||
+      stories.data.indexStatus !== "current" ||
+      delivery.cleanup ||
+      delivery.pending
     )
       return true;
     doneCount++;
@@ -11938,15 +11983,6 @@ function ProductStories({
             </div>
           </form>
           {bulk.selecting && bulk.toolbar}
-          {failedDeliveries.length > 0 && (
-            <ErrorAlert
-              title="Could not load delivery for some stories"
-              message="Delivery and Assignee filters may omit these stories."
-              onRetry={() =>
-                failedDeliveries.forEach((query) => void query.refetch())
-              }
-            />
-          )}
           {canEdit && drafts.error && (
             <ErrorAlert
               title="Could not load unpublished changes"
@@ -11973,8 +12009,6 @@ function ProductStories({
 
           {!rows.length &&
           (stories.isPending ||
-            (filteringDelivery &&
-              deliveries.some((query) => query.isLoading)) ||
             (canEdit && drafts.isPending && stories.isSuccess)) ? (
             <ListSkeleton label="Loading stories" rowClassName="h-14" />
           ) : isNotIndexedError(stories.error) &&
@@ -12044,40 +12078,12 @@ function ProductStories({
                   );
                 }
                 const index = threadIndex.get(story.path)!;
-                const query = deliveries[index];
-                const detail = query?.data;
-                const delivery = detail?.delivery;
+                const { delivery, activeThread, openPr } = story;
                 const changes = byPath.get(story.path) ?? [];
                 const pending = pendingEdits.get(story.path);
                 const { latest } = story;
                 const selectionKey =
                   bulk.unpublished && latest ? latest.id : story.path;
-                const storyThreads = storyThreadQueries[index]?.data ?? [];
-                const activeThread = storyThreads.find(
-                  (t) =>
-                    t.status === "active" &&
-                    (!t.storyRevision ||
-                      t.storyRevision === stories.data?.indexedRevision ||
-                      t.storyMatchesCurrent),
-                );
-                const prs = prsByPath.get(story.path);
-                const implementation =
-                  delivery?.status === "done" && stories.data && prs
-                    ? storyImplementation(
-                        story,
-                        stories.data.indexedRevision,
-                        storyThreads,
-                        prs.pullRequests,
-                        prs.pending || prs.hasUnavailableSource,
-                      )
-                    : undefined;
-                const storyPrs = (prs?.pullRequests ?? []).filter((pr) =>
-                  matchesStoryPullRequest(pr, story, {
-                    revision: stories.data?.indexedRevision,
-                    threadIds: storyThreads.map((thread) => thread.id),
-                  }),
-                );
-                const openPr = storyPrs.find((pr) => pr.state === "open");
                 const owner = story.owners[0];
                 const ownerIdentity = owner ? resolveOwner(owner) : undefined;
                 const primaryOwner = ownerIdentity?.label ?? "Unassigned";
@@ -12101,8 +12107,7 @@ function ProductStories({
                     checkbox={bulk.checkbox(selectionKey)}
                     status={story.status ?? "proposed"}
                     delivery={
-                      delivery &&
-                      detail && (
+                      delivery && (
                         <>
                           {delivery.status !== "not-started" && (
                             <Badge variant="secondary">
@@ -12110,41 +12115,18 @@ function ProductStories({
                               {deliveryLabels[delivery.status]}
                             </Badge>
                           )}
-                          {canManageDelivery(workspace) &&
-                            !query.isError &&
-                            !detail.historical && (
-                              <Dialog>
-                                <DialogTrigger
-                                  render={
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      aria-label="Manage delivery"
-                                    />
-                                  }
-                                >
-                                  Delivery
-                                </DialogTrigger>
-                                <DialogContent>
-                                  <DialogHeader>
-                                    <DialogTitle>Manage delivery</DialogTitle>
-                                    <DialogDescription className="wrap-anywhere">
-                                      {story.title}
-                                    </DialogDescription>
-                                  </DialogHeader>
-                                  <StoryDelivery
-                                    key={detail.indexedRevision}
-                                    detail={detail}
-                                    workspaceId={workspaceId}
-                                    editable
-                                    refresh={() => {
-                                      void query.refetch();
-                                      void stories.refetch();
-                                    }}
-                                  />
-                                </DialogContent>
-                              </Dialog>
-                            )}
+                          {canManageDelivery(workspace) && (
+                            <ListDeliveryDialog
+                              workspaceId={workspaceId}
+                              path={story.path}
+                              title={story.title}
+                              refresh={() => {
+                                void stories.refetch();
+                                if (matchingPaths.size)
+                                  void matchingStories.refetch();
+                              }}
+                            />
+                          )}
                         </>
                       )
                     }
@@ -12229,7 +12211,7 @@ function ProductStories({
                           to="/$workspaceSlug/workbench/$threadNumber"
                           params={{
                             workspaceSlug,
-                            threadNumber: String(activeThread.number),
+                            threadNumber: String(activeThread),
                           }}
                           state={{ storyFilters: filters }}
                           className={buttonVariants({
@@ -12252,11 +12234,16 @@ function ProductStories({
                       ) : null
                     }
                   >
-                    {implementation?.state === "merged" && (
-                      <span className="text-xs text-muted-foreground">
-                        {implementation.label}
-                      </span>
-                    )}
+                    {delivery?.status === "done" &&
+                      !activeThread &&
+                      !openPr &&
+                      (story.mergedPr || story.mergedThread) && (
+                        <span className="text-xs text-muted-foreground">
+                          {story.mergedPr
+                            ? `Merged PR #${story.mergedPr}`
+                            : `Merged in thread #${story.mergedThread}`}
+                        </span>
+                      )}
                     {delivery && delivery.assignees.length > 0 && (
                       <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
                         Assignees
@@ -12326,15 +12313,12 @@ function ProductStories({
                         Check delivery status
                       </span>
                     )}
-                    {detail?.deliveryReview &&
-                      !["closed", "rejected"].includes(
-                        detail.deliveryReview.state,
-                      ) && (
-                        <span className="text-xs font-medium">
-                          Pending delivery review
-                        </span>
-                      )}
-                    {(story.scopeChanged || delivery?.scopeChanged) && (
+                    {delivery?.pending && (
+                      <span className="text-xs font-medium">
+                        Pending delivery review
+                      </span>
+                    )}
+                    {story.scopeChanged && (
                       <span className="text-xs font-medium">
                         Specification changed
                       </span>
@@ -12366,13 +12350,13 @@ function ProductStories({
                             to="/$workspaceSlug/workbench/$threadNumber"
                             params={{
                               workspaceSlug,
-                              threadNumber: String(activeThread.number),
+                              threadNumber: String(activeThread),
                             }}
                             state={{ storyFilters: filters }}
                             className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-2xs text-primary no-underline hover:border-primary/50"
                           >
                             <TerminalSquareIcon className="size-3" />
-                            Thread #{activeThread.number}
+                            Thread #{activeThread}
                           </Link>
                         ) : null}
                         {openPr ? (

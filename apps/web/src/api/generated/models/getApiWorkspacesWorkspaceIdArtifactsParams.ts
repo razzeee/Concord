@@ -4,8 +4,10 @@
  * Werkli API
  * OpenAPI spec version: 1.0
  */
+import type { GetApiWorkspacesWorkspaceIdArtifactsStoryWork } from './getApiWorkspacesWorkspaceIdArtifactsStoryWork';
 
 export type GetApiWorkspacesWorkspaceIdArtifactsParams = {
+  storyWork?: GetApiWorkspacesWorkspaceIdArtifactsStoryWork;
   feature?: string;
   q?: string;
   type?: string | string[];

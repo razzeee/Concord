@@ -5,8 +5,10 @@
  * OpenAPI spec version: 1.0
  */
 import type { GetApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemCapabilitiesItem } from './getApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemCapabilitiesItem';
+import type { GetApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemDelivery } from './getApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemDelivery';
 import type { GetApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemErrorsItem } from './getApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemErrorsItem';
 import type { GetApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemLinksItem } from './getApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemLinksItem';
+import type { GetApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemOpenPr } from './getApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemOpenPr';
 import type { GetApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemProperties } from './getApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemProperties';
 import type { GetApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemRelationshipsItem } from './getApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemRelationshipsItem';
 import type { GetApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemStatus } from './getApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemStatus';
@@ -32,5 +34,22 @@ export type GetApiWorkspacesWorkspaceIdArtifacts200ArtifactsItem = {
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   artifactId: string;
   scopeChanged?: boolean;
+  delivery?: GetApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemDelivery;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     */
+  activeThread?: number;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     */
+  mergedThread?: number;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     */
+  mergedPr?: number;
+  openPr?: GetApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemOpenPr;
   storyDates?: GetApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemStoryDates;
 };

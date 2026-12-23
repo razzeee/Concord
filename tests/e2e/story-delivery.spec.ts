@@ -9,12 +9,20 @@ for (const mode of ["direct", "forge_review"])
 test("manage delivery from the Story list", async ({ page, browser }) =>
   trackWork(page, browser, "direct", true));
 
+test("filter 320 published Stories and update one within the request budget", async ({
+  page,
+  browser,
+}) => trackWork(page, browser, "direct", true, 320));
+
 async function trackWork(
   page: Page,
   browser: Browser,
   mode: string,
   list = false,
+  count = 1,
 ) {
+  const reads: string[] = [];
+  let detailUnavailable = count > 1;
   const workspaceId = "11111111-2222-4333-8444-555555555555";
   const base = `/api/workspaces/${workspaceId}`;
   const path = "context/product/stories/refunds.md";
@@ -36,6 +44,19 @@ async function trackWork(
       (route) => {
         const request = route.request();
         const endpoint = new URL(request.url()).pathname;
+        if (editor && request.method() === "GET") reads.push(endpoint);
+        if (detailUnavailable && endpoint === `${base}/artifact`)
+          return route.fulfill({
+            status: 503,
+            json: { error: { code: "unavailable", message: "Try again." } },
+          });
+        if (editor && reads.length >= 600)
+          return route.fulfill({
+            status: 429,
+            json: {
+              error: { code: "rate_limited", message: "Too many requests" },
+            },
+          });
         if (endpoint === `${base}/stories/delivery`) {
           expect(editor).toBe(true);
           const body = request.postDataJSON();
@@ -161,7 +182,17 @@ async function trackWork(
           [`${base}/artifacts`]: {
             artifacts:
               new URL(request.url()).searchParams.get("type") === "story"
-                ? [story]
+                ? [
+                    { ...story, delivery, scopeChanged },
+                    ...Array.from({ length: count - 1 }, (_, i) => ({
+                      ...story,
+                      id: `item-${i}`,
+                      title: `Payment ${i}`,
+                      path: `context/product/stories/item-${i}.md`,
+                      delivery: { status: "in-progress", assignees: [] },
+                      activeThread: i === 0 ? 42 : undefined,
+                    })),
+                  ]
                 : [],
             indexedRevision: revision,
             sourceStatus: "current",
@@ -199,7 +230,7 @@ async function trackWork(
         return route.fulfill({ json: responses[endpoint] ?? [] });
       },
     );
-    await client.goto(list ? "/atlas/product" : url);
+    if (editor || count === 1) await client.goto(list ? "/atlas/product" : url);
   }
   const status = page.getByRole("combobox", {
     name: "Delivery status",
@@ -209,6 +240,39 @@ async function trackWork(
     const row = page
       .getByRole("listitem")
       .filter({ hasText: "Refund a payment" });
+    if (count > 1) {
+      const rows = page
+        .getByRole("list", { name: "Stories", exact: true })
+        .getByRole("listitem");
+      await expect(rows).toHaveCount(320);
+      await page.getByLabel("Filter by Assignee").selectOption("unassigned");
+      expect(reads.length).toBeLessThan(40);
+      await expect(rows).toHaveCount(319);
+      await expect(
+        page.getByRole("link", { name: "Resume thread" }),
+      ).toHaveAttribute("href", /workbench\/42/);
+      await page
+        .getByLabel("Filter by Assignee")
+        .selectOption("@ada@team.example");
+      await expect(rows).toHaveCount(1);
+      expect(
+        reads.filter((endpoint) => endpoint === `${base}/artifact`),
+      ).toHaveLength(0);
+      expect(
+        reads.filter((endpoint) => endpoint === `${base}/workbench/threads`),
+      ).toHaveLength(0);
+      await row.getByRole("button", { name: "Manage delivery" }).click();
+      await expect(page.getByText("Could not load delivery")).toBeVisible();
+      detailUnavailable = false;
+      await page.getByRole("button", { name: "Retry" }).click();
+      await page.getByRole("button", { name: "Start work" }).click();
+      await expect(status).toHaveValue("in-progress");
+      await page.keyboard.press("Escape");
+      await expect(row).toContainText("In progress");
+      expect(reads.length).toBeLessThan(40);
+      await reader.close();
+      return;
+    }
     await expect(row).toContainText("approved");
     await expect(row).not.toContainText("Not started");
     const ada = row.getByLabel("Assignee: Ada Jones");

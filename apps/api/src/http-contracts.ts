@@ -889,6 +889,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "GET /artifacts": read(
     c.artifactCollectionSchema,
     object({
+      storyWork: z.literal("true").optional(),
       feature: optionalString,
       q: optionalString,
       type: repeatedText,

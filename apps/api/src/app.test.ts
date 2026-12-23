@@ -14387,6 +14387,71 @@ Merged in 2024. Tracker: completed.
     };
   }
 
+  test("one forge listing supplies delivery for 320 Stories before a manual update", async () => {
+    const { workspaceId, headers, base, path, mock, read } =
+      await linkedReviewFixture("github");
+    const [run] = await database.db
+      .select()
+      .from(contextIndexRuns)
+      .where(
+        and(
+          eq(contextIndexRuns.workspaceId, workspaceId),
+          eq(contextIndexRuns.current, true),
+        ),
+      );
+    await database.db.insert(indexedContextArtifacts).values(
+      Array.from({ length: 319 }, (_, i) => ({
+        runId: run!.id,
+        path: `context/product/stories/other-${i}.md`,
+        stableId: `other-${i}`,
+        title: `Other ${i}`,
+        type: "story" as const,
+        status: "approved" as const,
+        capabilities: ["product" as const],
+        authoritative: true,
+        markdown: "",
+        searchDocument: "",
+      })),
+    );
+    mock.mockClear();
+    const list = await app.inject({
+      headers,
+      url: `${base}/artifacts?type=story&capability=product&storyWork=true`,
+    });
+    expect(list.statusCode, list.body).toBe(200);
+    expect(list.json().artifacts).toHaveLength(320);
+    expect(list.json().artifacts[0]).toMatchObject({
+      path,
+      delivery: { status: "in-review" },
+      openPr: { number: 3 },
+    });
+    expect(list.json().artifacts[319].delivery).toEqual({
+      status: "not-started",
+      assignees: [],
+    });
+    expect(mock).toHaveBeenCalledTimes(1);
+    mock.mockRejectedValueOnce(new Error("Forge unavailable"));
+    const partial = await app.inject({
+      headers,
+      url: `${base}/artifacts?type=story&capability=product&storyWork=true`,
+    });
+    expect(partial.json().artifacts[319].delivery.uncertain).toBe(true);
+    expect(partial.json().artifacts[0].delivery.status).toBe("in-review");
+    expect(mock).toHaveBeenCalledTimes(2);
+    const detail = await read();
+    const result = await app.inject({
+      method: "POST",
+      headers,
+      url: `${base}/stories/delivery`,
+      payload: {
+        path,
+        baseRevision: detail.indexedRevision,
+        action: "in-progress",
+      },
+    });
+    expect(result.statusCode, result.body).toBe(200);
+  }, 60000);
+
   test.each(["close", "retry"])(
     "a partial merge waits for the other request: %s",
     async (action) => {
@@ -15820,6 +15885,14 @@ Merged in 2024. Tracker: completed.
       storagePath: "unused",
       worktreePath: "unused",
     });
+    const list = await app.inject({
+      headers: other,
+      url: `${base}/artifacts?type=story&storyWork=true`,
+    });
+    expect(list.json().artifacts[0]).toMatchObject({
+      activeThread: expect.any(Number),
+      delivery: { status: "in-review" },
+    });
     expect((await change("done")).json().error.code).toBe("open_work");
     expect(pushes).toBe(1);
     await database.db
@@ -15986,6 +16059,14 @@ Merged in 2024. Tracker: completed.
     await index("c".repeat(40), done, false, "Refunded");
     const list = await app.inject({ headers, url: `${base}/artifacts` });
     expect(list.json().artifacts[0].scopeChanged).toBe(true);
+    const summaries = await app.inject({
+      headers,
+      url: `${base}/artifacts?type=story&storyWork=true`,
+    });
+    expect(summaries.json().artifacts[0].delivery).toEqual({
+      status: "done",
+      assignees: ["@ada@team.example"],
+    });
     expect((await read()).delivery).toMatchObject({
       status: "done",
       scopeChanged: true,

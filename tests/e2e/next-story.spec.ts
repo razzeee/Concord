@@ -162,36 +162,9 @@ test("choose a goal across story filters and inspect its prerequisites", async (
 test("hide delivered stories without changing their approval status", async ({
   page,
 }) => {
-  const { base, revision, stories } = await setupStories(page);
-  const pr = {
-    number: 42,
-    url: "https://forge.example/team/app/pulls/42",
-    storyPath: stories[0]!.path,
-    storyRevision: revision,
-    state: "merged",
-  };
-  await page.route(`${base}/pull-requests**`, (route) =>
-    route.fulfill({
-      json: { repositoryFullName: "team/app", pullRequests: [pr] },
-    }),
-  );
-  let uncertain = false;
-  await page.route(`${base}/artifact?**`, (route) => {
-    const path = new URL(route.request().url()).searchParams.get("path");
-    const done = path === pr.storyPath && pr.storyRevision === revision;
-    return route.fulfill({
-      json: {
-        indexedRevision: revision,
-        sourceStatus: "current",
-        indexStatus: "current",
-        delivery: {
-          status: done ? "done" : "not-started",
-          assignees: [],
-          uncertain: done && uncertain,
-        },
-      },
-    });
-  });
+  const { base, stories } = await setupStories(page);
+  const delivery = { status: "done", assignees: [], uncertain: false };
+  Object.assign(stories[0]!, { delivery, mergedPr: 42 });
   const delivered = page.getByRole("listitem").filter({
     hasText: "Upgrade a private installation",
   });
@@ -206,10 +179,10 @@ test("hide delivered stories without changing their approval status", async ({
   await expect(delivered).toContainText("Merged PR #42");
   await page.getByRole("button", { name: "Hide done (1)" }).click();
   await expect(delivered).toHaveCount(0);
-  pr.storyRevision = "b".repeat(40);
+  delivery.status = "in-progress";
   await page.reload();
   await expect(delivered).toBeVisible();
-  pr.storyRevision = revision;
+  delivery.status = "done";
   const story = stories[0]!;
   await page.route(`${base}/stories/drafts**`, (route) =>
     route.fulfill({
@@ -234,10 +207,10 @@ test("hide delivered stories without changing their approval status", async ({
     delivered.getByRole("link", { name: "Pending edits" }),
   ).toHaveAttribute("href", /drafts\/3/);
   await page.unroute(`${base}/stories/drafts**`);
-  uncertain = true;
+  delivery.uncertain = true;
   await page.reload();
   await expect(delivered).toContainText("Check delivery status");
-  uncertain = false;
+  delivery.uncertain = false;
   Object.assign(stories[0]!, {
     scopeChanged: true,
     properties: { delivery: { status: "done" } },

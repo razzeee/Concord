@@ -10903,6 +10903,22 @@ export async function createApp(options: AppOptions) {
             .filter((row) => row.metadata.scopeChanged === true)
             .map((row) => row.id),
         );
+        const work =
+          (request.query as { storyWork?: string }).storyWork === "true" &&
+          context.run.current &&
+          storyIds.length
+            ? await platformExtensions.storyListWork(
+                workspaceId,
+                context.access,
+                context.run,
+                artifacts.filter(
+                  (item) =>
+                    item.type === "story" &&
+                    item.authoritative &&
+                    item.stableId,
+                ),
+              )
+            : undefined;
         return artifactCollectionSchema.parse({
           ...context.metadata,
           filters: { ...filters, owners: filterOwners },
@@ -10913,6 +10929,7 @@ export async function createApp(options: AppOptions) {
               edges.relationships,
             ),
             owners: owners.project(artifact.owners),
+            ...work?.get(artifact.path),
             ...(artifact.type === "story" &&
               artifact.stableId &&
               changed.has(artifact.stableId) && { scopeChanged: true }),

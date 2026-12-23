@@ -218,7 +218,7 @@ import {
   bulkStoryEditSchema,
   changeStoryDeliverySchema,
   deliveryProposalSchema,
-  type deliveryEventSchema,
+  deliveryEventSchema,
   type ContextPublicationMode,
   workbenchStorySelectionSchema,
   storyDeliverySchema,
@@ -6889,6 +6889,7 @@ export function registerPlatformExtensionRoutes(
     ctx: Pick<WorkspaceActorContext, "workspaceId" | "access">,
     query: ReturnType<typeof pullRequestsQuerySchema.parse>,
     verifyMerges = false,
+    summariesOnly = false,
   ) {
     const detailed = query.delivery === "true";
     const includedPr = query.include;
@@ -6965,7 +6966,12 @@ export function registerPlatformExtensionRoutes(
       const cachedPrs = new Map<number, GitForgePullRequestDetail | null>(
         raw.map((pr) => [pr.number, pr]),
       );
+      let incomplete = false;
       async function lookup(number: number) {
+        if (summariesOnly && !cachedPrs.has(number)) {
+          incomplete = true;
+          return null;
+        }
         if (!cachedPrs.has(number))
           cachedPrs.set(number, await client.getPullRequest(number));
         return cachedPrs.get(number);
@@ -7080,7 +7086,6 @@ export function registerPlatformExtensionRoutes(
           threadByPrUrl.set(thread.pullRequestUrl, thread);
       }
       const listed = new Set(raw.map((pr) => pr.url));
-      let incomplete = false;
       for (const [pullRequestUrl, story] of [
         ...implementationStories,
         ...threadByPrUrl,
@@ -7594,6 +7599,279 @@ export function registerPlatformExtensionRoutes(
     return "unchanged";
   }
 
+  async function storyListWork(
+    workspaceId: string,
+    access: WorkspaceAccess,
+    run: typeof contextIndexRuns.$inferSelect,
+    stories: (typeof indexedContextArtifacts.$inferSelect)[],
+  ) {
+    const ids = stories.flatMap((story) =>
+      story.stableId ? [story.stableId] : [],
+    );
+    const paths = stories.map((story) => story.path);
+    const tracked = stories.map(
+      (story) => storyDeliverySchema.safeParse(story.properties.delivery).data,
+    );
+    const reviewStory = sql<string>`${auditEvents.metadata}->'delivery'->>'storyId'`;
+    const [members, threads, events, repositories] = await Promise.all([
+      activeAssignees(
+        db,
+        workspaceId,
+        tracked.flatMap((item) => item?.assignees ?? []),
+      ),
+      db
+        .select({
+          id: interactiveThreads.id,
+          number: interactiveThreads.number,
+          storyPath: interactiveThreads.storyPath,
+          storyArtifactId: interactiveThreads.storyArtifactId,
+          storyRevision: interactiveThreads.storyRevision,
+          deliveredStoryFingerprint:
+            interactiveThreads.deliveredStoryFingerprint,
+          status: interactiveThreads.status,
+          mergeRevision: interactiveThreads.mergeRevision,
+          clientRequestId: interactiveThreads.clientRequestId,
+        })
+        .from(interactiveThreads)
+        .where(
+          and(
+            eq(interactiveThreads.workspaceId, workspaceId),
+            eq(interactiveThreads.reviewHandoff, false),
+            inArray(interactiveThreads.status, ["active", "merged"]),
+            or(
+              inArray(interactiveThreads.storyArtifactId, ids),
+              inArray(interactiveThreads.storyPath, paths),
+            ),
+          ),
+        )
+        .orderBy(
+          desc(interactiveThreads.updatedAt),
+          desc(interactiveThreads.id),
+        ),
+      db
+        .select({
+          id: sql<string>`coalesce(${reviewStory}, ${auditEvents.targetId})`,
+          action: auditEvents.action,
+          metadata: auditEvents.metadata,
+        })
+        .from(auditEvents)
+        .where(
+          and(
+            eq(auditEvents.workspaceId, workspaceId),
+            or(
+              and(
+                inArray(auditEvents.targetId, ids),
+                inArray(auditEvents.action, [
+                  "story.delivery",
+                  "story.assignment_ended",
+                  "story.review_observed",
+                ]),
+                sql`${auditEvents.metadata}->>'connectionId'=${run.connectionId}`,
+              ),
+              and(
+                eq(auditEvents.targetId, run.connectionId),
+                inArray(auditEvents.action, [
+                  "story.review_requested",
+                  "story.delivery_review_failed",
+                  "story.delivery_reviewed",
+                ]),
+                inArray(reviewStory, ids),
+              ),
+            ),
+          ),
+        )
+        .orderBy(asc(auditEvents.id)),
+      db
+        .select({
+          connectionId: repositoryConnections.id,
+          sourceGeneration: repositoryConnections.sourceGeneration,
+        })
+        .from(repositoryConnections)
+        .where(
+          and(
+            eq(repositoryConnections.workspaceId, workspaceId),
+            inArray(
+              repositoryConnections.kind,
+              access.capabilities.includes("delivery")
+                ? ["primary_application", "application"]
+                : ["primary_application"],
+            ),
+            isNull(repositoryConnections.deletedAt),
+          ),
+        ),
+    ]);
+    const sources = await Promise.allSettled(
+      repositories.map((repo) =>
+        readPullRequests(
+          { workspaceId, access },
+          { ...repo, storyPath: paths, storyRevision: run.revision },
+          true,
+          true,
+        ),
+      ),
+    );
+    const current = await findThreadsWithUnchangedStories(
+      workspaceId,
+      threads.filter((thread) => thread.storyRevision !== run.revision),
+      run.revision,
+    );
+    const pathById = new Map(
+      stories.map((story) => [story.stableId, story.path]),
+    );
+    const byPath = new Map<string, typeof threads>();
+    for (const thread of threads) {
+      if (
+        thread.storyRevision &&
+        thread.storyRevision !== run.revision &&
+        !current.has(thread.id)
+      )
+        continue;
+      const path = thread.storyArtifactId
+        ? pathById.get(thread.storyArtifactId)
+        : thread.storyPath;
+      if (!path || (thread.storyPath && thread.storyPath !== path)) continue;
+      const group = byPath.get(path) ?? [];
+      group.push(thread);
+      byPath.set(path, group);
+    }
+    const activeMembers = new Set(members);
+    const ended = new Map<string, Set<string>>();
+    const pending = new Map<string, string>();
+    const merged = events.flatMap(({ metadata }) =>
+      typeof metadata.mergeRevision === "string"
+        ? [metadata.mergeRevision]
+        : [],
+    );
+    const indexed = new Set(
+      merged.length
+        ? (
+            await db
+              .select({ revision: contextIndexRuns.revision })
+              .from(contextIndexRuns)
+              .where(
+                and(
+                  eq(contextIndexRuns.connectionId, run.connectionId),
+                  eq(contextIndexRuns.status, "completed"),
+                  inArray(contextIndexRuns.revision, merged),
+                ),
+              )
+          ).map((row) => row.revision)
+        : [],
+    );
+    const uncertain = new Set<string>();
+    for (const { id, action, metadata } of events) {
+      if (action === "story.delivery" || action === "story.review_observed") {
+        if (metadata.uncertain === true) uncertain.add(id);
+        else uncertain.delete(id);
+      }
+      if (action === "story.delivery" || action === "story.assignment_ended") {
+        const event = deliveryEventSchema.parse(metadata);
+        const removed = ended.get(id) ?? new Set<string>();
+        if (action === "story.assignment_ended")
+          for (const handle of event.removed) removed.add(handle.toLowerCase());
+        for (const handle of event.added) removed.delete(handle.toLowerCase());
+        ended.set(id, removed);
+        if (action === "story.delivery" && event.cause !== "git")
+          pending.delete(id);
+      } else if (
+        action === "story.review_requested" ||
+        action === "story.delivery_review_failed"
+      ) {
+        if (metadata.rejected === true) pending.delete(id);
+        else if (typeof metadata.operationId === "string")
+          pending.set(id, metadata.operationId);
+      } else if (
+        action === "story.delivery_reviewed" &&
+        pending.get(id) === metadata.operationId &&
+        typeof metadata.mergeRevision === "string" &&
+        indexed.has(metadata.mergeRevision)
+      )
+        pending.delete(id);
+    }
+    return new Map(
+      stories.map((story, i) => {
+        const id = story.stableId!;
+        const rows = byPath.get(story.path) ?? [];
+        const active = rows.filter((thread) => thread.status === "active");
+        const explicit = tracked[i];
+        const evidence =
+          !explicit && story.properties.delivery === undefined
+            ? evaluateDeliveryEvidence(
+                story.path,
+                id,
+                run.revision,
+                active.filter(
+                  (thread) => !thread.clientRequestId?.startsWith("coding:"),
+                ),
+                access.capabilities.includes("delivery") ? sources : [],
+              )
+            : undefined;
+        const removed = ended.get(id);
+        const assignees =
+          explicit?.assignees.map((handle) => handle.toLowerCase()) ?? [];
+        const delivery = {
+          status: explicit?.status ?? evidence?.status ?? "not-started",
+          assignees: [
+            ...new Set(
+              assignees.filter(
+                (handle) => activeMembers.has(handle) && !removed?.has(handle),
+              ),
+            ),
+          ],
+          ...(pending.has(id) && { pending: true }),
+          ...(assignees.some((handle) => removed?.has(handle)) && {
+            cleanup: true,
+          }),
+          ...((explicit
+            ? access.capabilities.includes("delivery") && uncertain.has(id)
+            : !evidence || evidence.uncertain) && { uncertain: true }),
+        };
+        const requests = sources.flatMap((source) =>
+          source.status === "fulfilled"
+            ? source.value.pullRequests.flatMap((pr) =>
+                pr.storyPath === story.path &&
+                (!pr.storyRevision ||
+                  pr.storyRevision === run.revision ||
+                  pr.storyMatchesCurrent)
+                  ? [
+                      {
+                        number: pr.number,
+                        url: pr.url,
+                        state: pr.state,
+                        provider: source.value.provider,
+                        ...("connectionId" in source.value && {
+                          connectionId: source.value.connectionId,
+                          sourceGeneration: source.value.sourceGeneration,
+                        }),
+                        verified:
+                          !pr.unverifiedMergeReceipt && !!pr.storyRevision,
+                      },
+                    ]
+                  : [],
+              )
+            : [],
+        );
+        return [
+          story.path,
+          {
+            delivery,
+            activeThread: active[0]?.number,
+            mergedThread: rows.find(
+              (thread) =>
+                thread.status === "merged" &&
+                thread.mergeRevision &&
+                thread.storyRevision,
+            )?.number,
+            openPr: requests.find((pr) => pr.state === "open"),
+            mergedPr: requests.find(
+              (pr) => pr.state === "merged" && pr.verified,
+            )?.number,
+          },
+        ];
+      }),
+    );
+  }
+
   async function storyDelivery(
     workspaceId: string,
     access: WorkspaceAccess,
@@ -7719,6 +7997,26 @@ export function registerPlatformExtensionRoutes(
         ),
       ),
     );
+    return evaluateDeliveryEvidence(
+      path,
+      stableId,
+      revision,
+      active,
+      sources,
+      candidate,
+    );
+  }
+
+  function evaluateDeliveryEvidence(
+    path: string,
+    stableId: string | null,
+    revision: string,
+    active: { id: string; storyRevision: string | null }[],
+    sources: PromiseSettledResult<
+      Awaited<ReturnType<typeof readPullRequests>>
+    >[],
+    candidate?: MergeReceipt,
+  ) {
     let uncertain = active.some((thread) => !thread.storyRevision);
     let incomplete = false;
     let started = active.length > 0;
@@ -18029,20 +18327,27 @@ export function registerPlatformExtensionRoutes(
     const revisions = [
       ...new Set(linked.map((thread) => thread.storyRevision)),
     ];
-    const runs = await Promise.all(
-      revisions.map(
-        async (revision) =>
-          [
-            revision,
-            (await retainedContextRun(workspaceId, revision))?.id,
-          ] as const,
-      ),
-    );
-    const runByRevision = new Map(runs);
-    const runIds = [
-      currentRun.id,
-      ...runs.flatMap(([, id]) => (id ? [id] : [])),
-    ];
+    const runs = await db
+      .selectDistinctOn([contextIndexRuns.revision], {
+        revision: contextIndexRuns.revision,
+        id: contextIndexRuns.id,
+      })
+      .from(contextIndexRuns)
+      .where(
+        and(
+          eq(contextIndexRuns.workspaceId, workspaceId),
+          inArray(contextIndexRuns.revision, revisions),
+          eq(contextIndexRuns.status, "completed"),
+        ),
+      )
+      .orderBy(
+        contextIndexRuns.revision,
+        desc(contextIndexRuns.current),
+        desc(contextIndexRuns.completedAt),
+        desc(contextIndexRuns.id),
+      );
+    const runByRevision = new Map(runs.map((run) => [run.revision, run.id]));
+    const runIds = [currentRun.id, ...runs.map((run) => run.id)];
     const artifacts = await db
       .select({
         runId: indexedContextArtifacts.runId,
@@ -20340,6 +20645,7 @@ export function registerPlatformExtensionRoutes(
     notifyWorkbenchCommandTerminal,
     notifyThreadUpdated,
     storyDelivery,
+    storyListWork,
     deliveryReview,
     endStoryAssignments,
     applyLinkedReview,
