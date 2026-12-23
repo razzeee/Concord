@@ -3477,11 +3477,8 @@ async function processForgejoReviewWebhookDelivery(
           },
         });
         if (proposal.placement && mergeRevision) {
-          const current = await tx.execute(sql`select id from context_index_runs
-            where connection_id=${repository.id} and current and revision=${mergeRevision} for update`);
-          if (current.rowCount)
-            await tx.execute(sql`select apply_story_placement(${repository.id},${proposal.storyId},
-              ${proposal.event.to},${proposal.actorId},${JSON.stringify(proposal.placement)}::jsonb)`);
+          await tx.execute(sql`select reconcile_story_placements(connection_id, workspace_id, revision)
+            from context_index_runs where connection_id=${repository.id} and current for update`);
         }
         await tx
           .update(gitForgeWebhookDeliveries)

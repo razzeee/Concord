@@ -1991,6 +1991,7 @@ export const storyViewSchema = z.object({ view: z.enum(["list", "board"]) });
 export const storyPrioritySchema = z.object({
   position: z.number().int().positive(),
   version: idSchema,
+  failedPlacement: idSchema.optional(),
 });
 
 export const storyDeliverySchema = z.object({
@@ -2113,6 +2114,7 @@ export const artifactDetailSchema = artifactIndexMetadataSchema
       })
       .optional(),
     deliveryHistory: z.array(deliveryEventSchema).optional(),
+    reviewedUndoUntil: z.string().datetime().optional(),
     deliveryCleanup: z.array(z.string()).optional(),
     assignedBy: z.string().optional(),
     delivery: storyDeliverySchema

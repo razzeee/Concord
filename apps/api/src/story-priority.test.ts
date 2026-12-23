@@ -12,7 +12,7 @@ import {
   workspaces,
 } from "@werkli/database";
 import { eq, inArray } from "drizzle-orm";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { createApp } from "./app.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -176,20 +176,59 @@ test.skipIf(!databaseUrl)(
     expect((await move(viewer, "echo", "beta")).statusCode).toBe(403);
     expect((await move(ada, "echo", "hotel")).statusCode).toBe(409);
     const alpha = (await read(sam)).find((row) => row.id === "alpha")!;
-    const accepted = await Promise.all([
+    async function blockedMoves<T>(lock: string, start: () => Promise<T>[]) {
+      const session = await pool.connect();
+      try {
+        await session.query("begin");
+        await session.query(lock, [workspaceId]);
+        const {
+          rows: [owner],
+        } = await session.query<{ pid: number }>(
+          "select pg_backend_pid() as pid",
+        );
+        const requests = start().map((request) => Promise.resolve(request));
+        await vi.waitFor(async () => {
+          const waiting = await pool.query(
+            `with recursive blocked(pid) as (
+            select $1::integer union select a.pid from pg_stat_activity a
+            join blocked b on b.pid=any(pg_blocking_pids(a.pid))
+          ) select pid from blocked where pid<>$1`,
+            [owner!.pid],
+          );
+          expect(waiting.rowCount).toBe(requests.length);
+        });
+        await session.query("commit");
+        return await Promise.all(requests);
+      } finally {
+        await session.query("rollback");
+        session.release();
+      }
+    }
+    const [denied] = await blockedMoves(
+      "update workspaces set capabilities=ARRAY['core','delivery'] where id=$1",
+      () => [move(sam, "echo", "beta").then((response) => response.statusCode)],
+    );
+    expect(denied).toBe(403);
+    await db
+      .update(workspaces)
+      .set({ capabilities: ["core", "product"] })
+      .where(eq(workspaces.id, workspaceId));
+    const lockRun =
+      "select id from context_index_runs where workspace_id=$1 and current for update";
+    const accepted = await blockedMoves(lockRun, () => [
       move(ada, "echo", "beta"),
       move(sam, "alpha", "delta", "before", alpha.priority.version),
     ]);
     expect(accepted.map((result) => result.statusCode)).toEqual([200, 200]);
     expect(await ordered(viewer)).toEqual(["echo", "beta", "alpha", "delta"]);
-    const race = await Promise.all([
+    const race = await blockedMoves(lockRun, () => [
       move(ada, "beta", "delta", "after"),
       move(sam, "beta", "echo"),
     ]);
     expect(race.map((r) => r.statusCode).sort()).toEqual([200, 409]);
     expect(
       race.find((r) => r.statusCode === 409)!.json().error.message,
-    ).toContain(race[0].statusCode === 200 ? "Ada" : "Sam");
+    ).toContain(race[0]!.statusCode === 200 ? "Ada" : "Sam");
     const undo = (headers: typeof ada, id: string, version: string) =>
       app.inject({
         method: "POST",
@@ -200,7 +239,7 @@ test.skipIf(!databaseUrl)(
     expect(
       (await undo(ada, "echo", accepted[0]!.json().version)).statusCode,
     ).toBe(409);
-    const winner = race[0].statusCode === 200 ? ada : sam;
+    const winner = race[0]!.statusCode === 200 ? ada : sam;
     expect(
       (
         await undo(

@@ -1,3 +1,5 @@
+import { matchesReviewedChange } from "./delivery-review.js";
+import { checkPriority, priorityRows } from "./story-priority.js";
 import { registerAccountPreferenceRoutes } from "./account-preferences.js";
 import { approveStoryPost } from "./approve-story-post.js";
 import { registerDiscussions } from "./discussions.js";
@@ -175,6 +177,7 @@ import { revokeWorkspaceAccess } from "./revoke-workspace-access.js";
 import {
   recordStoryDepartures,
   type StoryDepartures,
+  updateEndedAssignments,
 } from "./story-assignments.js";
 import {
   changeRunnerAccess,
@@ -225,6 +228,7 @@ import {
   revokeUserSessions,
   sessionCookieName,
   verifyPassword,
+  formatHandle,
 } from "@werkli/auth";
 import {
   accountIdentitiesResponseSchema,
@@ -3924,15 +3928,10 @@ export async function createApp(options: AppOptions) {
         await tx
           .delete(federationConsents)
           .where(eq(federationConsents.userId, user.id));
-        await tx
-          .update(federationHandles)
-          .set({
-            enabled: false,
-            userId: null,
-            signingKeyEncrypted: "",
-            version: randomUUID(),
-          })
-          .where(eq(federationHandles.userId, user.id));
+        const affected = await tx.execute<{ workspace_id: string }>(sql`
+          select workspace_id from workspace_memberships where user_id=${user.id}
+          union select o.workspace_id from workspace_owners o join organization_memberships m using (organization_id)
+          where m.user_id=${user.id} order by workspace_id`);
         await revokeWorkspaceAccess(tx, null, user.id, user.id);
         await tx.execute(
           sql`delete from workspace_invitations where invited_by=${user.id} or user_id=${user.id}`,
@@ -3943,6 +3942,23 @@ export async function createApp(options: AppOptions) {
         await tx.execute(
           sql`delete from workspace_memberships where user_id=${user.id}`,
         );
+        for (const row of affected.rows)
+          await recordStoryDepartures(
+            tx,
+            row.workspace_id,
+            user.id,
+            { id: user.id, name: "Ghost" },
+            request.id,
+          );
+        await tx
+          .update(federationHandles)
+          .set({
+            enabled: false,
+            userId: null,
+            signingKeyEncrypted: "",
+            version: randomUUID(),
+          })
+          .where(eq(federationHandles.userId, user.id));
         await tx.execute(
           sql`delete from oidc_identities where user_id=${user.id}`,
         );
@@ -5622,8 +5638,7 @@ export async function createApp(options: AppOptions) {
         return members.map(({ id, name, handle, origin }) => ({
           id,
           name,
-          handle:
-            handle && origin ? `@${handle}@${new URL(origin).host}` : null,
+          handle: handle && origin ? formatHandle(handle, origin) : null,
         }));
       },
     );
@@ -10884,9 +10899,21 @@ export async function createApp(options: AppOptions) {
             .map((story) => story.stableId),
         );
         return db.transaction(async (tx) => {
-          await authorizeWorkspace(tx, user.id, workspaceId, action, {
-            forShare: true,
-          });
+          const currentAccess = await authorizeWorkspace(
+            tx,
+            user.id,
+            workspaceId,
+            action,
+            {
+              forShare: true,
+            },
+          );
+          if (!platformExtensions.deliveryAction(currentAccess))
+            throw new HttpError(
+              403,
+              "priority_forbidden",
+              "You cannot reorder Stories.",
+            );
           const conflict = new HttpError(
             409,
             "priority_conflict",
@@ -10896,25 +10923,15 @@ export async function createApp(options: AppOptions) {
             sql`select id from context_index_runs where id=${run.id} and current for update`,
           );
           if (!locked.rowCount) throw conflict;
-          const result = await tx.execute<{
-            id: string;
-            position: number;
-            version: string;
-            actor: string | null;
-          }>(sql`
-          select p.story_id as id,p.position,p.version,u.name as actor
-          from story_priorities p left join users u on u.id=p.actor_id
-          where p.connection_id=${run.connectionId} order by p.position`);
-          const cards = result.rows.filter((row) => column.has(row.id));
-          const from = cards.findIndex((card) => card.id === move.id);
-          const card = cards[from];
-          if (!card) throw conflict;
-          if (card.version !== move.version)
-            throw new HttpError(
-              409,
-              "priority_conflict",
-              `${card.actor ?? "Another member"} moved this Story. It is now number ${from + 1} in this column.`,
-            );
+          const cards = (await priorityRows(tx, run.connectionId)).filter(
+            (row) => column.has(row.id),
+          );
+          const { index: from } = checkPriority(
+            cards,
+            move.id,
+            move.version,
+            conflict,
+          );
           const order = cards.map((row) => row.id);
           order.splice(from, 1);
           let to: number;
@@ -11307,6 +11324,13 @@ export async function createApp(options: AppOptions) {
                 action: auditEvents.action,
                 metadata: auditEvents.metadata,
                 actorId: auditEvents.actorId,
+                indexedPlacement: sql<
+                  string | null
+                >`case when ${auditEvents.action}='story.delivery_reviewed' then (
+                  select indexed_revision from story_placement_results
+                  where connection_id=${context.run.connectionId} and story_id=${artifact.stableId}
+                    and requested_version::text=${auditEvents.metadata}#>>'{delivery,placement,acceptedVersion}'
+                ) end`,
               })
               .from(auditEvents)
               .where(
@@ -11336,7 +11360,10 @@ export async function createApp(options: AppOptions) {
       const merged = new Map(
         history
           ?.filter((row) => row.action === "story.delivery_reviewed")
-          .map(({ metadata }) => [metadata.mergeRevision, metadata.delivery]),
+          .map(({ metadata, indexedPlacement }) => [
+            indexedPlacement ?? metadata.mergeRevision,
+            metadata.delivery,
+          ]),
       );
       const decision = history?.find(
         ({ action, metadata }) =>
@@ -11344,6 +11371,26 @@ export async function createApp(options: AppOptions) {
           (metadata.scopeChanged !== undefined ||
             metadata.from !== metadata.to),
       );
+      const lastChange = history?.find(
+        ({ action }) =>
+          action === "story.delivery" || action === "story.assignment_ended",
+      );
+      const proposal = deliveryProposalSchema.safeParse(
+        merged.get(context.run.revision),
+      ).data;
+      const undoUntil =
+        lastChange && typeof lastChange.metadata.at === "string"
+          ? Date.parse(lastChange.metadata.at) + 60000
+          : 0;
+      const reviewedUndoUntil =
+        proposal?.actorId === user.id &&
+        !proposal.placement &&
+        platformExtensions.deliveryAction(context.access) &&
+        lastChange?.metadata.revision === context.run.revision &&
+        matchesReviewedChange(proposal.event, lastChange.metadata) &&
+        undoUntil > Date.now()
+          ? new Date(undoUntil).toISOString()
+          : undefined;
       const ended = new Set<string>();
       const changes = history
         ?.filter((row) => row.action !== "story.delivery_reviewed")
@@ -11351,11 +11398,8 @@ export async function createApp(options: AppOptions) {
         .flatMap(({ metadata, actorId, action }) => {
           const event = deliveryEventSchema.parse(metadata);
           if (action === "story.merge_observed") return { event, actorId };
-          if (action === "story.assignment_ended") {
-            for (const handle of event.removed) ended.add(handle);
-          } else {
-            for (const handle of event.added)
-              ended.delete(handle.toLowerCase());
+          updateEndedAssignments(ended, action, event);
+          if (action !== "story.assignment_ended") {
             event.removed = event.removed.filter(
               (handle) => !ended.has(handle.toLowerCase()),
             );
@@ -11410,6 +11454,7 @@ export async function createApp(options: AppOptions) {
             .data?.assignees.filter((handle) => ended.has(handle.toLowerCase()))
         : undefined;
       return artifactDetailSchema.parse({
+        reviewedUndoUntil,
         delivery: delivery && {
           ...delivery,
           ...(decision?.metadata.scopeChanged === true && {

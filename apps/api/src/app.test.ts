@@ -14949,7 +14949,10 @@ Merged in 2024. Tracker: completed.
       const { index, headers, path, base, read, workspaceId } =
         await deliveryFixture();
       const status = action === "reopen" ? "done" : "not-started";
-      await index(pinnedRevision, `delivery: {status: ${status}}`);
+      await index(
+        pinnedRevision,
+        `delivery: {status: ${status}, assignees: ["@lin@remote.example"]}`,
+      );
       const coordinator = { origin, cookie: await signIn("other@example.com") };
       const [other] = await database.db
         .select()
@@ -14982,6 +14985,7 @@ Merged in 2024. Tracker: completed.
         .where(eq(workspaceMemberships.userId, other!.id));
       const result = await move(head);
       expect(result.statusCode, result.body).toBe(200);
+      expect(repositoryFiles[0]!.content).toContain("@lin@remote.example");
       await index(head, "", true);
       expect((await read()).delivery).toEqual({
         status: "in-progress",
@@ -15003,129 +15007,195 @@ Merged in 2024. Tracker: completed.
     45000,
   );
 
-  test("a lost push response places a Story once and Undo restores its neighbors", async () => {
-    const { index, headers, base, path } = await deliveryFixture("approved", {
-      alpha: "not-started",
-      delta: "not-started",
-      first: "in-review",
-      last: "in-review",
-    });
-    await index(pinnedRevision, "delivery: {status: not-started}");
-    const other = { origin, cookie: await signIn() };
-    const list = async (actor = headers) => {
-      const response = await app.inject({
-        headers: actor,
-        url: `${base}/artifacts?type=story&storyWork=true`,
+  test.each([false, true])(
+    "a lost push response places a Story once and Undo restores its neighbors, skipped revision: %s",
+    async (skip) => {
+      const { index, headers, base, path } = await deliveryFixture("approved", {
+        alpha: "not-started",
+        delta: "not-started",
+        first: "in-review",
+        last: "in-review",
       });
-      return (
-        response.json().artifacts as {
-          id: string;
-          priority: { version: string; position: number };
-        }[]
-      ).sort((a, b) => a.priority.position - b.priority.position);
-    };
-    const initial = await list();
-    const version = (id: string) =>
-      initial.find((row) => row.id === id)!.priority.version;
-    const root = await mkdtemp(join(tmpdir(), "placement-"));
-    onTestFinished(() => rm(root, { recursive: true, force: true }));
-    const git = (...args: string[]) =>
-      execFileSync(
-        "git",
-        ["-c", "user.name=Ada", "-c", "user.email=ada@example.com", ...args],
-        { cwd: root, encoding: "utf8" },
-      ).trim();
-    git("init", "-q", "-b", "main");
-    await mkdir(join(root, "context/product/stories"), { recursive: true });
-    let pushes = 0;
-    publishStory = async (input) => {
-      pushes++;
-      await writeFile(join(root, path), input.files[0]!.content);
-      git("add", path);
-      git("commit", "-qm", input.message);
-      head = git("rev-parse", "HEAD");
-      repositoryFiles = [{ path, content: git("show", `HEAD:${path}`) + "\n" }];
-      throw new Error("Lost response after push");
-    };
-    const change = (undo = false) =>
-      app.inject({
+      await index(pinnedRevision, "delivery: {status: not-started}");
+      const other = { origin, cookie: await signIn() };
+      const list = async (actor = headers) => {
+        const response = await app.inject({
+          headers: actor,
+          url: `${base}/artifacts?type=story&storyWork=true`,
+        });
+        return (
+          response.json().artifacts as {
+            id: string;
+            priority: { version: string; position: number };
+          }[]
+        ).sort((a, b) => a.priority.position - b.priority.position);
+      };
+      const initial = await list();
+      const version = (id: string) =>
+        initial.find((row) => row.id === id)!.priority.version;
+      const root = await mkdtemp(join(tmpdir(), "placement-"));
+      onTestFinished(() => rm(root, { recursive: true, force: true }));
+      const git = (...args: string[]) =>
+        execFileSync(
+          "git",
+          ["-c", "user.name=Ada", "-c", "user.email=ada@example.com", ...args],
+          { cwd: root, encoding: "utf8" },
+        ).trim();
+      git("init", "-q", "-b", "main");
+      await mkdir(join(root, "context/product/stories"), { recursive: true });
+      let pushes = 0;
+      publishStory = async (input) => {
+        pushes++;
+        await writeFile(join(root, path), input.files[0]!.content);
+        git("add", path);
+        git("commit", "-qm", input.message);
+        head = git("rev-parse", "HEAD");
+        repositoryFiles = [
+          { path, content: git("show", `HEAD:${path}`) + "\n" },
+        ];
+        throw new Error("Lost response after push");
+      };
+      const change = (undo = false) =>
+        app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/delivery`,
+          payload: {
+            path,
+            baseRevision: undo ? head : pinnedRevision,
+            action: undo ? "undo" : "in-review",
+            ...(!undo && {
+              placement: {
+                version: version("internal-0"),
+                side: "after",
+                anchor: "first",
+                anchorVersion: version("first"),
+              },
+            }),
+          },
+        });
+      const moved = await change();
+      expect(moved.statusCode, moved.body).toBe(200);
+      expect(repositoryFiles[0]!.content).toContain("status: in-review");
+      if (skip) {
+        git("commit", "--allow-empty", "-qm", "Unrelated change");
+        await index(git("rev-parse", "HEAD"), "delivery: {status: in-review}");
+      } else await index(head, "", true);
+      expect((await change()).statusCode).toBe(409);
+      expect(pushes).toBe(1);
+      expect((await list(other)).map((row) => row.id)).toEqual([
+        "alpha",
+        "delta",
+        "first",
+        "internal-0",
+        "last",
+      ]);
+      const undo = await change(true);
+      expect(undo.statusCode, undo.body).toBe(200);
+      await index(head, "", true);
+      expect(repositoryFiles[0]!.content).toContain("status: not-started");
+      expect((await list()).map((row) => row.id)).toEqual(
+        initial.map((row) => row.id),
+      );
+      const stale = await change();
+      expect(stale.statusCode).toBe(409);
+      expect(stale.json().error.message).toMatch(/Administrator.*number 2/);
+      expect(pushes).toBe(2);
+      const restored = await list(other);
+      const again = await app.inject({
         method: "POST",
         headers,
         url: `${base}/stories/delivery`,
         payload: {
           path,
-          baseRevision: undo ? head : pinnedRevision,
-          action: undo ? "undo" : "in-review",
-          ...(!undo && {
-            placement: {
-              version: version("internal-0"),
-              side: "after",
-              anchor: "first",
-              anchorVersion: version("first"),
-            },
-          }),
+          action: "in-review",
+          baseRevision: head,
+          placement: {
+            version: restored[1]!.priority.version,
+            side: "before",
+            anchor: "last",
+            anchorVersion: version("last"),
+          },
         },
       });
-    const moved = await change();
-    expect(moved.statusCode, moved.body).toBe(200);
-    expect(repositoryFiles[0]!.content).toContain("status: in-review");
-    await index(head, "", true);
-    expect((await change()).statusCode).toBe(409);
-    expect(pushes).toBe(1);
-    expect((await list(other)).map((row) => row.id)).toEqual([
-      "alpha",
-      "delta",
-      "first",
-      "internal-0",
-      "last",
-    ]);
-    const undo = await change(true);
-    expect(undo.statusCode, undo.body).toBe(200);
-    await index(head, "", true);
-    expect(repositoryFiles[0]!.content).toContain("status: not-started");
-    expect((await list()).map((row) => row.id)).toEqual(
-      initial.map((row) => row.id),
+      expect(again.statusCode, again.body).toBe(200);
+      await index(head, "", true);
+      const reorder = await app.inject({
+        method: "POST",
+        headers: other,
+        url: `${base}/stories/priority`,
+        payload: {
+          id: "internal-0",
+          version: again.json().placementVersion,
+          status: "in-review",
+          side: "after",
+          anchor: "last",
+        },
+      });
+      expect(reorder.statusCode, reorder.body).toBe(200);
+      expect((await change(true)).statusCode).toBe(409);
+      expect(pushes).toBe(3);
+      expect((await list()).at(-1)?.id).toBe("internal-0");
+      expect(git("show", `HEAD:${path}`)).toContain("status: in-review");
+    },
+    30000,
+  );
+
+  test("get_artifact shows permitted Story delivery and active Assignees", async () => {
+    const { index, headers, path, base } = await deliveryFixture();
+    await index(
+      pinnedRevision,
+      `delivery: {status: done, assignees: ["@ada@team.example", "@lin@remote.example"]}`,
     );
-    const stale = await change();
-    expect(stale.statusCode).toBe(409);
-    expect(stale.json().error.message).toMatch(/Administrator.*number 2/);
-    expect(pushes).toBe(2);
-    const restored = await list(other);
-    const again = await app.inject({
+    const response = await app.inject({
       method: "POST",
       headers,
-      url: `${base}/stories/delivery`,
+      url: `${base}/mcp`,
       payload: {
-        path,
-        action: "in-review",
-        baseRevision: head,
-        placement: {
-          version: restored[1]!.priority.version,
-          side: "before",
-          anchor: "last",
-          anchorVersion: version("last"),
-        },
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "get_artifact", arguments: { idOrPath: path } },
       },
     });
-    expect(again.statusCode, again.body).toBe(200);
-    await index(head, "", true);
-    const reorder = await app.inject({
-      method: "POST",
-      headers: other,
-      url: `${base}/stories/priority`,
-      payload: {
-        id: "internal-0",
-        version: again.json().placementVersion,
-        status: "in-review",
-        side: "after",
-        anchor: "last",
-      },
+    expect(response.statusCode, response.body).toBe(200);
+    expect(
+      JSON.parse(response.json().result.content[0].text).artifact.delivery,
+    ).toEqual({ status: "done", assignees: ["@ada@team.example"] });
+  }, 30000);
+
+  test("deleting an account ends its assignments before retiring the Handle", async () => {
+    const { index, workspaceId, read } = await deliveryFixture();
+    const email = "other@example.com";
+    const cookie = await signIn(email);
+    const [account] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.email, email));
+    const userId = account!.id;
+    await database.db
+      .insert(workspaceMemberships)
+      .values({ workspaceId, userId, roles: ["viewer"] });
+    await database.db
+      .insert(federationHandles)
+      .values({
+        handle: "sam",
+        userId,
+        personalActorId: crypto.randomUUID(),
+        origin: "https://team.example",
+        enabled: false,
+        signingKeyEncrypted: "",
+      });
+    await index(
+      pinnedRevision,
+      `delivery: {status: in-review, assignees: ["@sam@team.example"]}`,
+    );
+    expect((await deleteAccount(cookie, email)).statusCode).toBe(204);
+    expect(await read()).toMatchObject({
+      delivery: { assignees: [] },
+      deliveryCleanup: ["@sam@team.example"],
+      deliveryHistory: [{ cause: "departure", removed: ["@sam@team.example"] }],
     });
-    expect(reorder.statusCode, reorder.body).toBe(200);
-    expect((await change(true)).statusCode).toBe(409);
-    expect(pushes).toBe(3);
-    expect((await list()).at(-1)?.id).toBe("internal-0");
-    expect(git("show", `HEAD:${path}`)).toContain("status: in-review");
   }, 30000);
 
   test("Undo reverses the actor's latest manual delivery change and refuses intervening edits", async () => {
@@ -15921,6 +15991,7 @@ Merged in 2024. Tracker: completed.
     ["direct", "start", ""],
     ["forge_review", "start", "early"],
     ["forge_review", "start", "late"],
+    ["forge_review", "start", "skipped"],
     ["forge_review", "start", "stale"],
     ["forge_review", "assign", ""],
     ["forge_review", "reconcile", ""],
@@ -16015,7 +16086,11 @@ Merged in 2024. Tracker: completed.
           base: { ref: "main", sha: pinnedRevision },
           state: closed ? "closed" : "open",
           merged,
-          merge_commit_sha: merged ? acceptedRevision : null,
+          merge_commit_sha: merged
+            ? timing === "skipped"
+              ? "f".repeat(40)
+              : acceptedRevision
+            : null,
           updated_at: new Date().toISOString(),
         };
         if (endpoint.endsWith("/pulls/1")) {
@@ -16145,16 +16220,16 @@ Merged in 2024. Tracker: completed.
         },
         deliveryHistory: [],
       });
-      const notify = async (merged: boolean) => {
+      const notify = async (merged: boolean, action?: string) => {
         const deliveryId = crypto.randomUUID();
         await database.db.insert(gitForgeWebhookDeliveries).values({
           connectionId: forge!.id,
           deliveryId,
-          event: merged ? "pull_request" : "pull_request_rejected",
+          event: merged || action ? "pull_request" : "pull_request_rejected",
           checksum: "a".repeat(64),
           rawBody: JSON.stringify({
             number: 1,
-            action: merged ? "closed" : "reviewed",
+            action: action ?? (merged ? "closed" : "reviewed"),
             repository: { id: 7 },
             review: { type: "reject", content: "Needs changes" },
             pull_request: reviewPayload,
@@ -16194,6 +16269,22 @@ Merged in 2024. Tracker: completed.
       closed = true;
       expect((await read()).deliveryReview.state).toBe("closed");
       expect((await other()).delivery.status).toBe("not-started");
+      if (assigning) {
+        const pending = async () =>
+          (
+            await app.inject({
+              headers: second,
+              url: `${base}/artifacts?type=story&storyWork=true`,
+            })
+          ).json().artifacts[0].delivery.pending;
+        await notify(false, "closed");
+        expect(await pending()).toBeFalsy();
+        closed = false;
+        expect((await read()).deliveryReview.state).toBe("pending");
+        await notify(false, "reopened");
+        expect(await pending()).toBe(true);
+        closed = true;
+      }
       if (mode === "direct") {
         protectedBranch = false;
         expect((await change()).json()).toMatchObject({ reviewUrl: null });
@@ -16237,6 +16328,9 @@ Merged in 2024. Tracker: completed.
           );
           expect(await positions(headers)).toEqual(ordered);
           if (timing === "stale") {
+            expect(ordered[0]!.priority).toMatchObject({
+              failedPlacement: response.json().placementVersion,
+            });
             const undo = await app.inject({
               method: "POST",
               headers,
@@ -16272,6 +16366,26 @@ Merged in 2024. Tracker: completed.
           expect(accepted.deliveryHistory).toMatchObject([
             { cause: action, actor: "Administrator" },
           ]);
+        }
+        if (assigning) {
+          expect((await read()).reviewedUndoUntil).toEqual(expect.any(String));
+          publishStory = async (input) => {
+            expect(input.advanceSource).toBe(false);
+            expect(input.files[0]!.content).toContain("@ada@team.example");
+            return {
+              revision: "e".repeat(40),
+              branch: input.branch,
+              filesWritten: 1,
+            };
+          };
+          const undo = await app.inject({
+            method: "POST",
+            headers,
+            url: `${base}/stories/delivery`,
+            payload: { path, baseRevision: acceptedRevision, action: "undo" },
+          });
+          expect(undo.statusCode, undo.body).toBe(200);
+          expect(undo.json().reviewUrl).toBe(reviewUrl);
         }
         if (timing && timing !== "stale") {
           const undo = await app.inject({

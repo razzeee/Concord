@@ -1,5 +1,11 @@
+import { matchesReviewedChange } from "./delivery-review.js";
+import { checkPriority, priorityRows } from "./story-priority.js";
 import { configuredWorktreeRoot } from "./worktree-root.js";
-import { endedAssignments, type StoryDepartures } from "./story-assignments.js";
+import {
+  endedAssignments,
+  updateEndedAssignments,
+  type StoryDepartures,
+} from "./story-assignments.js";
 import {
   canRecordCodeReview,
   insertCodeReview,
@@ -1594,7 +1600,7 @@ export function registerPlatformExtensionRoutes(
     workspaceId: string,
     connectionId: string,
     storyId: string,
-    status: string | undefined,
+    status: z.infer<typeof storyDeliverySchema>["status"] | undefined,
   ) {
     const [row] = await reader
       .select({ action: auditEvents.action, metadata: auditEvents.metadata })
@@ -1749,6 +1755,60 @@ export function registerPlatformExtensionRoutes(
     };
   }
 
+  async function preparePlacement(
+    tx: Parameters<Parameters<Database["transaction"]>[0]>[0],
+    repo: typeof repositoryConnections.$inferSelect,
+    delivery: Pick<
+      z.infer<typeof deliveryProposalSchema>,
+      "storyId" | "event"
+    > & { placement?: z.infer<typeof changeStoryDeliverySchema>["placement"] },
+  ) {
+    if (delivery.placement) {
+      const { version, side, anchor, anchorVersion } = delivery.placement;
+      const conflict = new ExtensionHttpError(
+        409,
+        "priority_conflict",
+        "The order changed. Check the latest order and try again.",
+      );
+      const locked = await tx.execute(sql`select id from context_index_runs
+          where connection_id=${repo.id} and current and revision=${repo.currentRevision} for update`);
+      if (!locked.rowCount) throw conflict;
+      const rows = await priorityRows(tx, repo.id);
+      const { card, index } = checkPriority(
+        rows,
+        delivery.storyId,
+        version,
+        conflict,
+      );
+      if (delivery.event.from === delivery.event.to) throw conflict;
+      if (side || anchor || anchorVersion) {
+        const target = rows.find((row) => row.id === anchor);
+        if (
+          !side ||
+          !target ||
+          target === card ||
+          target.version !== anchorVersion ||
+          (delivery.event.cause !== "undo" &&
+            target.status !== delivery.event.to)
+        )
+          throw conflict;
+      }
+      const previous = rows[index - 1];
+      return {
+        ...delivery.placement,
+        acceptedVersion: crypto.randomUUID(),
+        restore: previous
+          ? {
+              side: "after" as const,
+              anchor: previous.id,
+              anchorVersion: previous.version,
+            }
+          : {},
+      };
+    }
+    return undefined;
+  }
+
   async function publishContextBatch(
     ctx: WorkspaceActorContext,
     reply: FastifyReply,
@@ -1779,7 +1839,7 @@ export function registerPlatformExtensionRoutes(
         review?: {
           sourceTimestamp: string;
           pullRequestUrl: string;
-          action: string;
+          action: GitForgePullRequestEvent["action"] | "merged";
           pin: NonNullable<typeof codeReviews.$inferSelect.repositoryPin>;
         };
       };
@@ -1891,63 +1951,9 @@ export function registerPlatformExtensionRoutes(
           skills ? "skill_repository_changed" : "stale_base",
           `Workspace publication settings changed. Reload the ${subject} and retry.`,
         );
-      let placement: z.infer<typeof acceptedPlacementSchema> | undefined;
-      if (delivery?.placement) {
-        const { version, side, anchor, anchorVersion } = delivery.placement;
-        const conflict = new ExtensionHttpError(
-          409,
-          "priority_conflict",
-          "The order changed. Check the latest order and try again.",
-        );
-        const locked = await tx.execute(sql`select id from context_index_runs
-          where connection_id=${repo.id} and current and revision=${repo.currentRevision} for update`);
-        if (!locked.rowCount) throw conflict;
-        const { rows } = await tx.execute<{
-          id: string;
-          version: string;
-          status: string;
-          actor: string | null;
-        }>(sql`select p.story_id as id,p.version,p.status,u.name as actor
-          from story_priorities p left join users u on u.id=p.actor_id
-          where p.connection_id=${repo.id} order by p.position`);
-        const index = rows.findIndex((row) => row.id === delivery.storyId);
-        const card = rows[index];
-        if (!card || delivery.event.from === delivery.event.to) throw conflict;
-        if (card.version !== version) {
-          const number = rows
-            .slice(0, index + 1)
-            .filter((row) => row.status === card.status).length;
-          throw new ExtensionHttpError(
-            409,
-            "priority_conflict",
-            `${card.actor ?? "Another member"} moved this Story. It is now number ${number} in this column.`,
-          );
-        }
-        if (side || anchor || anchorVersion) {
-          const target = rows.find((row) => row.id === anchor);
-          if (
-            !side ||
-            !target ||
-            target === card ||
-            target.version !== anchorVersion ||
-            (delivery.event.cause !== "undo" &&
-              target.status !== delivery.event.to)
-          )
-            throw conflict;
-        }
-        const previous = rows[index - 1];
-        placement = {
-          ...delivery.placement,
-          acceptedVersion: crypto.randomUUID(),
-          restore: previous
-            ? {
-                side: "after",
-                anchor: previous.id,
-                anchorVersion: previous.version,
-              }
-            : {},
-        };
-      }
+      const placement = delivery?.placement
+        ? await preparePlacement(tx, repo, delivery)
+        : undefined;
       const proposal = delivery && { ...delivery, placement };
       if (delivery?.review)
         await lockReviewSource(tx, ctx.workspaceId, delivery.review.pin);
@@ -6059,31 +6065,36 @@ export function registerPlatformExtensionRoutes(
         .limit(1);
       let accepted = last?.metadata.placement;
       if (last?.metadata.cause === "git") {
-        const [merge] = await db
-          .select({ metadata: auditEvents.metadata })
-          .from(auditEvents)
-          .where(
-            and(
-              eq(auditEvents.workspaceId, ctx.workspaceId),
-              eq(auditEvents.targetId, repo.id),
-              eq(auditEvents.action, "story.delivery_reviewed"),
-              sql`${auditEvents.metadata}->>'mergeRevision'=${baseRevision}`,
-              sql`${auditEvents.metadata}#>>'{delivery,storyId}'=${base.stableId}`,
-            ),
-          )
-          .limit(1);
-        const reviewed = deliveryProposalSchema.safeParse(
-          merge?.metadata.delivery,
-        ).data;
+        const result = await db.execute<{
+          metadata: Record<string, unknown>;
+          actor_id: string | null;
+          action: string;
+        }>(sql`
+          select a.metadata,a.actor_id,a.action from audit_events a
+          left join story_placement_results r on r.connection_id=${repo.id} and r.story_id=${base.stableId}
+            and r.indexed_revision=${baseRevision} and r.applied
+          where a.workspace_id=${ctx.workspaceId} and (
+            (a.target_id=${repo.id} and a.action='story.delivery_reviewed'
+              and a.metadata#>>'{delivery,storyId}'=${base.stableId}
+              and (a.metadata->>'mergeRevision'=${baseRevision} or
+                (a.metadata->>'mergeRevision'=r.accepted_revision and a.metadata#>>'{delivery,placement,acceptedVersion}'=r.requested_version::text)))
+            or (a.target_id=${base.stableId} and a.action='story.delivery'
+              and a.metadata->>'connectionId'=${repo.id} and a.metadata->>'revision'=r.accepted_revision
+              and a.metadata#>>'{placement,acceptedVersion}'=r.requested_version::text))
+          order by a.id desc limit 1`);
+        const merge = result.rows[0];
+        const reviewed =
+          merge?.action === "story.delivery"
+            ? {
+                actorId: merge.actor_id,
+                event: deliveryEventSchema.parse(merge.metadata),
+                placement: merge.metadata.placement,
+              }
+            : deliveryProposalSchema.safeParse(merge?.metadata.delivery).data;
         if (
-          !reviewed?.placement ||
+          !reviewed ||
           reviewed.actorId !== ctx.user.id ||
-          reviewed.event.from !== last.metadata.from ||
-          reviewed.event.to !== last.metadata.to ||
-          JSON.stringify(reviewed.event.added) !==
-            JSON.stringify(last.metadata.added) ||
-          JSON.stringify(reviewed.event.removed) !==
-            JSON.stringify(last.metadata.removed)
+          !matchesReviewedChange(reviewed.event, last.metadata)
         )
           throw conflict;
         accepted = reviewed.placement;
@@ -6159,7 +6170,7 @@ export function registerPlatformExtensionRoutes(
       action === "start" ||
       (assignIfUnassigned &&
         (action === "in-progress" || action === "reopen") &&
-        !before.assignees.length)
+        !(await activeAssignees(db, ctx.workspaceId, before.assignees)).length)
     ) {
       starter = await personalHandle(db, ctx.user.id);
       if (!starter)
@@ -7827,8 +7838,14 @@ export function registerPlatformExtensionRoutes(
     );
     const reviewStory = sql<string>`${auditEvents.metadata}->'delivery'->>'storyId'`;
     const [ranks, members, threads, events, repos] = await Promise.all([
-      db.execute<{ story_id: string; position: number; version: string }>(sql`
-        select story_id, position, version from story_priorities
+      db.execute<{
+        story_id: string;
+        position: number;
+        version: string;
+        accepted_revision: string | null;
+        failed: string | null;
+      }>(sql`
+        select story_id, position, version, accepted_revision, case when not applied then requested_version end as failed from story_priorities left join story_placement_results using(connection_id,story_id)
         where connection_id = ${run.connectionId} and story_id = any(array[${sql.join(
           ids.map((id) => sql`${id}`),
           sql`, `,
@@ -7956,6 +7973,26 @@ export function registerPlatformExtensionRoutes(
     const activeMembers = new Set(members);
     const ended = new Map<string, Set<string>>();
     const pending = new Map<string, string>();
+    const decisions = new Map<
+      string,
+      { at: number; closed: boolean; merged: boolean }
+    >();
+    for (const { action, metadata } of events) {
+      if (
+        action !== "story.delivery_reviewed" ||
+        typeof metadata.operationId !== "string" ||
+        typeof metadata.sourceTimestamp !== "string"
+      )
+        continue;
+      const at = Date.parse(metadata.sourceTimestamp);
+      const prior = decisions.get(metadata.operationId);
+      if (prior && (prior.merged || prior.at > at)) continue;
+      decisions.set(metadata.operationId, {
+        at,
+        closed: metadata.decision === "closed",
+        merged: typeof metadata.mergeRevision === "string",
+      });
+    }
     const merged = events.flatMap(({ metadata }) =>
       typeof metadata.mergeRevision === "string"
         ? [metadata.mergeRevision]
@@ -7977,6 +8014,8 @@ export function registerPlatformExtensionRoutes(
           ).map((row) => row.revision)
         : [],
     );
+    for (const row of ranks.rows)
+      if (row.accepted_revision) indexed.add(row.accepted_revision);
     const uncertain = new Set<string>();
     for (const { id, action, metadata } of events) {
       if (action === "story.delivery" || action === "story.review_observed") {
@@ -7986,9 +8025,7 @@ export function registerPlatformExtensionRoutes(
       if (action === "story.delivery" || action === "story.assignment_ended") {
         const event = deliveryEventSchema.parse(metadata);
         const removed = ended.get(id) ?? new Set<string>();
-        if (action === "story.assignment_ended")
-          for (const handle of event.removed) removed.add(handle.toLowerCase());
-        for (const handle of event.added) removed.delete(handle.toLowerCase());
+        updateEndedAssignments(removed, action, event);
         ended.set(id, removed);
         if (action === "story.delivery" && event.cause !== "git")
           pending.delete(id);
@@ -8010,7 +8047,11 @@ export function registerPlatformExtensionRoutes(
     const priority = new Map(
       ranks.rows.map((row) => [
         row.story_id,
-        { position: row.position, version: row.version },
+        {
+          position: row.position,
+          version: row.version,
+          ...(row.failed && { failedPlacement: row.failed }),
+        },
       ]),
     );
     return new Map(
@@ -8032,6 +8073,8 @@ export function registerPlatformExtensionRoutes(
               )
             : undefined;
         const removed = ended.get(id);
+        const decision = decisions.get(pending.get(id) ?? "");
+        const closed = decision?.closed && !decision.merged;
         const assignees =
           explicit?.assignees.map((handle) => handle.toLowerCase()) ?? [];
         const delivery = {
@@ -8043,7 +8086,7 @@ export function registerPlatformExtensionRoutes(
               ),
             ),
           ],
-          ...(pending.has(id) && { pending: true }),
+          ...(pending.has(id) && !closed && { pending: true }),
           ...(assignees.some((handle) => removed?.has(handle)) && {
             cleanup: true,
           }),
@@ -18093,7 +18136,7 @@ export function registerPlatformExtensionRoutes(
     {
       name: "get_artifact",
       description:
-        "Read a canonical artifact by stable ID or path, including outgoing relationships and source revision.",
+        "Read a canonical artifact by stable ID or path, including outgoing relationships, source revision and permitted Story delivery status and Assignees.",
       replay: "safe",
       inputSchema: {
         type: "object",
@@ -19648,6 +19691,22 @@ export function registerPlatformExtensionRoutes(
           ctx.workspaceId,
           options.encryptionKey,
         );
+        const delivery =
+          artifact.type === "story" &&
+          ctx.access.capabilities.includes("product")
+            ? await storyDelivery(ctx.workspaceId, ctx.access, artifact, run)
+            : undefined;
+        if (delivery && artifact.stableId && run.current) {
+          const ended = await endedAssignments(
+            db,
+            ctx.workspaceId,
+            run.connectionId,
+            artifact.stableId,
+          );
+          delivery.assignees = delivery.assignees.filter(
+            (handle) => !ended.has(handle.toLowerCase()),
+          );
+        }
         return respond({
           found: true,
           revision: run.revision,
@@ -19658,6 +19717,7 @@ export function registerPlatformExtensionRoutes(
             status: artifact.status,
             path: artifact.path,
             owners: owners.project(artifact.owners),
+            delivery,
             markdown: artifact.markdown,
           },
           relationships: rels.map((r) => ({

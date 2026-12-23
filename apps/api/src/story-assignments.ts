@@ -169,11 +169,21 @@ export async function endedAssignments(
     )
     .orderBy(asc(auditEvents.id));
   const ended = new Set<string>();
-  for (const row of rows) {
-    const event = deliveryEventSchema.parse(row.metadata);
-    if (row.action === "story.assignment_ended")
-      for (const handle of event.removed) ended.add(handle);
-    for (const handle of event.added) ended.delete(handle.toLowerCase());
-  }
+  for (const row of rows)
+    updateEndedAssignments(
+      ended,
+      row.action,
+      deliveryEventSchema.parse(row.metadata),
+    );
   return ended;
+}
+
+export function updateEndedAssignments(
+  ended: Set<string>,
+  action: string,
+  event: { added: string[]; removed: string[] },
+) {
+  if (action === "story.assignment_ended")
+    for (const handle of event.removed) ended.add(handle.toLowerCase());
+  for (const handle of event.added) ended.delete(handle.toLowerCase());
 }
