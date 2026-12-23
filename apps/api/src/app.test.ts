@@ -14010,6 +14010,7 @@ integration("walking-skeleton API", () => {
   async function deliveryFixture(
     status: "approved" | "archived" | "proposed" = "approved",
     neighbors: Record<string, string> = {},
+    designStory?: string,
   ) {
     const headers = { origin, cookie: await signIn() };
     const workspaceId = (
@@ -14020,7 +14021,9 @@ integration("walking-skeleton API", () => {
         payload: {
           name: "Checkout",
           slug: "checkout",
-          capabilities: ["core", "product"],
+          capabilities: designStory
+            ? ["core", "product", "design"]
+            : ["core", "product"],
         },
       })
     ).json().id;
@@ -14101,7 +14104,7 @@ type: story
 title: Checkout
 status: ${standing}
 owners: [ ${owner} ]
-capabilities: [ product ]
+capabilities: [ ${designStory === "internal-0" ? "product, design" : "product"} ]
 ${frontmatter}
 ---
 ## Description
@@ -14132,6 +14135,10 @@ Merged in 2024. Tracker: completed.
             path: `context/product/stories/${id}.md`,
             content: checkout.content
               .replace("internal-0", id)
+              .replace(
+                /^capabilities:.*$/m,
+                `capabilities: [ ${designStory === id ? "product, design" : "product"} ]`,
+              )
               .replace(
                 /^delivery:.*(?:\n +.*)*/m,
                 `delivery: {status: ${column}}`,
@@ -14229,13 +14236,18 @@ Merged in 2024. Tracker: completed.
     draftOnly = false,
     startWork = false,
     external = false,
+    designStory?: string,
   ) {
     const { index, read, workspaceId, adminId, path, base, headers } =
-      await deliveryFixture();
+      await deliveryFixture("approved", {}, designStory);
     await index(pinnedRevision, "delivery: {status: not-started}");
     await database.db
       .update(workspaces)
-      .set({ capabilities: ["core", "product", "delivery"] })
+      .set({
+        capabilities: designStory
+          ? ["core", "product", "design", "delivery"]
+          : ["core", "product", "delivery"],
+      })
       .where(eq(workspaces.id, workspaceId));
     const encrypted = encryptRepositoryCredential(
       { token: "secret" },
@@ -14817,12 +14829,13 @@ Merged in 2024. Tracker: completed.
     expect(result.statusCode, result.body).toBe(200);
   }, 60000);
 
-  async function externalFixture(number = 3) {
+  async function externalFixture(number = 3, designStory?: string) {
     const fixture = await linkedReviewFixture(
       "github",
       false,
       false,
       number === 3,
+      designStory,
     );
     const { base, path, headers, repo } = fixture;
     const url = `${base}/stories/internal-0/implementation-requests`;
@@ -17740,6 +17753,148 @@ Merged in 2024. Tracker: completed.
       );
     return forge!;
   }
+
+  async function revokeDesign(
+    workspaceId: string,
+    request: () => PromiseLike<{ statusCode: number; body: string }>,
+  ) {
+    const conn = await database.pool.connect();
+    try {
+      await conn.query("begin");
+      const lock = await conn.query(
+        "update workspaces set capabilities=array_remove(capabilities,'design') where id=$1 returning pg_backend_pid() as pid",
+        [workspaceId],
+      );
+      const pending = Promise.resolve(request());
+      await vi.waitFor(
+        async () =>
+          expect(
+            (
+              await database.pool.query(
+                "select 1 from pg_stat_activity where $1=any(pg_blocking_pids(pid))",
+                [lock.rows[0].pid],
+              )
+            ).rowCount,
+          ).toBeGreaterThan(0),
+        { timeout: 5000 },
+      );
+      await conn.query("commit");
+      const response = await pending;
+      expect(response.statusCode, response.body).toBe(403);
+    } finally {
+      await conn.query("rollback");
+      conn.release();
+    }
+  }
+
+  test.each(["read", "link"] as const)(
+    "disabling Design while waiting to %s implementation requests",
+    async (action) => {
+      const { workspaceId, url, headers, update, writes } =
+        await externalFixture(3, "internal-0");
+      await revokeDesign(workspaceId, () =>
+        action === "read" ? app.inject({ headers, url }) : update(),
+      );
+      expect(writes()).toBe(0);
+      await database.db
+        .update(workspaces)
+        .set({ capabilities: ["core", "product", "design", "delivery"] })
+        .where(eq(workspaces.id, workspaceId));
+      expect((await app.inject({ headers, url })).json()[0].links).toEqual([]);
+    },
+    60000,
+  );
+
+  test.each([
+    ["priority", "internal-0"],
+    ["priority", "alpha"],
+    ["direct", "internal-0"],
+    ["direct", "alpha"],
+    ["forge_review", "beta"],
+    ["assign", "internal-0"],
+  ] as const)(
+    "disabling Design while %s waits hides %s before the write",
+    async (mode, design) => {
+      const priority = mode === "priority";
+      const { index, workspaceId, headers, path, base } = await deliveryFixture(
+        "approved",
+        {
+          alpha: priority ? "not-started" : "in-progress",
+          beta: "not-started",
+        },
+        design,
+      );
+      if (mode === "forge_review") {
+        await connectDeliveryForge(workspaceId);
+        await database.db
+          .update(workspaces)
+          .set({ contextPublicationMode: "forge_review" })
+          .where(eq(workspaces.id, workspaceId));
+      }
+      await index(pinnedRevision, "delivery: {status: not-started}");
+      const list = async () =>
+        (
+          await app.inject({
+            headers,
+            url: `${base}/artifacts?type=story&storyWork=true`,
+          })
+        ).json().artifacts as {
+          id: string;
+          priority: { version: string; position: number };
+        }[];
+      const initial = await list();
+      expect(initial.map((row) => row.id)).toEqual([
+        "alpha",
+        "beta",
+        "internal-0",
+      ]);
+      let writes = 0;
+      publishStory = async (input) => {
+        writes++;
+        return {
+          revision: "b".repeat(40),
+          branch: input.branch,
+          filesWritten: 1,
+        };
+      };
+      const placement = {
+        version: initial[2]!.priority.version,
+        side: "before",
+        anchor: "alpha",
+        anchorVersion: initial[0]!.priority.version,
+      };
+      await revokeDesign(workspaceId, () =>
+        app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/${priority ? "priority" : "delivery"}`,
+          payload: priority
+            ? {
+                id: "internal-0",
+                version: placement.version,
+                side: "before",
+                anchor: "alpha",
+                status: "not-started",
+              }
+            : {
+                path,
+                baseRevision: pinnedRevision,
+                ...(mode === "assign"
+                  ? { action: "assign", assignees: ["@ada@team.example"] }
+                  : { action: "in-progress", placement }),
+              },
+        }),
+      );
+      expect(writes).toBe(0);
+      expect((await list()).map((row) => row.id)).not.toContain(design);
+      await database.db
+        .update(workspaces)
+        .set({ capabilities: ["core", "product", "design"] })
+        .where(eq(workspaces.id, workspaceId));
+      expect(await list()).toEqual(initial);
+    },
+    60000,
+  );
 
   test.each(["in-progress", "reopen"])(
     "board action %s assigns only unassigned Stories",

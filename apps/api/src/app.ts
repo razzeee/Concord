@@ -11196,6 +11196,10 @@ export async function createApp(options: AppOptions) {
               "priority_forbidden",
               "You cannot reorder Stories.",
             );
+          platformExtensions.checkStoryCapabilities(
+            context.access,
+            currentAccess,
+          );
           const conflict = new HttpError(
             409,
             "priority_conflict",

@@ -191,6 +191,7 @@ import { workbenchPreviews } from "./workbench-preview.js";
 import {
   getSessionContext,
   loadWorkspaceAccess,
+  loadWorkspaceMembership,
   repositoryWriteAccess,
   verifyRepositoryAccess,
   sessionCookieName,
@@ -1794,6 +1795,23 @@ export function registerPlatformExtensionRoutes(
     };
   }
 
+  function checkStoryCapabilities(
+    before: WorkspaceAccess,
+    current: WorkspaceAccess,
+  ) {
+    if (
+      before.capabilities.length !== current.capabilities.length ||
+      !before.capabilities.every((capability) =>
+        current.capabilities.includes(capability),
+      )
+    )
+      throw new ExtensionHttpError(
+        403,
+        "capability_disabled",
+        "Workspace capabilities changed. Refresh the Story and try again.",
+      );
+  }
+
   async function priorityColumns(
     workspaceId: string,
     access: WorkspaceAccess,
@@ -2013,6 +2031,7 @@ export function registerPlatformExtensionRoutes(
             "role_forbidden",
             "You cannot edit stories in this workspace.",
           );
+        if (delivery) checkStoryCapabilities(ctx.access, access);
         action = allowed;
         if (delivery?.event.cause === "departure") {
           const ended = await endedAssignments(
@@ -6427,6 +6446,7 @@ export function registerPlatformExtensionRoutes(
             { forUpdate: true },
           );
           if (!access || !deliveryAction(access)) throw conflict;
+          checkStoryCapabilities(ctx.access, access);
           const [locked] = await tx
             .select()
             .from(repositoryConnections)
@@ -7650,8 +7670,17 @@ export function registerPlatformExtensionRoutes(
   app.get(implementationRoute, async (request, reply) => {
     const ctx = await implementationAccess(request, reply);
     if (!ctx) return;
-    const { workspaceId, storyId, access } = ctx;
+    const { workspaceId, storyId } = ctx;
     return db.transaction(async (tx) => {
+      const access = await loadWorkspaceMembership(
+        tx,
+        ctx.user.id,
+        workspaceId,
+        { forShare: true },
+      );
+      if (!access)
+        throw new ExtensionHttpError(404, "not_found", "Workspace not found");
+      checkStoryCapabilities(ctx.access, access);
       await requireVisibleStory(tx, workspaceId, storyId, access);
       const repos = await tx
         .select({
@@ -7768,6 +7797,7 @@ export function registerPlatformExtensionRoutes(
           "role_forbidden",
           "You cannot change implementation links.",
         );
+      checkStoryCapabilities(ctx.access, access);
       const story = await requireVisibleStory(tx, workspaceId, storyId, access);
       if (
         story.path !== path ||
@@ -22650,6 +22680,7 @@ export function registerPlatformExtensionRoutes(
     inferredDone,
     storyListWork,
     priorityColumns,
+    checkStoryCapabilities,
     deliveryAction,
     deliveryReview,
     endStoryAssignments,
