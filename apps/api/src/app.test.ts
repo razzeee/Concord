@@ -14139,9 +14139,10 @@ Merged in 2024. Tracker: completed.
                 /^capabilities:.*$/m,
                 `capabilities: [ ${designStory === id ? "product, design" : "product"} ]`,
               )
+              .replace(/^delivery:.*(?:\n +.*)*\n/m, "")
               .replace(
-                /^delivery:.*(?:\n +.*)*/m,
-                `delivery: {status: ${column}}`,
+                /^type: story$/m,
+                `type: story\ndelivery: {status: ${column}}`,
               ),
           })),
         ]),
@@ -18409,6 +18410,64 @@ Merged in 2024. Tracker: completed.
     60000,
   );
 
+  test.each(["assign", "git", "move"])(
+    "materializing implicit delivery preserves priority only for assignment: %s",
+    async (action) => {
+      const { index, workspaceId, adminId, path, headers, base } =
+        await deliveryFixture("approved", {
+          alpha: "in-progress",
+          beta: "in-progress",
+        });
+      await index(pinnedRevision, "");
+      await activeImplementation(workspaceId, adminId, path, "internal-0");
+      const card = async () =>
+        (
+          await app.inject({
+            headers,
+            url: `${base}/artifacts?type=story&storyWork=true`,
+          })
+        )
+          .json()
+          .artifacts.find((item: { id: string }) => item.id === "internal-0");
+      const original = await card();
+      expect(original).toMatchObject({
+        delivery: { status: "in-progress" },
+        priority: { position: 3 },
+      });
+      if (action === "assign") {
+        publishStory = async (input) => {
+          repositoryFiles = input.files;
+          head = "e".repeat(40);
+          return { revision: head, branch: input.branch, filesWritten: 1 };
+        };
+        const response = await app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/delivery`,
+          payload: {
+            path,
+            baseRevision: pinnedRevision,
+            action,
+            assignees: ["@ada@team.example"],
+          },
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        await index(head, "", true);
+      } else {
+        await index(
+          "b".repeat(40),
+          `delivery: {status: ${action === "move" ? "in-review" : "in-progress"}, assignees: ["@ada@team.example"]}`,
+        );
+      }
+      const updated = await card();
+      if (action === "move") {
+        expect(updated.priority.position).toBe(1);
+        expect(updated.priority.version).not.toBe(original.priority.version);
+      } else expect(updated.priority).toEqual(original.priority);
+    },
+    30000,
+  );
+
   test.each(["anchor", "reset", "scope"])(
     "Board placement uses an inferred %s",
     async (scenario) => {
@@ -19491,6 +19550,7 @@ Merged in 2024. Tracker: completed.
     ["forge_review", "assign", ""],
     ["forge_review", "assign", "unplaced"],
     ["forge_review", "assign", "combined"],
+    ["forge_review", "assign", "implicit"],
     ["forge_review", "start", "superseded"],
     ["forge_review", "start", "unplaced"],
     ["forge_review", "start", "delayed"],
@@ -19499,14 +19559,16 @@ Merged in 2024. Tracker: completed.
   ] as const)(
     "delivery respects %s policy and protected branches across sessions for %s %s",
     async (mode, action, timing) => {
+      const implicit = timing === "implicit";
       const placed =
+        !implicit &&
         timing &&
         !["unplaced", "combined", "superseded", "delayed"].includes(timing);
       const reset = timing === "reset";
       const { index, workspaceId, headers, path, base, read, adminId } =
         await deliveryFixture(
           "approved",
-          placed
+          placed || implicit
             ? {
                 alpha: reset ? "not-started" : "in-progress",
                 beta: reset ? "not-started" : "in-progress",
@@ -19515,7 +19577,11 @@ Merged in 2024. Tracker: completed.
         );
       const assigning = action === "assign";
       const replaceTeam = assigning && timing === "unplaced";
-      const proposedTeam = replaceTeam ? ["@sam@team.example"] : [];
+      const proposedTeam = implicit
+        ? ["@ada@team.example"]
+        : replaceTeam
+          ? ["@sam@team.example"]
+          : [];
       if (replaceTeam) {
         await signIn("other@example.com");
         const [peer] = await database.db
@@ -19535,10 +19601,11 @@ Merged in 2024. Tracker: completed.
         });
       }
       const departing = action === "reconcile";
-      const nextStatus = action === "start" ? "in-progress" : "not-started";
+      const nextStatus =
+        action === "start" || implicit ? "in-progress" : "not-started";
       await index(
         pinnedRevision,
-        reset
+        reset || implicit
           ? ""
           : departing
             ? `delivery: {status: not-started, assignees: ["@sam@team.example"]}`
@@ -19546,7 +19613,7 @@ Merged in 2024. Tracker: completed.
               ? `delivery: {status: not-started, assignees: ["${timing === "unplaced" ? "@Ada@Team.Example" : "@ada@team.example"}"]}`
               : "delivery: {status: not-started}",
       );
-      if (reset)
+      if (reset || implicit)
         await activeImplementation(workspaceId, adminId, path, "internal-0");
       const second = { origin, cookie: await signIn() };
       const positions = async (actor = second) => {
@@ -19561,7 +19628,7 @@ Merged in 2024. Tracker: completed.
           }[]
         ).sort((a, b) => a.priority.position - b.priority.position);
       };
-      const initial = placed ? await positions() : [];
+      const initial = placed || implicit ? await positions() : [];
       const placement = placed
         ? {
             version: initial[2]!.priority.version,
@@ -19662,7 +19729,7 @@ Merged in 2024. Tracker: completed.
         expect(input.files[0]!.content).toContain("Independent Git edit");
         expect(input.files[0]!.content).toContain(`status: ${nextStatus}`);
         expect(input.files[0]!.content.includes("@ada@team.example")).toBe(
-          action === "start",
+          action === "start" || implicit,
         );
         return { revision, branch: input.branch, filesWritten: 1 };
       };
@@ -19763,6 +19830,22 @@ Merged in 2024. Tracker: completed.
       }
       expect(submissions).toBe(1);
       expect(writes).toBe(1);
+      if (implicit) {
+        expect((await read()).deliveryReview.state).toBe("pending");
+        closed = true;
+        merged = true;
+        expect((await read()).deliveryReview.state).toBe("merged");
+        await notifyReview(forge!.id, reviewPayload, true);
+        await index(
+          acceptedRevision,
+          'delivery: {status: in-progress, assignees: ["@ada@team.example"]}',
+        );
+        expect((await positions()).map((row) => row.priority)).toEqual(
+          initial.map((row) => row.priority),
+        );
+        expect((await read()).reviewedUndoUntil).toEqual(expect.any(String));
+        return;
+      }
       const other = async () =>
         (
           await app.inject({

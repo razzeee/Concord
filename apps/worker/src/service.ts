@@ -6435,6 +6435,7 @@ async function recordExternalDelivery(
       value === undefined ? { status: "not-started" } : value,
     ).data;
   }
+  const materialized: SQL[] = [];
   for (const story of stories) {
     if (story.run !== runId || !story.id) continue;
     const recorded = manual.filter((row) => row.id === story.id);
@@ -6451,6 +6452,21 @@ async function recordExternalDelivery(
       before.status = retained;
       if (story.properties.delivery === undefined) after.status = retained;
     }
+    if (
+      old &&
+      old.properties.delivery === undefined &&
+      story.properties.delivery !== undefined &&
+      after.status !== "not-started" &&
+      (published
+        ? recorded.some(
+            ({ metadata }) =>
+              metadata.revision === data.revision &&
+              metadata.from === after.status &&
+              metadata.to === after.status,
+          )
+        : before.status === after.status && after.assignees.length)
+    )
+      materialized.push(sql`(${story.id},${after.status})`);
     const original = new Set(before.assignees.map((ref) => ref.toLowerCase()));
     for (const { metadata } of recorded)
       for (const ref of deliveryEventSchema.parse(metadata).added)
@@ -6567,6 +6583,10 @@ async function recordExternalDelivery(
       });
     }
   }
+  if (materialized.length)
+    await tx.execute(sql`update story_priorities p set status = s.status
+      from (values ${sql.join(materialized, sql`, `)}) as s(id,status)
+      where p.connection_id=${data.connectionId} and p.story_id=s.id and p.status='not-started'`);
 }
 
 export async function processContextIndex(
