@@ -114,6 +114,7 @@ export const pullRequestsQuerySchema = object({
 });
 
 export const createWorkbenchRequestSchema = object({
+  codingRequestId: c.idSchema.optional(),
   finding: c.findingRequestSchema.optional(),
   repositoryId: c.idSchema.optional(),
   expectedRevision: c.commitShaSchema.optional(),
@@ -1480,7 +1481,10 @@ export const workspaceContracts: Record<string, HttpContract> = {
   ),
   "POST /workbench/threads": response(
     201,
-    c.workbenchThreadCreatedSchema,
+    c.workbenchThreadCreatedSchema.extend({
+      deliveryError: optionalString,
+      deliveryReviewUrl: optionalString,
+    }),
     createWorkbenchRequestSchema,
   ),
   "GET /workbench/threads/:threadId/pr-stack": read(c.prStackSchema),

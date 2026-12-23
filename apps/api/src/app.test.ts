@@ -34,6 +34,7 @@ import {
   deliverStoryRemoval,
 } from "@werkli/auth/federation";
 import { decideWorkspaceAction } from "@werkli/policy";
+import { closeInteractiveSession } from "./interactive-workbench.js";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14000,7 +14001,9 @@ integration("walking-skeleton API", () => {
     });
   });
 
-  async function deliveryFixture(status: "approved" | "archived" = "approved") {
+  async function deliveryFixture(
+    status: "approved" | "archived" | "proposed" = "approved",
+  ) {
     const headers = { origin, cookie: await signIn() };
     const workspaceId = (
       await app.inject({
@@ -14149,97 +14152,219 @@ Merged in 2024. Tracker: completed.
     };
   }
 
-  test("Story delivery starts outside Workbench and survives a second session", async () => {
-    const { index, headers, path, base, read } = await deliveryFixture();
-    await index(
-      pinnedRevision,
-      `delivery: {status: not-started, assignees: ["@lin@remote.example"]}`,
-    );
-    const second = { origin, cookie: await signIn() };
-    const root = await mkdtemp(join(tmpdir(), "delivery-"));
-    onTestFinished(() => rm(root, { recursive: true, force: true }));
-    const git = (...args: string[]) =>
-      execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
-    git("init", "-q", "-b", "main");
-    await mkdir(join(root, "context/product/stories"), { recursive: true });
-    repositoryFiles[0]!.content += "\nIndependent Git edit\n";
-    await writeFile(join(root, path), repositoryFiles[0]!.content);
-    git("add", path);
-    git(
-      "-c",
-      "user.name=Ada",
-      "-c",
-      "user.email=ada@example.com",
-      "commit",
-      "-qm",
-      "External edit",
-    );
-    git("clone", "-q", "--bare", ".", "origin.git");
-    head = git("rev-parse", "HEAD");
-    const original = head;
-    publishStory = async (input) => {
-      const result = execFileSync(
-        process.execPath,
-        [
-          "--import",
-          "tsx",
-          "--input-type=module",
-          "-e",
-          `
+  test.each(["Start work", "Start coding", "Retry delivery"])(
+    "%s records Story delivery across sessions",
+    async (action) => {
+      const coding = action !== "Start work";
+      const status = coding ? "proposed" : "approved";
+      const { index, headers, path, base, read, workspaceId, adminId } =
+        await deliveryFixture(status);
+      await index(
+        pinnedRevision,
+        action === "Start coding"
+          ? ""
+          : `delivery: {status: not-started, assignees: ["@lin@remote.example"]}`,
+      );
+      const second = { origin, cookie: await signIn() };
+      const root = await mkdtemp(join(tmpdir(), "delivery-"));
+      onTestFinished(() => rm(root, { recursive: true, force: true }));
+      const git = (...args: string[]) =>
+        execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+      git("init", "-q", "-b", "main");
+      await mkdir(join(root, "context/product/stories"), { recursive: true });
+      repositoryFiles[0]!.content += "\nIndependent Git edit\n";
+      await writeFile(join(root, path), repositoryFiles[0]!.content);
+      git("add", path);
+      git(
+        "-c",
+        "user.name=Ada",
+        "-c",
+        "user.email=ada@example.com",
+        "commit",
+        "-qm",
+        "External edit",
+      );
+      git("clone", "-q", "--bare", ".", "origin.git");
+      head = git("rev-parse", "HEAD");
+      const original = head;
+      publishStory = async (input) => {
+        const result = execFileSync(
+          process.execPath,
+          [
+            "--import",
+            "tsx",
+            "--input-type=module",
+            "-e",
+            `
         import {publishContextBatch} from "./src/import.ts";
         const [root,input]=JSON.parse(process.argv[1]);
         console.log(JSON.stringify(await publishContextBatch(root,input,true)));
       `,
-          JSON.stringify([root, { ...input, url: join(root, "origin.git") }]),
-        ],
-        { cwd: new URL("../../runner/", import.meta.url), encoding: "utf8" },
+            JSON.stringify([root, { ...input, url: join(root, "origin.git") }]),
+          ],
+          { cwd: new URL("../../runner/", import.meta.url), encoding: "utf8" },
+        );
+        head = git("--git-dir=origin.git", "rev-parse", "main");
+        repositoryFiles = [
+          {
+            path,
+            content: git("--git-dir=origin.git", "show", `main:${path}`) + "\n",
+          },
+        ];
+        return JSON.parse(result);
+      };
+      const change = (action: string) =>
+        app.inject({
+          method: "POST",
+          url: `${base}/stories/delivery`,
+          headers,
+          payload: { path, action, baseRevision: pinnedRevision },
+        });
+      if (coding) {
+        vi.stubEnv("WERKLI_WORKTREE_ROOT", join(root, "worktrees"));
+        onTestFinished(() => {
+          vi.unstubAllEnvs();
+        });
+        const key = Buffer.alloc(32, 7).toString("base64");
+        const secret = encryptRepositoryCredential({ token: "local" }, key);
+        const [forge] = await database.db
+          .insert(gitForgeConnections)
+          .values({
+            workspaceId,
+            provider: "forgejo",
+            baseUrl: `file://${root}`,
+            accountId: 1,
+            accountUsername: "local",
+            apiTokenEncrypted: secret,
+            webhookSecretEncrypted: secret,
+          })
+          .returning();
+        git("clone", "-q", "--bare", ".", "team/app.git");
+        await database.db.insert(repositoryConnections).values({
+          workspaceId,
+          kind: "primary_application",
+          gitForgeConnectionId: forge!.id,
+          externalRepositoryId: 1,
+          fullName: "team/app",
+          defaultBranch: "main",
+          ref: "main",
+          currentRevision: original,
+          url: `file://${root}/team/app.git`,
+        });
+        await database.db.insert(workspaceAgentProfiles).values({
+          workspaceId,
+          scope: "workspace_bot",
+          name: "Implementation",
+          provider: "openai-completions",
+          model: "gpt-4o-mini",
+          baseUrl: "http://127.0.0.1:1",
+          encryptedCredential: secret,
+          enabled: true,
+          createdByUserId: adminId,
+        });
+        const threads = `${base}/workbench/threads`;
+        const codingRequestId = crypto.randomUUID();
+        const viewer = await signIn("other@example.com");
+        const [other] = await database.db
+          .select()
+          .from(users)
+          .where(eq(users.email, "other@example.com"));
+        await database.db
+          .insert(workspaceMemberships)
+          .values({ workspaceId, userId: other!.id, roles: ["viewer"] });
+        const forbidden = await app.inject({
+          method: "POST",
+          url: threads,
+          headers: { origin, cookie: viewer },
+          payload: {
+            storyPath: path,
+            storyRevision: pinnedRevision,
+            codingRequestId,
+          },
+        });
+        expect(forbidden.statusCode).toBe(403);
+        const start = (storyPath: string) =>
+          app.inject({
+            method: "POST",
+            url: threads,
+            headers,
+            payload: {
+              storyPath,
+              storyRevision: pinnedRevision,
+              codingRequestId,
+            },
+          });
+        expect(
+          (await start("context/product/stories/missing.md")).statusCode,
+        ).toBe(409);
+        expect(head).toBe(original);
+        const setMode = (contextPublicationMode: "direct" | "forge_review") =>
+          database.db
+            .update(workspaces)
+            .set({ contextPublicationMode })
+            .where(eq(workspaces.id, workspaceId));
+        if (action === "Retry delivery") await setMode("forge_review");
+        const created = await start(path);
+        expect(created.statusCode, created.body).toBe(201);
+        onTestFinished(() => closeInteractiveSession(created.json().id));
+        expect(created.json()).toMatchObject({
+          storyPath: path,
+          storyRevision: pinnedRevision,
+        });
+        if (action === "Retry delivery") {
+          expect(created.json().deliveryError).toMatch(/review/i);
+          expect(head).toBe(original);
+          await setMode("direct");
+        } else expect(created.json().deliveryError).toBeUndefined();
+        const replay = await start(path);
+        expect(replay.json().id).toBe(created.json().id);
+        if (action === "Retry delivery")
+          expect(replay.json().deliveryError).toBeTruthy();
+        else expect(replay.json().deliveryError).toBeUndefined();
+        const resume = await app.inject({
+          url: `${threads}/${created.json().id}`,
+          headers: second,
+        });
+        expect(resume.json().thread).toMatchObject({ storyPath: path });
+        if (action === "Retry delivery") {
+          expect(head).toBe(original);
+          expect((await change("start")).statusCode).toBe(200);
+        }
+      } else {
+        const start = await change("start");
+        expect(start.statusCode, start.body).toBe(200);
+      }
+      expect(git("--git-dir=origin.git", "log", "-1", "--format=%an %P")).toBe(
+        `Administrator ${original}`,
       );
-      head = git("--git-dir=origin.git", "rev-parse", "main");
-      repositoryFiles = [
-        {
-          path,
-          content: git("--git-dir=origin.git", "show", `main:${path}`) + "\n",
-        },
-      ];
-      return JSON.parse(result);
-    };
-    const change = (action: string) =>
-      app.inject({
-        method: "POST",
-        url: `${base}/stories/delivery`,
-        headers,
-        payload: { path, action, baseRevision: pinnedRevision },
+      expect(repositoryFiles[0]!.content).toContain("Independent Git edit");
+      if (action !== "Start coding")
+        expect(repositoryFiles[0]!.content).toContain("@lin@remote.example");
+      await index(head, "", true);
+      const result = (
+        await app.inject({
+          url: `${base}/artifact?path=${path}`,
+          headers: second,
+        })
+      ).json();
+      expect(result).toMatchObject({
+        artifact: { owners: ["Product"], status },
+        delivery: { status: "in-progress", assignees: ["@ada@team.example"] },
+        deliveryHistory: [
+          {
+            cause: action === "Start coding" ? "coding" : "start",
+            actor: "Administrator",
+            at: expect.any(String),
+            from: "not-started",
+            to: "in-progress",
+          },
+        ],
       });
-    const start = await change("start");
-    expect(start.statusCode, start.body).toBe(200);
-    expect(git("--git-dir=origin.git", "log", "-1", "--format=%an %P")).toBe(
-      `Administrator ${original}`,
-    );
-    expect(repositoryFiles[0]!.content).toContain("Independent Git edit");
-    expect(repositoryFiles[0]!.content).toContain("@lin@remote.example");
-    await index(head, "", true);
-    const result = (
-      await app.inject({
-        url: `${base}/artifact?path=${path}`,
-        headers: second,
-      })
-    ).json();
-    expect(result).toMatchObject({
-      artifact: { owners: ["Product"], status: "approved" },
-      delivery: { status: "in-progress", assignees: ["@ada@team.example"] },
-      deliveryHistory: [
-        {
-          cause: "start",
-          actor: "Administrator",
-          at: expect.any(String),
-          from: "not-started",
-          to: "in-progress",
-        },
-      ],
-    });
-    expect((await read()).delivery).toEqual(result.delivery);
-    expect((await change("done")).statusCode).toBe(409);
-  }, 30000);
+      expect((await read()).delivery).toEqual(result.delivery);
+      expect((await change("done")).statusCode).toBe(409);
+    },
+    30000,
+  );
 
   test("delivery enforces access and review, confirms open work and reconciles a lost push response", async () => {
     const { index, workspaceId, adminId, path, base, read } =

@@ -4,6 +4,7 @@ import type { WorkbenchPermissionMode } from "@werkli/contracts";
 import { PlayIcon } from "lucide-react";
 import * as werkli from "@/api/generated/werkli";
 import { useWorkspace } from "@/lib/page-primitives";
+import { useCodingDelivery } from "@/lib/coding-delivery";
 import { WorkbenchPermissionModePicker } from "@/components/workbench-permission-mode-picker";
 import {
   useWorkbenchReadiness,
@@ -30,6 +31,7 @@ import {
 } from "@/components/ai-elements";
 
 export type ThreadStory = {
+  coding?: boolean;
   storyArtifactId: string;
   storyPath: string;
   storyRevision: string;
@@ -47,6 +49,7 @@ export function threadStoryPin(
   if (!story.id) return undefined;
   const target = story.properties?.target_repository_id;
   return {
+    coding: true,
     storyArtifactId: story.id,
     storyPath: story.path,
     storyRevision: revision,
@@ -70,6 +73,7 @@ function NewThreadDialogForm({
   onCreated: (thread: { id: string; number?: number }) => void;
 }) {
   const client = useQueryClient();
+  const delivery = useCodingDelivery(workspaceId);
   const { data: workspace } = useWorkspace(workspaceId);
   const [repositoryId, setRepositoryId] = useState(
     story?.targetRepositoryId ?? "",
@@ -96,6 +100,7 @@ function NewThreadDialogForm({
   const createThread = werkli.usePostApiWorkspacesWorkspaceIdWorkbenchThreads({
     mutation: {
       onSuccess: async (res) => {
+        if (story?.coding) delivery.report(res);
         await client.invalidateQueries({
           queryKey:
             werkli.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryKey(
@@ -119,6 +124,7 @@ function NewThreadDialogForm({
           data: {
             ...(trimmedTitle ? { title: trimmedTitle } : {}),
             prompt: trimmedPrompt,
+            ...(story?.coding && { codingRequestId: delivery.codingRequestId }),
             ...(story && {
               storyArtifactId: story.storyArtifactId,
               storyPath: story.storyPath,

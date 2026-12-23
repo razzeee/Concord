@@ -4736,13 +4736,15 @@ function StoryDelivery({
               <li className="wrap-anywhere py-2" key={event.at}>
                 <p>
                   {event.actor ?? "Git"}{" "}
-                  {event.cause === "start"
-                    ? "started work"
-                    : event.cause === "reopen"
-                      ? "reopened the Story"
-                      : event.from === event.to
-                        ? "changed Assignees"
-                        : `changed ${deliveryLabels[event.from]} to ${deliveryLabels[event.to]}`}
+                  {event.cause === "coding"
+                    ? "started coding"
+                    : event.cause === "start"
+                      ? "started work"
+                      : event.cause === "reopen"
+                        ? "reopened the Story"
+                        : event.from === event.to
+                          ? "changed Assignees"
+                          : `changed ${deliveryLabels[event.from]} to ${deliveryLabels[event.to]}`}
                   .
                 </p>
                 {!!event.added.length && (
@@ -5555,6 +5557,7 @@ function ArtifactPage() {
 
                     {showImplementCard && artifact.id ? (
                       <ImplementStoryCard
+                        trackDelivery={isStory && !detail.data.historical}
                         key={`${artifact.path}:${detail.data.indexedRevision}`}
                         targetRepositoryId={storyTargetRepositoryId}
                         workspaceId={workspaceId}
