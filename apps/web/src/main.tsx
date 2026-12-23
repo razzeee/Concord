@@ -4615,7 +4615,7 @@ function StoryDelivery({
   editable: boolean;
   refresh: () => void;
 }) {
-  const { status, assignees, uncertain } = detail.delivery!;
+  const { status, assignees, uncertain, scopeChanged } = detail.delivery!;
   const review = detail.deliveryReview;
   const cleanup = detail.deliveryCleanup;
   const { list, loadingMembers } = useWorkspaceMembersDirectory(workspaceId);
@@ -4684,6 +4684,23 @@ function StoryDelivery({
           <Badge variant="secondary">{deliveryLabels[status]}</Badge>
         )}
       </div>
+      {scopeChanged && (
+        <p role="status">
+          {status === "done"
+            ? "The specification changed after completion. Confirm whether the Story is still Done."
+            : "The specification changed during implementation. Check the new scope before completing the Story."}
+        </p>
+      )}
+      {scopeChanged && editable && status === "done" && (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={disabled}
+          onClick={() => change("done")}
+        >
+          Keep Done
+        </Button>
+      )}
       {editable && (status === "done" || status === "not-started") && (
         <Button
           variant="outline"
@@ -4927,7 +4944,11 @@ function StoryDelivery({
             {detail.deliveryHistory.map((event) => (
               <li className="wrap-anywhere py-2" key={event.at}>
                 <p>
-                  {event.mergeOutcome ? (
+                  {event.scopeChanged ? (
+                    "The specification changed."
+                  ) : event.scopeChanged === false ? (
+                    `${event.actor ?? "An editor"} kept the Story Done.`
+                  ) : event.mergeOutcome ? (
                     `${event.actor}: ${mergeOutcomes[event.mergeOutcome]}`
                   ) : (
                     <>
@@ -11441,6 +11462,7 @@ function ProductStories({
     const prs = prsByPath.get(story.path);
     if (
       !story.authoritative ||
+      story.scopeChanged ||
       byPath.has(story.path) ||
       !draftsReady ||
       !stories.data ||
@@ -12047,6 +12069,11 @@ function ProductStories({
                         {mergeLink(draft)}
                       </div>
                     ))}
+                    {story.scopeChanged && (
+                      <span className="text-xs font-medium">
+                        Specification changed
+                      </span>
+                    )}
                     {parents.map((parent, index) => (
                       <span
                         key={index}

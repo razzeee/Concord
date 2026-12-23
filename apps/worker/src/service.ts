@@ -140,7 +140,11 @@ import {
   deliveryEventSchema,
   storyDeliverySchema,
 } from "@werkli/contracts";
-import { parseContextSnapshot, validateContextDraft } from "@werkli/context";
+import {
+  parseContextSnapshot,
+  storyScopeChanged,
+  validateContextDraft,
+} from "@werkli/context";
 import {
   analysisSessionAttempts,
   analysisSessionEvents,
@@ -6199,6 +6203,8 @@ async function recordExternalDelivery(
     .select({
       run: indexedContextArtifacts.runId,
       id: indexedContextArtifacts.stableId,
+      path: indexedContextArtifacts.path,
+      markdown: indexedContextArtifacts.markdown,
       properties: indexedContextArtifacts.properties,
     })
     .from(indexedContextArtifacts)
@@ -6215,7 +6221,7 @@ async function recordExternalDelivery(
   const prior = new Map(
     stories
       .filter((row) => row.run === previous?.id)
-      .map((row) => [row.id, row.properties]),
+      .map((row) => [row.id, row]),
   );
   const manual = await tx
     .select({ id: auditEvents.targetId, metadata: auditEvents.metadata })
@@ -6245,7 +6251,7 @@ async function recordExternalDelivery(
     );
     if (published && !departures.length) continue;
     const old = prior.get(story.id);
-    const before = read(old?.delivery);
+    const before = read(old?.properties.delivery);
     const after = read(story.properties.delivery);
     if (!before || !after) continue;
     const original = new Set(before.assignees.map((ref) => ref.toLowerCase()));
@@ -6259,12 +6265,56 @@ async function recordExternalDelivery(
     const removed = before.assignees.filter(
       (ref) => !current.has(ref.toLowerCase()),
     );
-    if (before.status === after.status && !added.length && !removed.length)
+    const changed = old && storyScopeChanged(old, story);
+    const scopeChanged =
+      before.status === after.status &&
+      before.status !== "not-started" &&
+      changed;
+    if (
+      !scopeChanged &&
+      before.status === after.status &&
+      !added.length &&
+      !removed.length
+    )
       continue;
-    if (old && !published)
+    if (old && !published) {
+      const [publication] =
+        changed && before.status === "done"
+          ? await tx
+              .select({
+                actorId: auditEvents.actorId,
+                actor: users.name,
+              })
+              .from(contextDrafts)
+              .innerJoin(
+                auditEvents,
+                and(
+                  eq(auditEvents.workspaceId, contextDrafts.workspaceId),
+                  eq(auditEvents.action, "context_draft.publication_requested"),
+                  sql`${auditEvents.metadata}->>'deliveryDraftId' = ${contextDrafts.id}::text`,
+                  sql`${auditEvents.metadata}->>'deliveryHash' = encode(sha256(convert_to(${contextDrafts.publishedMarkdown},'UTF8')),'hex')`,
+                ),
+              )
+              .leftJoin(users, eq(users.id, auditEvents.actorId))
+              .where(
+                and(
+                  eq(contextDrafts.workspaceId, data.workspaceId),
+                  eq(contextDrafts.connectionId, data.connectionId),
+                  eq(contextDrafts.path, story.path),
+                  eq(contextDrafts.status, "published"),
+                  eq(contextDrafts.publishedRevision, data.revision),
+                  eq(
+                    contextDrafts.renderedMarkdown,
+                    contextDrafts.publishedMarkdown,
+                  ),
+                ),
+              )
+              .orderBy(desc(auditEvents.id))
+              .limit(1)
+          : [];
       await recordAudit(tx, {
         workspaceId: data.workspaceId,
-        actorId: null,
+        actorId: publication?.actorId ?? null,
         action: "story.delivery",
         targetType: "story",
         targetId: story.id,
@@ -6273,8 +6323,13 @@ async function recordExternalDelivery(
         metadata: {
           connectionId: data.connectionId,
           revision: data.revision,
-          cause: "git",
-          actor: null,
+          cause: publication
+            ? after.status === "done"
+              ? "done"
+              : "reopen"
+            : "git",
+          ...(scopeChanged && { scopeChanged: !publication }),
+          actor: publication?.actor ?? null,
           at: new Date().toISOString(),
           from: before.status,
           to: after.status,
@@ -6282,6 +6337,7 @@ async function recordExternalDelivery(
           removed,
         },
       });
+    }
     const newlyAssigned = new Set(added.map((ref) => ref.toLowerCase()));
     for (const { actorId, requestId, metadata } of departures) {
       const { handle, at, actor, revision } = metadata;

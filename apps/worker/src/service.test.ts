@@ -9478,6 +9478,7 @@ integration("workspace worker durability", () => {
       base: string;
       publisher: RepositoryDraftPublisher;
     },
+    delivery?: "done" | "in-progress",
   ) {
     await database.db
       .update(workspaces)
@@ -9512,7 +9513,7 @@ integration("workspace worker durability", () => {
       type === "story"
         ? "## Description\nReviewed.\n\n## Acceptance criteria\n- Accepted.\n"
         : "Reviewed.\n";
-    const content = `---\nid: ${type}-reviewed-payments\ntype: ${type}\ntitle: Reviewed payments\nstatus: active\nowners: [product@example.com]\ncapabilities: [product]\nrelationships: []\n---\n${markdown}`;
+    const content = `---\nid: ${type}-reviewed-payments\ntype: ${type}\ntitle: Reviewed payments\nstatus: active\nowners: [product@example.com]\ncapabilities: [product]\nrelationships: []\n${delivery ? `delivery: {status: ${delivery}}\n` : ""}---\n${markdown}`;
     const [repository] = await database.db
       .insert(repositoryConnections)
       .values({
@@ -9544,7 +9545,9 @@ integration("workspace worker durability", () => {
         baseRevision,
         baseGeneration: repository!.generation,
         baseSourceGeneration: repository!.sourceGeneration,
-        baseContent: content.replace("Reviewed.", "Base."),
+        baseContent: content
+          .replace("Reviewed.", "Base.")
+          .replace("status: in-progress", "status: done"),
         artifact: {
           id: `${type}-reviewed-payments`,
           type,
@@ -10615,7 +10618,12 @@ integration("workspace worker durability", () => {
   test.each(["feature", "story"] as const)(
     "Forgejo review webhooks approve, reject, stale, and close a correlated review without publishing its draft for %s",
     async (type) => {
-      const fixture = await createReviewPublication(undefined, type);
+      const fixture = await createReviewPublication(
+        undefined,
+        type,
+        undefined,
+        type === "story" ? "in-progress" : undefined,
+      );
       const [review] = await database.db.select().from(contextReviews);
       await database.db
         .update(contextReviews)
@@ -10733,6 +10741,12 @@ integration("workspace worker durability", () => {
         expect(await database.db.select().from(contextReviews)).toMatchObject([
           { state: event.expected },
         ]);
+        if (type === "story") {
+          expect(
+            await database.db.select().from(repositoryConnections),
+          ).toMatchObject([{ currentRevision: fixture.baseRevision }]);
+          expect(fixture.draft.baseContent).toContain("status: done");
+        }
       }
 
       expect(resolver).not.toHaveBeenCalled();
@@ -11021,7 +11035,16 @@ integration("workspace worker durability", () => {
     "a merged Forgejo review reads the exact merge revision and publishes once when authorized: %o",
     async (scenario) => {
       const { type, order } = scenario;
-      const fixture = await createReviewPublication(undefined, type);
+      const fixture = await createReviewPublication(
+        undefined,
+        type,
+        undefined,
+        type === "story"
+          ? order === "push-first"
+            ? "in-progress"
+            : "done"
+          : undefined,
+      );
       const tracked = "protectedSource" in scenario;
       if (tracked) await protectSource();
       const [review] = await database.db.select().from(contextReviews);

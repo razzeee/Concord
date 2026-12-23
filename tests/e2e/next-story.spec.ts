@@ -192,4 +192,11 @@ test("hide delivered stories without changing their approval status", async ({
   pr.storyRevision = "b".repeat(40);
   await page.reload();
   await expect(delivered).toBeVisible();
+  pr.storyRevision = revision;
+  Object.assign(stories[0]!, {
+    scopeChanged: true,
+    properties: { delivery: { status: "done" } },
+  });
+  await page.reload();
+  await expect(delivered).toContainText("Specification changed");
 });

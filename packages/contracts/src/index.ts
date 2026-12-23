@@ -1993,6 +1993,7 @@ export const artifactCollectionSchema = z
     filters: artifactSearchFiltersSchema,
     artifacts: z.array(
       indexedContextArtifactSchema.extend({
+        scopeChanged: z.boolean().optional(),
         storyDates: storyDatesSchema.optional(),
       }),
     ),
@@ -2022,6 +2023,7 @@ const deliveryActionSchema = z.enum([
   ...storyDeliverySchema.shape.status.options,
 ]);
 export const deliveryEventSchema = z.object({
+  scopeChanged: z.boolean().optional(),
   mergeOutcome: z
     .enum(["open-work", "unverified", "requires-review", "write-failed"])
     .optional(),
@@ -2066,7 +2068,10 @@ export const artifactDetailSchema = artifactIndexMetadataSchema
     deliveryCleanup: z.array(z.string()).optional(),
     assignedBy: z.string().optional(),
     delivery: storyDeliverySchema
-      .extend({ uncertain: z.boolean().optional() })
+      .extend({
+        uncertain: z.boolean().optional(),
+        scopeChanged: z.boolean().optional(),
+      })
       .optional(),
     connectionId: idSchema,
     historical: z.boolean().optional(),
@@ -2417,7 +2422,10 @@ export const reviewSuggestionSchema = proposalSchema.extend({
   current: z.string().nullable(),
 });
 export type ReviewSuggestion = z.infer<typeof reviewSuggestionSchema>;
+const deliveryDecisionSchema = z.enum(["keep-done", "reopen"]).optional();
+export type DeliveryDecision = z.infer<typeof deliveryDecisionSchema>;
 export const submitContextChangeSchema = contextChangeSchema.extend({
+  deliveryDecision: deliveryDecisionSchema,
   suggestionId: idSchema.optional(),
   contentHash: z.string().regex(/^[a-f0-9]{64}$/),
   publicationMode: contextPublicationModeSchema,
@@ -2583,6 +2591,7 @@ export const contextDraftSchema = z
   .strict();
 export const contextDraftPreviewSchema = z
   .object({
+    reopenDiff: z.string().optional(),
     previousArtifact: draftArtifactInputSchema.nullable().optional(),
     contentHash: z.string().regex(/^[0-9a-f]{64}$/),
     markdown: z.string(),
@@ -2595,7 +2604,10 @@ export const contextDraftCollectionSchema = z
   .strict();
 export const storyDraftCollectionSchema = contextDraftCollectionSchema;
 export const publishContextDraftSchema = z
-  .object({ contentHash: z.string().regex(/^[0-9a-f]{64}$/) })
+  .object({
+    contentHash: z.string().regex(/^[0-9a-f]{64}$/),
+    deliveryDecision: deliveryDecisionSchema,
+  })
   .strict();
 export const resolveContextDraftSchema = z
   .object({

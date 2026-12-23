@@ -25,6 +25,7 @@ import {
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { DraftAiReviewCard } from "@/platform-views";
 import { ChangeComparison } from "@/components/change-comparison";
+import { useDeliveryDecision } from "@/components/delivery-decision";
 import { markdownBody, useWorkspace } from "@/lib/page-primitives";
 import { createUuid } from "@/lib/uuid";
 import { authoringOrigin, restoreEditSearch } from "@/lib/artifact-navigation";
@@ -226,6 +227,7 @@ export function SubmitContextChange({
     JSON.stringify(preview.variables.data) === JSON.stringify(data)
       ? preview.data
       : undefined;
+  const decision = useDeliveryDecision(current);
   const reviewKey = savedDraft?.id ?? requestId;
   const reviewData =
     reviewOnly && reviewUpdate
@@ -716,10 +718,11 @@ export function SubmitContextChange({
                     </AlertDescription>
                   </Alert>
                 )}
+                {!onRebase && decision.field}
                 <ChangeComparison
                   before={current.previousArtifact}
                   after={version.artifact}
-                  diff={current.diff}
+                  diff={decision.diff}
                   updating={Boolean(reviewUpdate)}
                 />
               </>
@@ -870,6 +873,7 @@ export function SubmitContextChange({
               hidden={Boolean(onRebase) || reviewOnly}
               disabled={
                 !current?.diff ||
+                decision.missing ||
                 Boolean(current.errors.length) ||
                 submit.isPending ||
                 checkReceipt
@@ -941,6 +945,7 @@ export function SubmitContextChange({
                       ...data,
                       publicationMode: mode,
                       contentHash: current.contentHash,
+                      ...decision.data,
                     },
                   }),
                 )

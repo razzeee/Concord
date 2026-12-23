@@ -240,6 +240,8 @@ import {
   artifactDetailSchema,
   deliveryEventSchema,
   storyDeliverySchema,
+  type DeliveryDecision,
+  type ContextDraftPreview,
   deliveryProposalSchema,
   artifactNeighborhoodSchema,
   artifactRelationshipTypeSchema,
@@ -331,6 +333,8 @@ import {
   editableArtifactFields,
   parseContextSnapshot,
   renderContextArtifact,
+  renderStoryDelivery,
+  storyScopeChanged,
   storyCoverage,
   validateContextDraft,
 } from "@werkli/context";
@@ -3089,6 +3093,21 @@ export async function createApp(options: AppOptions) {
       return previewChange(source, draft, draftPreviewHash(draft), draft.id);
     }
 
+    function publicationMarkdown(
+      { markdown, reopenDiff }: ContextDraftPreview,
+      decision: DeliveryDecision,
+    ) {
+      if ((reopenDiff !== undefined) !== !!decision)
+        throw new HttpError(
+          422,
+          "delivery_decision_required",
+          "Check the Story changes and choose Keep Done or Reopen.",
+        );
+      return decision === "reopen"
+        ? renderStoryDelivery(markdown, "in-progress")
+        : markdown;
+    }
+
     async function previewChange(
       source: Awaited<ReturnType<typeof contextSource>>,
       draft: Pick<
@@ -3160,14 +3179,45 @@ export async function createApp(options: AppOptions) {
           });
         }
       }
+      let markdown = draft.renderedMarkdown;
+      const original = source.artifacts.find(
+        (item) => item.path === draft.path,
+      );
+      let reopenDiff;
+      if (
+        original?.type === "story" &&
+        !errors.length &&
+        storyDeliverySchema.safeParse(original.properties.delivery).data
+          ?.status === "done"
+      ) {
+        const [proposed] = parseContextSnapshot(
+          [{ path: draft.path, content: draft.renderedMarkdown }],
+          source.capabilities,
+        ).artifacts;
+        if (proposed && storyScopeChanged(original, proposed)) {
+          if (
+            storyDeliverySchema.safeParse(proposed.properties.delivery).data
+              ?.status !== "done"
+          )
+            markdown = renderStoryDelivery(markdown, "done");
+          reopenDiff = (
+            await options.repositoryDraftPreviewer({
+              path: draft.path,
+              baseContent: draft.baseContent,
+              content: renderStoryDelivery(markdown, "in-progress"),
+            })
+          ).diff;
+        }
+      }
       const { diff } = await options.repositoryDraftPreviewer({
         path: draft.path,
         baseContent: draft.baseContent,
-        content: draft.renderedMarkdown,
+        content: markdown,
       });
       return contextDraftPreviewSchema.parse({
+        ...(reopenDiff !== undefined && { reopenDiff }),
         contentHash,
-        markdown: draft.renderedMarkdown,
+        markdown,
         diff,
         errors,
       });
@@ -10826,6 +10876,33 @@ export async function createApp(options: AppOptions) {
           context.run.id,
           artifacts.map(({ id }) => id),
         );
+        const storyIds = artifacts.flatMap((item) =>
+          item.type === "story" && item.stableId ? [item.stableId] : [],
+        );
+        const decisions =
+          storyIds.length && context.run.current
+            ? await db
+                .selectDistinctOn([auditEvents.targetId], {
+                  id: auditEvents.targetId,
+                  metadata: auditEvents.metadata,
+                })
+                .from(auditEvents)
+                .where(
+                  and(
+                    eq(auditEvents.workspaceId, workspaceId),
+                    eq(auditEvents.action, "story.delivery"),
+                    inArray(auditEvents.targetId, storyIds),
+                    sql`${auditEvents.metadata}->>'connectionId'=${context.run.connectionId}`,
+                    sql`(${auditEvents.metadata} ? 'scopeChanged' or ${auditEvents.metadata}->>'from' <> ${auditEvents.metadata}->>'to')`,
+                  ),
+                )
+                .orderBy(auditEvents.targetId, desc(auditEvents.id))
+            : [];
+        const changed = new Set(
+          decisions
+            .filter((row) => row.metadata.scopeChanged === true)
+            .map((row) => row.id),
+        );
         return artifactCollectionSchema.parse({
           ...context.metadata,
           filters: { ...filters, owners: filterOwners },
@@ -10836,6 +10913,9 @@ export async function createApp(options: AppOptions) {
               edges.relationships,
             ),
             owners: owners.project(artifact.owners),
+            ...(artifact.type === "story" &&
+              artifact.stableId &&
+              changed.has(artifact.stableId) && { scopeChanged: true }),
             ...(artifact.storyCreatedAt &&
               artifact.storyUpdatedAt && {
                 storyDates: {
@@ -11029,6 +11109,12 @@ export async function createApp(options: AppOptions) {
           ?.filter((row) => row.action === "story.delivery_reviewed")
           .map(({ metadata }) => [metadata.mergeRevision, metadata.delivery]),
       );
+      const decision = history?.find(
+        ({ action, metadata }) =>
+          action === "story.delivery" &&
+          (metadata.scopeChanged !== undefined ||
+            metadata.from !== metadata.to),
+      );
       const ended = new Set<string>();
       const changes = history
         ?.filter((row) => row.action !== "story.delivery_reviewed")
@@ -11045,6 +11131,7 @@ export async function createApp(options: AppOptions) {
               (handle) => !ended.has(handle.toLowerCase()),
             );
             if (
+              event.scopeChanged === undefined &&
               !event.removed.length &&
               !event.added.length &&
               event.from === event.to
@@ -11096,6 +11183,9 @@ export async function createApp(options: AppOptions) {
       return artifactDetailSchema.parse({
         delivery: delivery && {
           ...delivery,
+          ...(decision?.metadata.scopeChanged === true && {
+            scopeChanged: true,
+          }),
           assignees: delivery.assignees.filter((handle) => !ended.has(handle)),
         },
         deliveryCleanup: cleanup?.length ? cleanup : undefined,
@@ -13018,6 +13108,10 @@ export async function createApp(options: AppOptions) {
             throw new HttpError(404, "not_found", "Repository was not found");
           const publishing = {
             ...change,
+            renderedMarkdown: publicationMarkdown(
+              preview,
+              input.deliveryDecision,
+            ),
             ...clearedPublicationFailure,
             status: "publishing" as const,
             reviewUpdate: input.reviewUpdate ?? null,
@@ -13111,7 +13205,17 @@ export async function createApp(options: AppOptions) {
             targetId: record!.id,
             requestId: request.id,
             outcome: "succeeded",
-            metadata: { path: input.path, baseRevision: input.baseRevision },
+            metadata: {
+              path: input.path,
+              baseRevision: input.baseRevision,
+              ...(input.deliveryDecision && {
+                deliveryDecision: input.deliveryDecision,
+                deliveryDraftId: input.reviewUpdate?.draftId ?? record!.id,
+                deliveryHash: createHash("sha256")
+                  .update(publishing.renderedMarkdown)
+                  .digest("hex"),
+              }),
+            },
           });
           return record!;
         });
@@ -14209,6 +14313,10 @@ export async function createApp(options: AppOptions) {
           const [publishing] = await tx
             .update(contextDrafts)
             .set({
+              renderedMarkdown: publicationMarkdown(
+                preview,
+                input.deliveryDecision,
+              ),
               status: "publishing",
               ...clearedPublicationFailure,
               publicationOperationId: operationId,
@@ -14245,6 +14353,13 @@ export async function createApp(options: AppOptions) {
               operationId,
               path: draft.path,
               baseRevision: draft.baseRevision,
+              ...(input.deliveryDecision && {
+                deliveryDecision: input.deliveryDecision,
+                deliveryDraftId: draft.id,
+                deliveryHash: createHash("sha256")
+                  .update(publishing!.renderedMarkdown)
+                  .digest("hex"),
+              }),
             },
           });
           return publishing!;

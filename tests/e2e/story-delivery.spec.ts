@@ -17,6 +17,7 @@ async function trackWork(page: Page, browser: Browser, mode: string) {
   let history: object[] = [];
   let offline = true;
   let cleanup: string[] | undefined;
+  let scopeChanged = false;
   let review:
     | { state: string; url: string; status: string; assignees: string[] }
     | undefined;
@@ -63,6 +64,10 @@ async function trackWork(page: Page, browser: Browser, mode: string) {
                 },
               },
             });
+          }
+          if (scopeChanged && body.action === "done") {
+            scopeChanged = false;
+            return route.fulfill({ json: { revision, reviewUrl: null } });
           }
           if (body.action === "done" && !body.confirmOpenWork)
             return route.fulfill({
@@ -146,7 +151,7 @@ async function trackWork(page: Page, browser: Browser, mode: string) {
               links: [],
               relationships: [],
             },
-            delivery,
+            delivery: { ...delivery, scopeChanged },
             deliveryCleanup: cleanup,
             deliveryReview:
               review?.state === "rejected" ? { ...review, url: null } : review,
@@ -275,6 +280,12 @@ async function trackWork(page: Page, browser: Browser, mode: string) {
   await status.selectOption("done");
   await page.getByRole("button", { name: "Mark Done anyway" }).click();
   await expect(status).toHaveValue("done");
+  scopeChanged = true;
+  await page.reload();
+  await expect(status).toHaveValue("done");
+  await expect(page.getByText(/The specification changed/)).toBeVisible();
+  await page.getByRole("button", { name: "Keep Done" }).click();
+  await expect(page.getByText(/The specification changed/)).toHaveCount(0);
   await page.getByRole("button", { name: "Reopen", exact: true }).click();
   await expect(status).toHaveValue("in-progress");
   await reader.reload();

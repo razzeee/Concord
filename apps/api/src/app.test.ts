@@ -14061,6 +14061,9 @@ integration("walking-skeleton API", () => {
       revision: string,
       frontmatter: string,
       accepted = false,
+      criterion = "Paid",
+      standing = status,
+      owner = "Product",
     ) {
       head = revision;
       if (!accepted) {
@@ -14088,16 +14091,16 @@ integration("walking-skeleton API", () => {
 id: internal-0
 type: story
 title: Checkout
-status: ${status}
-owners: [Product]
-capabilities: [product]
+status: ${standing}
+owners: [ ${owner} ]
+capabilities: [ product ]
 ${frontmatter}
 ---
 ## Description
 Checkout
 
 ## Acceptance criteria
-- Paid
+- ${criterion}
 
 ## Delivery
 Merged in 2024. Tracker: completed.
@@ -14111,8 +14114,11 @@ Merged in 2024. Tracker: completed.
       revision: string,
       frontmatter: string,
       accepted = false,
+      criterion = "Paid",
+      standing = status,
+      owner = "Product",
     ) {
-      await stage(revision, frontmatter, accepted);
+      await stage(revision, frontmatter, accepted, criterion, standing, owner);
       await processRevision(revision, accepted);
     }
     async function processRevision(revision: string, accepted = false) {
@@ -14552,6 +14558,17 @@ Merged in 2024. Tracker: completed.
     async (provider) => {
       const { read, index, path, headers, base, send, pr, created, writes } =
         await linkedReviewFixture(provider);
+      if (provider === "github") {
+        await index(
+          "c".repeat(40),
+          "werkli_version: 1\nrelationships: []\ndelivery: { status: in-review }",
+          false,
+          "Paid",
+          "proposed",
+          "Payments",
+        );
+        expect((await read()).delivery.scopeChanged).toBeUndefined();
+      }
       const content = repositoryFiles[0]!.content;
       pr.merged = true;
       pr.merge_commit_sha = "b".repeat(40);
@@ -14579,6 +14596,30 @@ Merged in 2024. Tracker: completed.
     },
     60000,
   );
+
+  test("merging a request for the previous specification leaves the Story in review", async () => {
+    const { read, index, send, pr, writes } =
+      await linkedReviewFixture("github");
+    await index(
+      "c".repeat(40),
+      "delivery: {status: in-review}",
+      false,
+      "Refunded",
+    );
+    expect((await read()).deliveryHistory[0]).toMatchObject({
+      scopeChanged: true,
+    });
+    pr.merged = true;
+    pr.merge_commit_sha = "b".repeat(40);
+    pr.merged_at = new Date(Date.now() + 60000).toISOString();
+    await send("closed", 120);
+    const result = await read();
+    expect(result.delivery).toMatchObject({
+      status: "in-review",
+      scopeChanged: true,
+    });
+    expect(writes()).toBe(2);
+  }, 60000);
 
   test("a late first receipt cannot finish a manually reopened Story", async () => {
     const { read, index, path, headers, base, send, pr, created, writes } =
@@ -15799,6 +15840,190 @@ Merged in 2024. Tracker: completed.
       ),
     ).toEqual(["not-started", "reopen", "done", "in-review"]);
     expect(pushes).toBe(4);
+  }, 60000);
+
+  test.each(["keep-done", "reopen"])(
+    "a Done Story requires a publication decision: %s",
+    async (decision) => {
+      const { read, index, headers, base, path } = await deliveryFixture();
+      await index(
+        pinnedRevision,
+        'delivery: {status: done, assignees: ["@ada@team.example"]}',
+      );
+      const change = {
+        requestId: crypto.randomUUID(),
+        path,
+        existing: true,
+        baseRevision: pinnedRevision,
+        artifact: {
+          id: "internal-0",
+          type: "story",
+          title: "Checkout",
+          status: "approved",
+          owners: ["Product"],
+          capabilities: ["product"],
+          relationships: [],
+          markdown:
+            "## Description\nCheckout\n\n## Acceptance criteria\n- Refunded\n",
+        },
+      };
+      const preview = await app.inject({
+        method: "POST",
+        headers,
+        url: `${base}/changes/preview`,
+        payload: change,
+      });
+      expect(preview.statusCode, preview.body).toBe(200);
+      expect(preview.json().reopenDiff).toBeTruthy();
+      const saved = await app.inject({
+        method: "POST",
+        headers,
+        url: `${base}/drafts`,
+        payload: { ...change, requestId: crypto.randomUUID() },
+      });
+      expect(saved.statusCode, saved.body).toBe(201);
+      const { id, updatedAt } = saved.json();
+      const shared = { ...change, savedDraft: { id, updatedAt } };
+      const checked = await app.inject({
+        method: "POST",
+        headers,
+        url: `${base}/changes/preview`,
+        payload: shared,
+      });
+      expect(checked.statusCode, checked.body).toBe(200);
+      const update = await app.inject({
+        method: "PATCH",
+        headers,
+        url: `${base}/drafts/${id}`,
+        payload: {
+          ...change.artifact,
+          title: "Revised checkout",
+          expectedUpdatedAt: updatedAt,
+        },
+      });
+      expect(update.statusCode, update.body).toBe(200);
+      const conflict = await app.inject({
+        method: "POST",
+        headers,
+        url: `${base}/changes/submit`,
+        payload: {
+          ...shared,
+          contentHash: checked.json().contentHash,
+          publicationMode: "direct",
+          deliveryDecision: decision,
+        },
+      });
+      expect(conflict.json().error.code).toBe("draft_changed");
+      const submit = (deliveryDecision?: string) =>
+        app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/changes/submit`,
+          payload: {
+            ...change,
+            contentHash: preview.json().contentHash,
+            publicationMode: "direct",
+            deliveryDecision,
+          },
+        });
+      expect((await submit()).statusCode).toBe(422);
+      const submitted = await submit(decision);
+      expect(submitted.statusCode, submitted.body).toBe(202);
+      expect((await read()).delivery.status).toBe("done");
+      const [queued] = await database.db
+        .select()
+        .from(jobOutbox)
+        .where(eq(jobOutbox.id, change.requestId));
+      const revision = "c".repeat(40);
+      const published = execFileSync(
+        process.execPath,
+        [
+          "--import",
+          "tsx",
+          "--input-type=module",
+          "-e",
+          `
+      import {createDatabase} from "@werkli/database";
+      import {processContextDraftPublication} from "./src/service.ts";
+      const {db,pool}=createDatabase(process.env.TEST_DATABASE_URL);
+      const {job,files,revision}=JSON.parse(process.argv[1]);
+      await processContextDraftPublication(db,job,"publish",async input=>({revision:input.revision,files}),
+        async input=>{process.stdout.write(input.content);return {branch:"main",revision,path:input.path,content:input.content}},"unused");
+      await pool.end();
+    `,
+          JSON.stringify({
+            job: queued!.payload,
+            files: repositoryFiles,
+            revision,
+          }),
+        ],
+        {
+          cwd: new URL("../../worker/", import.meta.url),
+          encoding: "utf8",
+          timeout: 15000,
+        },
+      );
+      expect(published).toContain("Refunded");
+      repositoryFiles = [{ path, content: published }];
+      await index(revision, "", true);
+      const detail = await read();
+      expect(detail.deliveryHistory[0]).toMatchObject({
+        cause: decision === "reopen" ? "reopen" : "done",
+        actor: expect.any(String),
+      });
+      expect(detail.delivery).toEqual({
+        status: decision === "reopen" ? "in-progress" : "done",
+        assignees: ["@ada@team.example"],
+      });
+    },
+    45000,
+  );
+
+  test("a changed Story keeps completion visible until an editor confirms the new scope", async () => {
+    const { read, index, headers, base, path } = await deliveryFixture();
+    const done = 'delivery: {status: done, assignees: ["@ada@team.example"]}';
+    await index(pinnedRevision, done);
+    await index("c".repeat(40), done, false, "Refunded");
+    const list = await app.inject({ headers, url: `${base}/artifacts` });
+    expect(list.json().artifacts[0].scopeChanged).toBe(true);
+    expect((await read()).delivery).toMatchObject({
+      status: "done",
+      scopeChanged: true,
+      assignees: ["@ada@team.example"],
+    });
+    const revision = "d".repeat(40);
+    await index(revision, done, false, "Refunded");
+    expect((await read()).delivery.scopeChanged).toBe(true);
+    const kept = await app.inject({
+      method: "POST",
+      headers,
+      url: `${base}/stories/delivery`,
+      payload: { path, baseRevision: revision, action: "done" },
+    });
+    expect(kept.statusCode, kept.body).toBe(200);
+    expect((await read()).delivery.scopeChanged).toBeFalsy();
+    await index("1".repeat(40), done, false, "Refunded", "archived");
+    await index("2".repeat(40), done, false, "Refunded", "approved");
+    expect(await read()).toMatchObject({
+      delivery: { status: "done", assignees: ["@ada@team.example"] },
+      deliveryHistory: [{ scopeChanged: false }, { scopeChanged: true }],
+    });
+    await index(
+      "e".repeat(40),
+      "delivery: {status: in-review}",
+      false,
+      "Refunded",
+    );
+    await index(
+      "f".repeat(40),
+      "delivery: {status: in-review}",
+      false,
+      "Paid twice",
+    );
+    expect((await read()).delivery).toMatchObject({
+      status: "in-review",
+      scopeChanged: true,
+    });
   }, 60000);
 
   test("Story details follow indexed delivery and resolve only current personal Handles", async () => {

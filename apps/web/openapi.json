@@ -74473,6 +74473,9 @@
                             "format": "uuid",
                             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                           },
+                          "scopeChanged": {
+                            "type": "boolean"
+                          },
                           "storyDates": {
                             "type": "object",
                             "properties": {
@@ -74751,6 +74754,9 @@
                       "items": {
                         "type": "object",
                         "properties": {
+                          "scopeChanged": {
+                            "type": "boolean"
+                          },
                           "mergeOutcome": {
                             "type": "string",
                             "enum": [
@@ -74859,6 +74865,9 @@
                           }
                         },
                         "uncertain": {
+                          "type": "boolean"
+                        },
+                        "scopeChanged": {
                           "type": "boolean"
                         }
                       },
@@ -82287,6 +82296,9 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "reopenDiff": {
+                      "type": "string"
+                    },
                     "previousArtifact": {
                       "anyOf": [
                         {
@@ -84497,6 +84509,13 @@
                     "required": [
                       "draftId",
                       "head"
+                    ]
+                  },
+                  "deliveryDecision": {
+                    "type": "string",
+                    "enum": [
+                      "keep-done",
+                      "reopen"
                     ]
                   },
                   "suggestionId": {
@@ -87335,6 +87354,9 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "reopenDiff": {
+                      "type": "string"
+                    },
                     "previousArtifact": {
                       "anyOf": [
                         {
@@ -87594,6 +87616,13 @@
                   "contentHash": {
                     "type": "string",
                     "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "deliveryDecision": {
+                    "type": "string",
+                    "enum": [
+                      "keep-done",
+                      "reopen"
+                    ]
                   }
                 },
                 "required": [

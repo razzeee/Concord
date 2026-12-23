@@ -10,6 +10,7 @@ import type { GetApiWorkspacesWorkspaceIdArtifact200DeliveryHistoryItemMergeOutc
 import type { GetApiWorkspacesWorkspaceIdArtifact200DeliveryHistoryItemTo } from './getApiWorkspacesWorkspaceIdArtifact200DeliveryHistoryItemTo';
 
 export type GetApiWorkspacesWorkspaceIdArtifact200DeliveryHistoryItem = {
+  scopeChanged?: boolean;
   mergeOutcome?: GetApiWorkspacesWorkspaceIdArtifact200DeliveryHistoryItemMergeOutcome;
   cause: GetApiWorkspacesWorkspaceIdArtifact200DeliveryHistoryItemCause;
   /** @nullable */

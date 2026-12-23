@@ -1373,6 +1373,7 @@ export * from './postApiWorkspacesWorkspaceIdChangesSubmitBodyArtifactRelationsh
 export * from './postApiWorkspacesWorkspaceIdChangesSubmitBodyArtifactRelationshipsItemType';
 export * from './postApiWorkspacesWorkspaceIdChangesSubmitBodyArtifactStatus';
 export * from './postApiWorkspacesWorkspaceIdChangesSubmitBodyArtifactType';
+export * from './postApiWorkspacesWorkspaceIdChangesSubmitBodyDeliveryDecision';
 export * from './postApiWorkspacesWorkspaceIdChangesSubmitBodyPublicationMode';
 export * from './postApiWorkspacesWorkspaceIdChangesSubmitBodyReviewUpdate';
 export * from './postApiWorkspacesWorkspaceIdChangesSubmitBodySavedDraft';
@@ -1562,6 +1563,7 @@ export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdPublish202ReviewUpdate
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdPublish202ReviewUpdatesItem';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdPublish202Status';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdPublishBody';
+export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdPublishBodyDeliveryDecision';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdRebase200';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdRebase200Artifact';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdRebase200ArtifactCapabilitiesItem';

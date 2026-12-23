@@ -1,4 +1,5 @@
 import { posix } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { editableArtifactFields } from "./editable.js";
 export { editableArtifactFields } from "./editable.js";
 import { parsePenpotReviewTarget } from "@werkli/contracts";
@@ -125,6 +126,24 @@ function frontMatter(content: string, errors: ArtifactValidationError[]) {
     return { properties: {} as Record<string, unknown>, markdown };
   }
   return { properties: value as Record<string, unknown>, markdown };
+}
+
+export function storyScopeChanged(
+  before: Pick<ContextArtifact, "properties" | "markdown">,
+  after: Pick<ContextArtifact, "properties" | "markdown">,
+) {
+  function scope({ properties }: typeof before) {
+    const fields = { ...properties };
+    for (const key of ["delivery", "status", "owners"]) delete fields[key];
+    if (fields.werkli_version === 1) delete fields.werkli_version;
+    if (Array.isArray(fields.relationships) && !fields.relationships.length)
+      delete fields.relationships;
+    return fields;
+  }
+  return (
+    before.markdown !== after.markdown ||
+    !isDeepStrictEqual(scope(before), scope(after))
+  );
 }
 
 export function renderStoryDelivery(

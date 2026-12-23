@@ -5,6 +5,7 @@
  * OpenAPI spec version: 1.0
  */
 import type { PostApiWorkspacesWorkspaceIdChangesSubmitBodyArtifact } from './postApiWorkspacesWorkspaceIdChangesSubmitBodyArtifact';
+import type { PostApiWorkspacesWorkspaceIdChangesSubmitBodyDeliveryDecision } from './postApiWorkspacesWorkspaceIdChangesSubmitBodyDeliveryDecision';
 import type { PostApiWorkspacesWorkspaceIdChangesSubmitBodyPublicationMode } from './postApiWorkspacesWorkspaceIdChangesSubmitBodyPublicationMode';
 import type { PostApiWorkspacesWorkspaceIdChangesSubmitBodyReviewUpdate } from './postApiWorkspacesWorkspaceIdChangesSubmitBodyReviewUpdate';
 import type { PostApiWorkspacesWorkspaceIdChangesSubmitBodySavedDraft } from './postApiWorkspacesWorkspaceIdChangesSubmitBodySavedDraft';
@@ -25,6 +26,7 @@ export type PostApiWorkspacesWorkspaceIdChangesSubmitBody = {
   artifact: PostApiWorkspacesWorkspaceIdChangesSubmitBodyArtifact;
   savedDraft?: PostApiWorkspacesWorkspaceIdChangesSubmitBodySavedDraft;
   reviewUpdate?: PostApiWorkspacesWorkspaceIdChangesSubmitBodyReviewUpdate;
+  deliveryDecision?: PostApiWorkspacesWorkspaceIdChangesSubmitBodyDeliveryDecision;
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   suggestionId?: string;
   /** @pattern ^[a-f0-9]{64}$ */

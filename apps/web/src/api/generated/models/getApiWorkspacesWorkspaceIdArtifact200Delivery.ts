@@ -10,4 +10,5 @@ export type GetApiWorkspacesWorkspaceIdArtifact200Delivery = {
   status: GetApiWorkspacesWorkspaceIdArtifact200DeliveryStatus;
   assignees: string[];
   uncertain?: boolean;
+  scopeChanged?: boolean;
 };

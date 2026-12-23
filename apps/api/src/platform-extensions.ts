@@ -6067,8 +6067,70 @@ export function registerPlatformExtensionRoutes(
       !added.length &&
       !removed.length &&
       (current || assignees)
-    )
+    ) {
+      if (action === "done") {
+        const storyId = base.stableId;
+        await db.transaction(async (tx) => {
+          const access = await loadWorkspaceAccess(
+            tx,
+            ctx.user.id,
+            ctx.workspaceId,
+            { forUpdate: true },
+          );
+          if (!access || !deliveryAction(access)) throw conflict;
+          const [locked] = await tx
+            .select()
+            .from(repositoryConnections)
+            .where(eq(repositoryConnections.id, repo.id))
+            .for("update");
+          if (
+            !locked ||
+            revision !== baseRevision ||
+            locked.currentRevision !== revision ||
+            locked.generation !== repo.generation ||
+            locked.status !== "current"
+          )
+            throw conflict;
+          const [last] = await tx
+            .select()
+            .from(auditEvents)
+            .where(
+              and(
+                eq(auditEvents.workspaceId, ctx.workspaceId),
+                eq(auditEvents.targetId, storyId),
+                eq(auditEvents.action, "story.delivery"),
+                sql`${auditEvents.metadata}->>'connectionId'=${repo.id}`,
+                sql`(${auditEvents.metadata} ? 'scopeChanged' or ${auditEvents.metadata}->>'from' <> ${auditEvents.metadata}->>'to')`,
+              ),
+            )
+            .orderBy(desc(auditEvents.id))
+            .limit(1);
+          if (last?.metadata.scopeChanged !== true) return;
+          await recordAudit(tx, {
+            workspaceId: ctx.workspaceId,
+            actorId: ctx.user.id,
+            action: "story.delivery",
+            targetType: "story",
+            targetId: storyId,
+            requestId: reply.request.id,
+            outcome: "succeeded",
+            metadata: {
+              connectionId: repo.id,
+              revision,
+              cause: "done",
+              actor: ctx.user.name,
+              at: new Date().toISOString(),
+              from: status,
+              to: status,
+              added: [],
+              removed: [],
+              scopeChanged: false,
+            },
+          });
+        });
+      }
       return { revision, reviewUrl: null };
+    }
     const content = renderStoryDelivery(
       source.content,
       status,
@@ -7288,7 +7350,7 @@ export function registerPlatformExtensionRoutes(
           scope,
           eq(auditEvents.action, "story.delivery"),
           sql`${auditEvents.metadata}->>'cause' <> 'linked-review'`,
-          sql`${auditEvents.metadata}->>'from' <> ${auditEvents.metadata}->>'to'`,
+          sql`(${auditEvents.metadata} ? 'scopeChanged' or ${auditEvents.metadata}->>'from' <> ${auditEvents.metadata}->>'to')`,
         ),
       )
       .orderBy(desc(auditEvents.id))
@@ -17985,6 +18047,10 @@ export function registerPlatformExtensionRoutes(
       .select({
         runId: indexedContextArtifacts.runId,
         path: indexedContextArtifacts.path,
+        scope: storyFingerprint(
+          sql`(jsonb_build_object('werkli_version', 1, 'relationships', '[]'::jsonb) || ${indexedContextArtifacts.properties})`,
+          indexedContextArtifacts.markdown,
+        ),
         fingerprint: storyFingerprint(
           indexedContextArtifacts.properties,
           indexedContextArtifacts.markdown,
@@ -18001,7 +18067,7 @@ export function registerPlatformExtensionRoutes(
         ),
       );
     const byRunAndPath = new Map(
-      artifacts.map((a) => [`${a.runId}:${a.path}`, a.fingerprint]),
+      artifacts.map((a) => [`${a.runId}:${a.path}`, a]),
     );
     return new Set(
       linked
@@ -18014,8 +18080,8 @@ export function registerPlatformExtensionRoutes(
           );
           return (
             current !== undefined &&
-            (current === original ||
-              current === thread.deliveredStoryFingerprint)
+            (current.scope === original?.scope ||
+              current.fingerprint === thread.deliveredStoryFingerprint)
           );
         })
         .map((thread) => thread.id),
