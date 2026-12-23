@@ -242,6 +242,30 @@ async function boards(page: Page, browser: Browser) {
   return { peer, column, menu, move, refund, receipts, state, acceptReview };
 }
 
+test("report an accepted status when the chosen neighbor moved", async ({
+  page,
+  browser,
+}) => {
+  const { peer, menu, move, refund, state, acceptReview } = await boards(
+    page,
+    browser,
+  );
+  state.review = true;
+  await menu(page, refund.title).click();
+  await move(page, "In review").click();
+  await expect(page.getByText("Pending delivery review")).toBeVisible();
+  acceptReview();
+  Object.assign(refund.priority, {
+    version: crypto.randomUUID(),
+    failedPlacement: state.placementVersion,
+  });
+  await expect(page.getByText("Card position changed")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Undo", exact: true }),
+  ).toHaveCount(0);
+  await peer.close();
+});
+
 test("offer Undo when the reviewed position reaches both boards", async ({
   page,
   browser,

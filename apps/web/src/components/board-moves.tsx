@@ -1,3 +1,4 @@
+import type { PostApiWorkspacesWorkspaceIdStoriesDeliveryBodyPlacementSide } from "@/api/generated/models";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import {
@@ -20,7 +21,10 @@ import { deliveryLabels } from "./story-board";
 
 type Status = keyof typeof deliveryLabels;
 type Story = ArtifactCollection["artifacts"][number];
-export type Destination = { anchor: Story; side: "before" | "after" };
+export type Destination = {
+  anchor: Story;
+  side: PostApiWorkspacesWorkspaceIdStoriesDeliveryBodyPlacementSide;
+};
 
 export function boardTransition(from: Status, to: Status) {
   return {
@@ -29,11 +33,39 @@ export function boardTransition(from: Status, to: Status) {
   };
 }
 
+export function useDeliveryCache(workspaceId: string) {
+  const client = useQueryClient();
+  function invalidate(path: string) {
+    void client.invalidateQueries({
+      queryKey:
+        werkli.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(workspaceId),
+    });
+    void client.invalidateQueries({
+      queryKey: werkli.getGetApiWorkspacesWorkspaceIdArtifactQueryKey(
+        workspaceId,
+        { path },
+      ),
+    });
+  }
+  function latestDelivery(path: string) {
+    return client
+      .fetchQuery({
+        ...werkli.getGetApiWorkspacesWorkspaceIdArtifactQueryOptions(
+          workspaceId,
+          { path },
+        ),
+        staleTime: 0,
+      })
+      .catch(() => undefined);
+  }
+  return { invalidate, latestDelivery };
+}
+
 export function useBoardMoves(
   workspaceId: string,
   collection?: ArtifactCollection,
 ) {
-  const client = useQueryClient();
+  const { invalidate, latestDelivery } = useDeliveryCache(workspaceId);
   const pending = useRef(
     new Map<
       string,
@@ -47,18 +79,7 @@ export function useBoardMoves(
       : undefined;
   const move = werkli.usePostApiWorkspacesWorkspaceIdStoriesDelivery({
     mutation: {
-      onSettled: (_, __, { data }) => {
-        void client.invalidateQueries({
-          queryKey:
-            werkli.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(workspaceId),
-        });
-        void client.invalidateQueries({
-          queryKey: werkli.getGetApiWorkspacesWorkspaceIdArtifactQueryKey(
-            workspaceId,
-            { path: data.path },
-          ),
-        });
-      },
+      onSettled: (_, __, { data }) => invalidate(data.path),
       onSuccess: ({ revision, reviewUrl, placementVersion }, { data }) => {
         const id = `delivery-${workspaceId}-${data.path}`;
         const story = collection?.artifacts.find(
@@ -113,15 +134,7 @@ export function useBoardMoves(
       onError: async (error, { data }) => {
         if (error.code !== "delivery_conflict" && error.code !== "stale_base")
           return;
-        const latest = await client
-          .fetchQuery({
-            ...werkli.getGetApiWorkspacesWorkspaceIdArtifactQueryOptions(
-              workspaceId,
-              { path: data.path },
-            ),
-            staleTime: 0,
-          })
-          .catch(() => undefined);
+        const latest = await latestDelivery(data.path);
         toast({
           type: "error",
           title: "Move declined",
@@ -140,7 +153,16 @@ export function useBoardMoves(
     for (const story of collection?.artifacts ?? []) {
       const id = `delivery-${workspaceId}-${story.path}`;
       const submitted = pending.current.get(id);
-      if (submitted && submitted.version === story.priority?.version) {
+      if (submitted && submitted.version === story.priority?.failedPlacement) {
+        pending.current.delete(id);
+        toast({
+          id,
+          type: "error",
+          title: "Card position changed",
+          description:
+            "The status changed, but another move prevented the selected position. Check the order and move the card again.",
+        });
+      } else if (submitted && submitted.version === story.priority?.version) {
         pending.current.delete(id);
         submitted.accepted(revision);
       }

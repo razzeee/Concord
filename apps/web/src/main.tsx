@@ -174,7 +174,11 @@ import {
   storyTitle,
 } from "@/story-order";
 import { StoryBoard, deliveryLabels } from "@/components/story-board";
-import { boardTransition, useBoardMoves } from "@/components/board-moves";
+import {
+  boardTransition,
+  useBoardMoves,
+  useDeliveryCache,
+} from "@/components/board-moves";
 import { useStoryPriority } from "@/components/story-priority";
 import { StoryList, StoryRow } from "@/components/story-list";
 import {
@@ -4603,6 +4607,28 @@ function canManageDelivery(workspace: ReturnType<typeof useWorkspace>["data"]) {
   );
 }
 
+function ReviewedDeliveryUndo({
+  until,
+  onUndo,
+}: {
+  until: string;
+  onUndo: () => void;
+}) {
+  const [expired, setExpired] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(
+      () => setExpired(true),
+      Math.max(0, Date.parse(until) - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [until]);
+  return expired ? null : (
+    <Button size="sm" variant="outline" onClick={onUndo}>
+      Undo delivery change
+    </Button>
+  );
+}
+
 function StoryDelivery({
   workspaceId,
   board = false,
@@ -4620,22 +4646,11 @@ function StoryDelivery({
   const review = detail.deliveryReview;
   const cleanup = detail.deliveryCleanup;
   const { list, loadingMembers } = useWorkspaceMembersDirectory(workspaceId);
-  const client = useQueryClient();
+  const { invalidate, latestDelivery } = useDeliveryCache(workspaceId);
   const path = detail.artifact.path;
   const undo = werkli.usePostApiWorkspacesWorkspaceIdStoriesDelivery({
     mutation: {
-      onSettled: () => {
-        void client.invalidateQueries({
-          queryKey:
-            werkli.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(workspaceId),
-        });
-        void client.invalidateQueries({
-          queryKey: werkli.getGetApiWorkspacesWorkspaceIdArtifactQueryKey(
-            workspaceId,
-            { path },
-          ),
-        });
-      },
+      onSettled: () => invalidate(path),
       onSuccess: ({ reviewUrl }) => {
         toast({
           title: reviewUrl
@@ -4650,15 +4665,7 @@ function StoryDelivery({
     },
   });
   async function showConflict() {
-    const latest = await client
-      .fetchQuery({
-        ...werkli.getGetApiWorkspacesWorkspaceIdArtifactQueryOptions(
-          workspaceId,
-          { path },
-        ),
-        staleTime: 0,
-      })
-      .catch(() => undefined);
+    const latest = await latestDelivery(path);
     const current = latest?.delivery;
     const event = latest?.deliveryHistory?.[0];
     toast({
@@ -4776,6 +4783,27 @@ function StoryDelivery({
           <Badge variant="secondary">{deliveryLabels[status]}</Badge>
         )}
       </div>
+      {editable &&
+        detail.reviewedUndoUntil &&
+        !disabled &&
+        !selection &&
+        !undo.isPending &&
+        !review && (
+          <ReviewedDeliveryUndo
+            key={detail.reviewedUndoUntil}
+            until={detail.reviewedUndoUntil}
+            onUndo={() =>
+              undo.mutate({
+                workspaceId,
+                data: {
+                  path,
+                  baseRevision: detail.indexedRevision,
+                  action: "undo",
+                },
+              })
+            }
+          />
+        )}
       {scopeChanged && (
         <p role="status">
           {status === "done"

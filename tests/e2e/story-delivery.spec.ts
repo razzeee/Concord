@@ -46,6 +46,7 @@ async function trackWork(
   let offline = !list;
   let cleanup: string[] | undefined;
   let scopeChanged = false;
+  let reviewedUndoUntil: string | undefined;
   let review:
     | { state: string; url: string; status: string; assignees: string[] }
     | undefined;
@@ -97,6 +98,18 @@ async function trackWork(
             return route.fulfill({ json: { revision, reviewUrl: null } });
           }
           if (mode === "forge_review") {
+            if (body.action === "undo") {
+              review = {
+                state: "pending",
+                url: "https://git.example/team/context/pulls/2",
+                status: delivery.status,
+                assignees: ["@ada@team.example", "@sam@team.example"],
+              };
+              reviewedUndoUntil = undefined;
+              return route.fulfill({
+                json: { revision: "e".repeat(40), reviewUrl: review.url },
+              });
+            }
             review = {
               state: "pending",
               url: "https://git.example/team/context/pulls/1",
@@ -255,6 +268,7 @@ async function trackWork(
                 ? "Sam"
                 : undefined,
             deliveryHistory: history,
+            reviewedUndoUntil,
             indexedRevision: revision,
             sourceRevision: revision,
             indexStatus: "current",
@@ -564,6 +578,7 @@ async function trackWork(
     await expect(start).toBeDisabled();
     delivery = { status: "in-progress", assignees: review!.assignees };
     review = undefined;
+    reviewedUndoUntil = new Date(Date.now() + 60000).toISOString();
     revision = "c".repeat(40);
     for (const client of [page, reader]) {
       await client.reload();
@@ -573,6 +588,11 @@ async function trackWork(
       await expect(client.getByText("Pending delivery review")).toHaveCount(0);
     }
     await expect(status).toHaveValue("in-progress");
+    const undo = page.getByRole("button", { name: "Undo delivery change" });
+    await expect(undo).toBeVisible();
+    await expect(
+      reader.getByRole("button", { name: "Undo delivery change" }),
+    ).toHaveCount(0);
     await expect(
       reader.getByText("In progress", { exact: true }),
     ).toBeVisible();
@@ -588,6 +608,15 @@ async function trackWork(
     await expect(
       page.getByRole("button", { name: "Edit Assignees" }),
     ).toBeDisabled();
+    delivery = { status: "in-progress", assignees: review!.assignees };
+    review = undefined;
+    revision = "d".repeat(40);
+    reviewedUndoUntil = new Date(Date.now() + 60000).toISOString();
+    await page.reload();
+    await undo.click();
+    await expect(
+      page.getByRole("link", { name: "Open delivery review" }),
+    ).toHaveAttribute("href", /pulls\/2$/);
     await reader.close();
     return;
   }
