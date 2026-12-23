@@ -6,6 +6,7 @@
  */
 import type { GetApiWorkspacesWorkspaceIdArtifact200Artifact } from './getApiWorkspacesWorkspaceIdArtifact200Artifact';
 import type { GetApiWorkspacesWorkspaceIdArtifact200BacklinksItem } from './getApiWorkspacesWorkspaceIdArtifact200BacklinksItem';
+import type { GetApiWorkspacesWorkspaceIdArtifact200Delivery } from './getApiWorkspacesWorkspaceIdArtifact200Delivery';
 import type { GetApiWorkspacesWorkspaceIdArtifact200IncomingRelationshipsItem } from './getApiWorkspacesWorkspaceIdArtifact200IncomingRelationshipsItem';
 import type { GetApiWorkspacesWorkspaceIdArtifact200IndexStatus } from './getApiWorkspacesWorkspaceIdArtifact200IndexStatus';
 import type { GetApiWorkspacesWorkspaceIdArtifact200OutgoingRelationshipsItem } from './getApiWorkspacesWorkspaceIdArtifact200OutgoingRelationshipsItem';
@@ -21,6 +22,7 @@ export type GetApiWorkspacesWorkspaceIdArtifact200 = {
   /** @nullable */
   sourceErrorCode: string | null;
   indexStatus: GetApiWorkspacesWorkspaceIdArtifact200IndexStatus;
+  delivery?: GetApiWorkspacesWorkspaceIdArtifact200Delivery;
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   connectionId: string;
   historical?: boolean;

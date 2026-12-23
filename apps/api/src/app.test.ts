@@ -53,6 +53,7 @@ import { recordCommandRequest } from "@werkli/commands";
 import { prepareCommandExecution } from "@werkli/commands/execution";
 import { recordCommandSourceDelivery } from "@werkli/commands/source-preparation";
 import { commandBodyDigest } from "@werkli/commands/protocol";
+import { createWorkspaceContextLookup } from "./workbench-context.js";
 import {
   commandJobSchema,
   gapCollectionSchema,
@@ -13985,15 +13986,186 @@ integration("walking-skeleton API", () => {
     });
   });
 
+  test("Story details follow indexed delivery and resolve only current personal Handles", async () => {
+    const headers = { origin, cookie: await signIn() };
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers,
+        payload: {
+          name: "Checkout",
+          slug: "checkout",
+          capabilities: ["core", "product"],
+        },
+      })
+    ).json().id;
+    const base = `/api/workspaces/${workspaceId}`;
+    const path = "context/product/stories/checkout.md";
+    const [admin] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.email, "admin@example.com"));
+    await database.db.insert(federationHandles).values({
+      handle: "ada",
+      userId: admin!.id,
+      personalActorId: crypto.randomUUID(),
+      origin: "https://team.example",
+      enabled: false,
+      signingKeyEncrypted: "",
+    });
+    const read = async () => {
+      const response = await app.inject({
+        url: `${base}/artifact?path=${path}`,
+        headers,
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json();
+    };
+    const delivery = {
+      status: "in-review",
+      assignees: ["@ada@team.example", "@ada@remote.example"],
+    };
+    const url = "https://git.example/context.git";
+    const [context] = await database.db
+      .insert(repositoryConnections)
+      .values({
+        workspaceId,
+        kind: "context",
+        status: "current",
+        url,
+        ref: "main",
+      })
+      .returning();
+    const connectionId = context!.id;
+    async function index(revision: string, frontmatter: string) {
+      await database.db
+        .update(repositoryConnections)
+        .set({ currentRevision: revision })
+        .where(eq(repositoryConnections.id, connectionId));
+      await database.db.insert(repositoryRevisions).values({
+        connectionId,
+        revision,
+        operationId: crypto.randomUUID(),
+        url,
+        ref: "main",
+        sourceTimestamp: new Date(),
+      });
+      const content = `---
+id: internal-0
+type: story
+title: Checkout
+status: archived
+owners: [Product]
+capabilities: [product]
+${frontmatter}
+---
+## Description
+Checkout
+
+## Acceptance criteria
+- Paid
+
+## Delivery
+Merged in 2024. Tracker: completed.
+`;
+      execFileSync(
+        process.execPath,
+        [
+          "--import",
+          "tsx",
+          "--input-type=module",
+          "-e",
+          `
+      import {createDatabase} from "@werkli/database";
+      import {processContextIndex} from "./src/service.ts";
+      const {db,pool}=createDatabase(process.env.TEST_DATABASE_URL);
+      const {job,files}=JSON.parse(process.argv[1]);
+      await processContextIndex(db,job,"external-edit",async()=>({revision:job.revision,files}),"unused");
+      await pool.end();
+    `,
+          JSON.stringify({
+            job: {
+              workspaceId,
+              connectionId,
+              generation: context!.generation,
+              revision,
+              operationId: crypto.randomUUID(),
+            },
+            files: [{ path, content }],
+          }),
+        ],
+        { cwd: new URL("../../worker/", import.meta.url), timeout: 15000 },
+      );
+    }
+    await index(pinnedRevision, "");
+    expect((await read()).delivery).toEqual({
+      status: "not-started",
+      assignees: [],
+    });
+    const revision = "e".repeat(40);
+    await index(
+      revision,
+      `delivery:
+  status: in-review
+  assignees: ["@ada@team.example", "@ada@remote.example"]`,
+    );
+    expect(await read()).toMatchObject({
+      indexedRevision: revision,
+      artifact: {
+        status: "archived",
+        owners: ["Product"],
+        properties: { delivery },
+      },
+      delivery: { status: "in-review", assignees: ["@ada@team.example"] },
+    });
+    expect(
+      (await app.inject({ url: `${base}/artifact?path=${path}` })).statusCode,
+    ).toBe(401);
+    const lookup = createWorkspaceContextLookup(database.db, {
+      workspaceId,
+      latestContextRun: async () =>
+        (
+          await database.db
+            .select()
+            .from(contextIndexRuns)
+            .where(
+              and(
+                eq(contextIndexRuns.workspaceId, workspaceId),
+                eq(contextIndexRuns.current, true),
+              ),
+            )
+        )[0],
+    });
+    const get = { action: "get", idOrPath: path } as const;
+    expect((await lookup(get)).text).toContain("@ada@team.example");
+    await database.db
+      .update(workspaces)
+      .set({ capabilities: ["core"] })
+      .where(eq(workspaces.id, workspaceId));
+    const denied = await lookup(get);
+    expect(denied.isError).toBe(true);
+    expect(denied.text).not.toContain("@ada@team.example");
+  }, 30000);
+
   test("anonymous publication serves only the reviewed Story and its attachment without a session", async () => {
     const { preview, publish, story, base, headers } =
       await publicationFixture();
+    await database.db
+      .update(indexedContextArtifacts)
+      .set({
+        properties: {
+          delivery: { status: "in-review", assignees: ["@ada@team.example"] },
+        },
+      })
+      .where(eq(indexedContextArtifacts.id, story.id));
     const selection = [story.id];
     const approval = (await preview({ selection })).json().fingerprint;
     const input = { selection, approval, confirm: true };
     const result = await publish(input);
     expect(result.statusCode, result.body).toBe(200);
     const { url, revision } = result.json();
+    expect(result.body).not.toMatch(/delivery|in-review|@ada@/i);
     expect(
       (await app.inject({ url: `${base}/public-stories`, headers })).json(),
     ).toEqual([result.json()]);
@@ -14005,7 +14177,7 @@ integration("walking-skeleton API", () => {
     expect(page.body).toContain("Pay now.");
     expect(page.body).toContain("Ada");
     expect(page.body).not.toMatch(
-      /script|internal-|Billing|Private draft|example\.test/i,
+      /script|internal-|Billing|Private draft|example\.test|delivery|in-review|@ada@/i,
     );
     const attachment = `${url}/${revision}/attachments/0`;
     expect(page.body).toContain(attachment);

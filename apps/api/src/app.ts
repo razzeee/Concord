@@ -10943,7 +10943,17 @@ export async function createApp(options: AppOptions) {
         workspaceId,
         options.repositoryEncryptionKey,
       );
+      const delivery =
+        artifact.type === "story" && artifact.authoritative
+          ? await platformExtensions.storyDelivery(
+              workspaceId,
+              context.access,
+              artifact,
+              context.run,
+            )
+          : undefined;
       return artifactDetailSchema.parse({
+        delivery,
         historical: !context.run.current,
         connectionId: context.run.connectionId,
         ...context.metadata,

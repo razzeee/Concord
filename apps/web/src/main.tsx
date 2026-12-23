@@ -5469,11 +5469,54 @@ function ArtifactPage() {
                     ) : null}
 
                     <div className="flex items-center justify-between gap-3">
-                      <span className="text-muted-foreground">Status</span>
+                      <span className="text-muted-foreground">
+                        {isStory ? "Artifact status" : "Status"}
+                      </span>
                       <Badge variant="secondary" className="capitalize">
                         {artifact.status ?? "unknown"}
                       </Badge>
                     </div>
+
+                    {detail.data.delivery && (
+                      <>
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-muted-foreground">
+                            Delivery status
+                          </span>
+                          <Badge variant="secondary">
+                            {
+                              {
+                                "not-started": "Not started",
+                                "in-progress": "In progress",
+                                "in-review": "In review",
+                                done: "Done",
+                              }[detail.data.delivery.status]
+                            }
+                          </Badge>
+                        </div>
+                        {detail.data.delivery.uncertain && (
+                          <p role="status">
+                            Check the delivery status. Werkli could not verify
+                            it.
+                          </p>
+                        )}
+                        <div className="flex flex-col gap-1">
+                          <span className="text-muted-foreground">
+                            Assignees
+                          </span>
+                          {detail.data.delivery.assignees.length
+                            ? detail.data.delivery.assignees.map((handle) => (
+                                <span
+                                  className="wrap-anywhere font-medium"
+                                  key={handle}
+                                >
+                                  {handle}
+                                </span>
+                              ))
+                            : "Unassigned"}
+                        </div>
+                      </>
+                    )}
 
                     <div className="flex items-center justify-between gap-3">
                       <span className="text-muted-foreground">Type</span>

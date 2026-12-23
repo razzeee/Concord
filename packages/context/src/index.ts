@@ -148,6 +148,8 @@ export function renderContextArtifact(
   ) {
     document.set("werkli_version", 1);
   }
+  if (input.type === "story" && !baseContent)
+    document.set("delivery", { status: "not-started", assignees: [] });
   if (input.type === "story" && input.targetRepositoryId !== undefined) {
     if (input.targetRepositoryId === null)
       document.delete("target_repository_id");

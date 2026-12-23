@@ -48,6 +48,46 @@ function artifact(path: string, type: string, extra = "") {
 }
 
 describe("parseContextSnapshot", () => {
+  test.each(["not-started", "in-progress", "in-review", "done"])(
+    "preserves %s delivery, unknown Handles and old merge notes",
+    (status) => {
+      const path = "context/product/stories/outcome.md";
+      const body = "## Delivery\nMerged last year.\n";
+      const base =
+        artifact(
+          path,
+          "story",
+          `custom: retained\ndelivery:\n  status: ${status}\n  assignees: ["@unknown@remote.example"]\n`,
+        ) + body;
+      const rendered = renderContextArtifact(base, {
+        ...editableArtifact(path, base, ["product"])!,
+        title: "Edited",
+      });
+      expect(rendered).toContain('"@unknown@remote.example"');
+      const parsed = parseContextSnapshot(
+        [{ path, content: rendered }],
+        ["product"],
+      ).artifacts[0]!;
+      expect(parsed.properties).toMatchObject({
+        custom: "retained",
+        delivery: { status, assignees: ["@unknown@remote.example"] },
+      });
+      expect(parsed.markdown).toContain(body);
+    },
+  );
+  test.each(["proposed", "approved"] as const)(
+    "new %s Stories start unassigned, legacy edits keep delivery implicit",
+    (status) => {
+      const path = "context/product/stories/outcome.md";
+      const legacy = artifact(path, "story");
+      const draft = { ...editableArtifact(path, legacy, ["product"])!, status };
+      expect(renderContextArtifact("", draft)).toContain(
+        "delivery:\n  status: not-started\n  assignees: []",
+      );
+      expect(renderContextArtifact(legacy, draft)).not.toContain("delivery:");
+    },
+  );
+
   test("a published story target round-trips, can be cleared, and conflicts with a concurrent retarget", () => {
     const path = "context/product/stories/outcome.md";
     const first = "22222222-2222-4333-8444-555555555555";

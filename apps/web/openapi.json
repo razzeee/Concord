@@ -74494,6 +74494,35 @@
                         "failed"
                       ]
                     },
+                    "delivery": {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "not-started",
+                            "in-progress",
+                            "in-review",
+                            "done"
+                          ]
+                        },
+                        "assignees": {
+                          "default": [],
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "uncertain": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "assignees"
+                      ],
+                      "additionalProperties": false
+                    },
                     "connectionId": {
                       "type": "string",
                       "format": "uuid",

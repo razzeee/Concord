@@ -2011,8 +2011,15 @@ export const indexedArtifactRelationshipSchema = artifactRelationshipSchema
     resolvedTargetArtifactId: idSchema.nullable(),
   })
   .strict();
+export const storyDeliverySchema = z.object({
+  status: z.enum(["not-started", "in-progress", "in-review", "done"]),
+  assignees: z.array(z.string()).default([]),
+});
 export const artifactDetailSchema = artifactIndexMetadataSchema
   .extend({
+    delivery: storyDeliverySchema
+      .extend({ uncertain: z.boolean().optional() })
+      .optional(),
     connectionId: idSchema,
     historical: z.boolean().optional(),
     artifact: indexedContextArtifactSchema,

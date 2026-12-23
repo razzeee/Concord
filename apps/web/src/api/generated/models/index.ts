@@ -283,6 +283,8 @@ export * from './getApiWorkspacesWorkspaceIdArtifact200ArtifactStatus';
 export * from './getApiWorkspacesWorkspaceIdArtifact200ArtifactType';
 export * from './getApiWorkspacesWorkspaceIdArtifact200BacklinksItem';
 export * from './getApiWorkspacesWorkspaceIdArtifact200BacklinksItemKind';
+export * from './getApiWorkspacesWorkspaceIdArtifact200Delivery';
+export * from './getApiWorkspacesWorkspaceIdArtifact200DeliveryStatus';
 export * from './getApiWorkspacesWorkspaceIdArtifact200IncomingRelationshipsItem';
 export * from './getApiWorkspacesWorkspaceIdArtifact200IncomingRelationshipsItemType';
 export * from './getApiWorkspacesWorkspaceIdArtifact200IndexStatus';

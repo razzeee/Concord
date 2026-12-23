@@ -72,6 +72,30 @@ export function workspaceAccounts(db: SqlExecutor, workspaceId: string) {
   );
 }
 
+export async function activeAssignees(
+  db: SqlExecutor,
+  workspaceId: string,
+  refs: string[],
+) {
+  if (!refs.length) return [];
+  const accounts = await db
+    .select({
+      handle: federationHandles.handle,
+      origin: federationHandles.origin,
+    })
+    .from(users)
+    .innerJoin(federationHandles, eq(users.id, federationHandles.userId))
+    .where(workspaceAccounts(db, workspaceId));
+  const members = new Set(
+    accounts.map(({ handle, origin }) => `@${handle}@${new URL(origin).host}`),
+  );
+  return [
+    ...new Set(
+      refs.map((ref) => ref.toLowerCase()).filter((ref) => members.has(ref)),
+    ),
+  ];
+}
+
 export async function documentOwners(
   db: SqlExecutor,
   workspaceId: string,
