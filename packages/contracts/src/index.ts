@@ -2030,6 +2030,7 @@ export const artifactCollectionSchema = z
         activeThread: z.number().int().positive().optional(),
         mergedThread: z.number().int().positive().optional(),
         mergedPr: z.number().int().positive().optional(),
+        implementationUnavailable: z.boolean().optional(),
         openPr: z
           .object({
             number: z.number().int().positive(),

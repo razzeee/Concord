@@ -28,6 +28,7 @@ const merged = {
 test("a collection request from another source takes priority over past merges", () => {
   const openPr = {
     number: 77,
+    provider: null,
     url: "https://forge.example/team/secondary/pulls/77",
   };
   const linked = { ...story, openPr };

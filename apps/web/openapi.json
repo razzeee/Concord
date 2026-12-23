@@ -75707,6 +75707,9 @@
                             "exclusiveMinimum": 0,
                             "maximum": 9007199254740991
                           },
+                          "implementationUnavailable": {
+                            "type": "boolean"
+                          },
                           "openPr": {
                             "type": "object",
                             "properties": {

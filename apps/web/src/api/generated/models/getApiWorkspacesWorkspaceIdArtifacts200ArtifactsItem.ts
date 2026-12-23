@@ -52,6 +52,7 @@ export type GetApiWorkspacesWorkspaceIdArtifacts200ArtifactsItem = {
      * @exclusiveMinimum 0
      */
   mergedPr?: number;
+  implementationUnavailable?: boolean;
   openPr?: GetApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemOpenPr;
   storyDates?: GetApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemStoryDates;
 };

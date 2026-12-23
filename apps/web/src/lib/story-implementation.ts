@@ -1,4 +1,7 @@
-import type { WorkbenchThreadSummary } from "@werkli/contracts";
+import type {
+  ArtifactCollection,
+  WorkbenchThreadSummary,
+} from "@werkli/contracts";
 import { matchesStoryPullRequest } from "./story-pull-requests";
 
 type Thread = Pick<
@@ -15,7 +18,7 @@ type Thread = Pick<
 type Request = Parameters<typeof matchesStoryPullRequest>[0];
 
 export function storyImplementation(
-  story: { path: string; openPr?: { number: number; url: string } | undefined },
+  story: Pick<ArtifactCollection["artifacts"][number], "path" | "openPr">,
   revision: string,
   threads: Thread[],
   requests: Request[],

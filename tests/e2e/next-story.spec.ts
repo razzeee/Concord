@@ -121,6 +121,15 @@ test("an open request in a secondary repository blocks starting a pending Story"
   const request = page.getByRole("link", { name: "Open PR #77" });
   await expect(request).toHaveAttribute("href", openPr.url);
   await expect(suggestion).toHaveCount(0);
+  Object.assign(story, { openPr: undefined, implementationUnavailable: true });
+  await page.reload();
+  const verify = page.getByText("Check delivery status");
+  await expect(verify).toBeVisible();
+  await expect(suggestion).toHaveCount(0);
+  Object.assign(story, { openPr, implementationUnavailable: undefined });
+  await page.reload();
+  await expect(request).toBeVisible();
+  await expect(verify).toHaveCount(0);
   delivery.assignees = ["@ada@example.com"];
   await page.reload();
   await expect(request).toBeVisible();

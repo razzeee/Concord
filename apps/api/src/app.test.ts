@@ -16404,6 +16404,7 @@ Merged in 2024. Tracker: completed.
     "legacy rejected",
     "legacy partial",
     "legacy link ready",
+    "secondary outage",
     "legacy link draft",
     "legacy link rejected",
     "legacy converted",
@@ -16425,7 +16426,8 @@ Merged in 2024. Tracker: completed.
           : undefined;
       const linked = await external?.update();
       if (external) await external.index(head, "", true);
-      const link = scenario.startsWith("legacy link");
+      const outage = scenario === "secondary outage";
+      const link = scenario.startsWith("legacy link") || outage;
       const change =
         scenario === "legacy converted" || scenario === "legacy closed";
       const partial = scenario.endsWith("partial");
@@ -16457,6 +16459,34 @@ Merged in 2024. Tracker: completed.
         );
       }
       const forge = await connectDeliveryForge(workspaceId);
+      if (outage) {
+        await database.db
+          .update(repositoryConnections)
+          .set({ kind: "application" })
+          .where(eq(repositoryConnections.id, repo.id));
+        const [run] = await database.db
+          .select()
+          .from(contextIndexRuns)
+          .where(
+            and(
+              eq(contextIndexRuns.workspaceId, workspaceId),
+              eq(contextIndexRuns.current, true),
+            ),
+          );
+        await database.db.insert(indexedContextArtifacts).values({
+          runId: run!.id,
+          path: "context/product/stories/unrelated.md",
+          stableId: "unrelated",
+          title: "Unrelated",
+          type: "story",
+          status: "approved",
+          authoritative: true,
+          capabilities: ["product"],
+          markdown: "",
+          searchDocument: "",
+          properties: { delivery: { status: "not-started" } },
+        });
+      }
       const other = {
         ...pr,
         number: 4,
@@ -16483,10 +16513,16 @@ Merged in 2024. Tracker: completed.
       const revision = "d".repeat(40);
       const url = "https://git.example/team/context/pulls/1";
       let submissions = 0;
+      let unavailable = false;
+      let omitted = false;
       let proposal: { head: string; body: string } | undefined;
       mock.mockImplementation(async (input, init) => {
         const endpoint = new URL(String(input)).pathname;
         if (endpoint.endsWith("/pulls/3")) return Response.json(pr);
+        if (unavailable && endpoint.includes("/team/app/"))
+          throw new Error("offline");
+        if (omitted && endpoint.includes("/team/app/"))
+          return Response.json([]);
         if (endpoint.includes("/team/app/"))
           return Response.json(partial ? [pr, other] : [pr]);
         if (endpoint.endsWith("/branches/main"))
@@ -16567,6 +16603,37 @@ Merged in 2024. Tracker: completed.
           .soft((await list()).delivery)
           .toMatchObject({ status: from, pending: true });
         if (link) expect((await list()).openPr.number).toBe(3);
+        if (outage) {
+          unavailable = true;
+          mock.mockClear();
+          const result = (
+            await app.inject({
+              headers,
+              url: `${base}/artifacts?type=story&storyWork=true`,
+            })
+          ).json().artifacts;
+          expect.soft(result[0]).toMatchObject({
+            implementationUnavailable: true,
+            delivery: { status: "not-started", pending: true },
+          });
+          expect(result[1].implementationUnavailable).toBeUndefined();
+          expect(
+            mock.mock.calls.filter(([url]) =>
+              String(url).includes("/team/app/"),
+            ),
+          ).toHaveLength(1);
+          unavailable = false;
+          omitted = true;
+          expect((await list()).implementationUnavailable).toBe(true);
+          omitted = false;
+          expect((await list()).openPr.number).toBe(3);
+          expect((await list()).implementationUnavailable).toBeUndefined();
+          pr.state = "closed";
+          const closed = await list();
+          expect(closed.openPr).toBeUndefined();
+          expect(closed.implementationUnavailable).toBeUndefined();
+          return;
+        }
         rejected = scenario === "legacy link rejected";
         accepted = !rejected;
         expect((await read()).deliveryReview.state).toBe(

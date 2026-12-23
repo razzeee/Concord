@@ -9171,6 +9171,10 @@ export function registerPlatformExtensionRoutes(
     for (const row of ranks.rows)
       if (row.accepted_revision) indexed.add(row.accepted_revision);
     const uncertain = new Map<string, Map<string, Record<string, unknown>>>();
+    const unavailableLinks = new Map<string, string>();
+    const sourcesById = new Map(
+      repos.map((repo, index) => [repo.connectionId, sources[index]]),
+    );
     const retained = new Map<string, Record<string, unknown>>();
     const changes = new Map<string, Record<string, unknown>>();
     const reviewed = new Map<string, z.infer<typeof deliveryProposalSchema>>();
@@ -9194,6 +9198,26 @@ export function registerPlatformExtensionRoutes(
           reviewed.set(proposal.placement.acceptedVersion, proposal);
       }
       updateUncertain(uncertain, id, action, metadata);
+      if (
+        action === "story.review_observed" &&
+        typeof metadata.linkId === "string" &&
+        typeof metadata.repositoryId === "string" &&
+        access.capabilities.includes("delivery")
+      ) {
+        const source = sourcesById.get(metadata.repositoryId);
+        const path = pathById.get(id);
+        if (metadata.state === "closed" || metadata.state === "merged")
+          unavailableLinks.delete(metadata.linkId);
+        else if (
+          source?.status !== "fulfilled" ||
+          !source.value.repositoryFullName ||
+          source.value.delivery?.unavailable ||
+          (path &&
+            "missingPaths" in source.value &&
+            source.value.missingPaths?.has(path))
+        )
+          unavailableLinks.set(metadata.linkId, id);
+      }
       if (
         legacyEvent &&
         (action === "story.delivery" ||
@@ -9228,6 +9252,7 @@ export function registerPlatformExtensionRoutes(
       )
         pending.delete(id);
     }
+    const unavailableStories = new Set(unavailableLinks.values());
     const priority = new Map(
       ranks.rows.map((row) => {
         const version = row.failed ?? row.version;
@@ -9333,6 +9358,9 @@ export function registerPlatformExtensionRoutes(
           {
             delivery,
             priority: priority.get(id),
+            ...(unavailableStories.has(id) && {
+              implementationUnavailable: true,
+            }),
             activeThread: active[0]?.number,
             mergedThread: rows.find(
               (thread) =>

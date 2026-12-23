@@ -261,12 +261,16 @@ function StoryChoices({
       revision,
       threads.data ?? [],
       prs.pullRequests,
-      partial,
+      partial || !!story.implementationUnavailable,
     );
     if (result) {
       evidence.set(story.artifactId, result);
       states.set(story.artifactId, result.state);
-    } else if (partial || index >= stories.length) {
+    } else if (
+      partial ||
+      story.implementationUnavailable ||
+      index >= stories.length
+    ) {
       states.set(story.artifactId, "verify");
     }
     if (confirmed.includes(story.artifactId) && result?.state !== "active")
