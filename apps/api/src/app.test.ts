@@ -52,6 +52,7 @@ import {
   type ContextDraft,
   type ContextDraftPreview,
   type DraftArtifactInput,
+  type RepositorySnapshotFile,
 } from "@werkli/contracts";
 import { recordCommandRequest } from "@werkli/commands";
 import { prepareCommandExecution } from "@werkli/commands/execution";
@@ -14083,6 +14084,7 @@ integration("walking-skeleton API", () => {
       storyDecisionRevision?: string,
       storyStatusRevision?: string,
       storyReviewStatusRevision?: string,
+      storyAssignmentHistory?: RepositorySnapshotFile["storyAssignmentHistory"],
     ) {
       head = revision;
       if (!accepted) {
@@ -14147,6 +14149,7 @@ Merged in 2024. Tracker: completed.
               storyDecisionRevision ?? decisionRevisions[revision],
             storyStatusRevision,
             storyReviewStatusRevision,
+            storyAssignmentHistory,
           })),
           ...Object.entries(neighbors).map(([id, column]) => ({
             path: `context/product/stories/${id}.md`,
@@ -19304,6 +19307,10 @@ Merged in 2024. Tracker: completed.
         undefined,
         mode === "owner" || mode === "source" ? published : undefined,
         mode.endsWith("team") ? published : undefined,
+        undefined,
+        mode.endsWith("team")
+          ? [{ revision: published, added: ["@ada@team.example"] }]
+          : undefined,
       );
       if (mode === "source") {
         await database.db
@@ -19535,6 +19542,112 @@ Merged in 2024. Tracker: completed.
       JSON.parse(response.json().result.content[0].text).artifact.delivery,
     ).toEqual({ status: "done", assignees: ["@ada@team.example"] });
   }, 30000);
+
+  test.each(["ada", "sam"])(
+    "a Git restoration only reassigns %s after Sam rejoins",
+    async (restored) => {
+      const { stage, processRevision, workspaceId, headers, path, base, read } =
+        await deliveryFixture();
+      const ada = "@ada@team.example",
+        sam = "@sam@team.example";
+      await signIn("other@example.com");
+      const [account] = await database.db
+        .select()
+        .from(users)
+        .where(eq(users.email, "other@example.com"));
+      const userId = account!.id;
+      const join = () =>
+        database.db
+          .insert(workspaceMemberships)
+          .values({ workspaceId, userId, roles: ["viewer"] });
+      await join();
+      await database.db.insert(federationHandles).values({
+        handle: "sam",
+        userId,
+        personalActorId: crypto.randomUUID(),
+        origin: "https://team.example",
+        enabled: false,
+        signingKeyEncrypted: "",
+      });
+      const content = `delivery: {status: in-review, assignees: ["${ada}","${sam}"]}`;
+      await stage(
+        pinnedRevision,
+        content,
+        false,
+        "Paid",
+        "approved",
+        "Product",
+        undefined,
+        pinnedRevision,
+      );
+      await processRevision(pinnedRevision);
+      publishStory = async () => {
+        throw new Error("Offline");
+      };
+      expect(
+        (
+          await app.inject({
+            method: "DELETE",
+            headers,
+            url: `${base}/members/${userId}`,
+          })
+        ).statusCode,
+      ).toBe(204);
+      await join();
+      expect((await read()).deliveryCleanup).toEqual([sam]);
+      const current = "c".repeat(40);
+      const handle = restored === "ada" ? ada : sam;
+      await stage(
+        current,
+        content,
+        false,
+        "Paid",
+        "approved",
+        "Product",
+        undefined,
+        current,
+        undefined,
+        undefined,
+        pinnedRevision,
+        undefined,
+        [
+          { revision: "b".repeat(40), added: [handle] },
+          { revision: pinnedRevision, added: [] },
+        ],
+      );
+      await processRevision(current);
+      const detail = await read();
+      expect(detail.delivery.assignees).toEqual(
+        restored === "ada" ? [ada] : [ada, sam],
+      );
+      expect(detail.deliveryCleanup).toEqual(
+        restored === "ada" ? [sam] : undefined,
+      );
+      expect(detail.deliveryHistory[0]).toMatchObject({
+        cause: "git",
+        added: [handle],
+      });
+      expect(
+        (
+          await app.inject({
+            headers,
+            url: `${base}/artifacts?type=story&storyWork=true`,
+          })
+        ).json().artifacts[0].delivery.assignees,
+      ).toEqual(detail.delivery.assignees);
+      expect(
+        (
+          await app.inject({
+            headers,
+            method: "POST",
+            url: `${base}/stories/delivery`,
+            payload: { path, action: "undo", baseRevision: pinnedRevision },
+          })
+        ).statusCode,
+      ).toBe(409);
+    },
+    60000,
+  );
 
   test("deleting an account ends its assignments before retiring the Handle", async () => {
     const { index, workspaceId, read } = await deliveryFixture();
@@ -20348,6 +20461,10 @@ Merged in 2024. Tracker: completed.
           ? assigned
           : undefined,
         scenario === "indexed before team restoration" ? assigned : undefined,
+        undefined,
+        scenario === "indexed before team restoration"
+          ? [{ revision: assigned, added: [sam] }]
+          : undefined,
       );
       if (scenario === "other source")
         await database.db
@@ -21499,6 +21616,10 @@ Merged in 2024. Tracker: completed.
             undefined,
             undefined,
             timing.endsWith("team") ? acceptedRevision : undefined,
+            undefined,
+            timing.endsWith("team")
+              ? [{ revision: acceptedRevision, added: ["@ada@team.example"] }]
+              : undefined,
           );
           await processRevision(current);
           await notify(true);

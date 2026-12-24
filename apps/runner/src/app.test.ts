@@ -350,6 +350,13 @@ describe("repository runner", () => {
             item.path === path || item.path === renamed,
         );
       expect(file.storyRevision).toBe(revision);
+      if (revision === admin)
+        expect(file.storyAssignmentHistory).toEqual([
+          { revision: restoredTeam, added: [] },
+          { revision: moved, added: ["@ada@team.example"] },
+          { revision: team, added: [] },
+          { revision: original, added: ["@sam@team.example"] },
+        ]);
       expect(file.storyDecisionRevision ?? file.storyRevision).toBe(assignment);
       expect(
         file.storyReviewStatusRevision ??

@@ -173,16 +173,25 @@ export function storyHistoryChange(previous: string, current: string) {
       newTeam &&
       oldTeam.status === newTeam.status &&
       !isDeepStrictEqual(oldTeam.assignees, newTeam.assignees)
-    )
-      return scopeChanged ? "scope" : "assignment";
+    ) {
+      const previousHandles = new Set(
+        oldTeam.assignees.map((handle) => handle.toLowerCase()),
+      );
+      return {
+        kind: scopeChanged ? "scope" : "assignment",
+        added: newTeam.assignees.filter(
+          (handle) => !previousHandles.has(handle.toLowerCase()),
+        ),
+      };
+    }
     return;
   }
-  if (scopeChanged) return "scope";
+  if (scopeChanged) return { kind: "scope", added: [] };
   if (
     !isDeepStrictEqual(before.properties.owners, after.properties.owners) ||
     before.properties.status !== after.properties.status
   )
-    return "administrative";
+    return { kind: "administrative", added: [] };
   return;
 }
 

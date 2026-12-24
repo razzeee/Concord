@@ -3,6 +3,7 @@ import {
   DEFAULT_THEME_CONFIG,
   defaultDiffPreferences,
   type DiffPreferences,
+  type RepositorySnapshotFile,
 } from "@werkli/contracts";
 import type {
   GapScanSelection,
@@ -1911,6 +1912,9 @@ export const indexedContextArtifacts = pgTable(
   "indexed_context_artifacts",
   {
     storyDecisionRevision: text("story_decision_revision"),
+    storyAssignmentHistory: jsonb("story_assignment_history").$type<
+      NonNullable<RepositorySnapshotFile["storyAssignmentHistory"]>
+    >(),
     storyStatusRevision: text("story_status_revision"),
     storyReviewStatusRevision: text("story_review_status_revision"),
     storyRevision: text("story_revision"),

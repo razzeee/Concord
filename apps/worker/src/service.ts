@@ -6536,6 +6536,8 @@ async function recordExternalDelivery(
     .select({
       run: indexedContextArtifacts.runId,
       decisionRevision: indexedContextArtifacts.storyDecisionRevision,
+      assignmentHistory: indexedContextArtifacts.storyAssignmentHistory,
+      fileRevision: indexedContextArtifacts.storyRevision,
       statusRevision: sql<
         string | null
       >`coalesce(${indexedContextArtifacts.storyReviewStatusRevision},${indexedContextArtifacts.storyStatusRevision},${indexedContextArtifacts.storyDecisionRevision},${indexedContextArtifacts.storyRevision})`,
@@ -6918,7 +6920,21 @@ async function recordExternalDelivery(
     const restoredStatus =
       restored &&
       story.statusRevision !== (skipped?.revision ?? old?.statusRevision);
-    if (restored && !restoredStatus) added.push(...after.assignees);
+    if (restored && story.assignmentHistory) {
+      const boundary = story.assignmentHistory.findIndex(
+        (entry) => entry.revision === (skipped?.revision ?? old?.fileRevision),
+      );
+      if (boundary >= 0) {
+        const reassigned = story.assignmentHistory
+          .slice(0, boundary + 1)
+          .flatMap((entry) => entry.added);
+        added.push(
+          ...after.assignees.filter((handle) =>
+            hasAssignee(reassigned, handle),
+          ),
+        );
+      }
+    }
     const scopeChanged =
       changed &&
       ((before.status === "done" && after.status === "done") ||
@@ -7315,6 +7331,7 @@ export async function processContextIndex(
           storyDates,
           storyRevision,
           storyDecisionRevision,
+          storyAssignmentHistory,
           storyStatusRevision,
           storyReviewStatusRevision,
         }) => [
@@ -7322,6 +7339,7 @@ export async function processContextIndex(
           {
             storyRevision,
             storyDecisionRevision,
+            storyAssignmentHistory,
             storyStatusRevision,
             storyReviewStatusRevision,
             ...(storyDates && {

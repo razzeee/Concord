@@ -39,6 +39,7 @@ import {
   runnerSnapshotSchema,
   type ApplicationIndexCoverage,
   type ApplicationRepositorySnapshotFile,
+  type RepositorySnapshotFile,
   type RepositoryCredential,
   type RunnerDraftPublication,
   repoSkillRoots,
@@ -649,7 +650,6 @@ async function ensureRevision(
 }
 
 type StoryVersion = { revision: string; object: string; renamed: boolean };
-const maxPriorStoryVersions = 32;
 
 async function readStoryHistory(
   mirror: string,
@@ -773,7 +773,8 @@ async function readStoryDates(
           } else if (
             !typeChanges.has(path) &&
             object &&
-            versions.get(path)!.length < maxPriorStoryVersions
+            versions.get(path)!.length <
+              repositorySnapshotLimits.maxPriorStoryVersions
           )
             versions.get(path)!.push({
               revision: storyRevision,
@@ -810,29 +811,38 @@ async function readStoryDates(
       let storyDecisionRevision: string | undefined;
       let storyStatusRevision: string | undefined;
       let storyReviewStatusRevision: string | undefined;
+      const storyAssignmentHistory: NonNullable<
+        RepositorySnapshotFile["storyAssignmentHistory"]
+      > = [];
       let scopeChanged = false;
       let assignment = false;
       for (const version of versions.get(path) ?? []) {
         const previous = blobs.get(version.object);
         if (previous === undefined || previous.includes("\0")) break;
+        let added: string[] = [];
         try {
           if (version.renamed) {
             if (previous !== content) break;
           } else {
             const change = storyHistoryChange(previous, content);
             if (!change) break;
-            if (change === "scope") scopeChanged = true;
-            if (change === "assignment") assignment = true;
+            added = change.added;
+            if (change.kind === "assignment") assignment = true;
+            if (change.kind === "scope") scopeChanged = true;
           }
         } catch {
           break;
         }
+        storyAssignmentHistory.push({ revision: version.revision, added });
         if (scopeChanged) storyReviewStatusRevision = version.revision;
         else if (assignment) storyStatusRevision = version.revision;
         else storyDecisionRevision = version.revision;
         content = previous;
       }
       return {
+        ...(storyAssignmentHistory.some((entry) => entry.added.length) && {
+          storyAssignmentHistory,
+        }),
         storyDecisionRevision,
         storyStatusRevision,
         storyReviewStatusRevision,

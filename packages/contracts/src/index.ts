@@ -1188,6 +1188,15 @@ const storyDatesSchema = z
   .strict();
 export const repositorySnapshotFileSchema = z
   .object({
+    storyAssignmentHistory: z
+      .array(
+        z.strictObject({
+          revision: runnerCheckoutSchema.shape.revision,
+          added: z.array(z.string()),
+        }),
+      )
+      .max(repositorySnapshotLimits.maxPriorStoryVersions)
+      .optional(),
     storyDecisionRevision: runnerCheckoutSchema.shape.revision.optional(),
     storyStatusRevision: runnerCheckoutSchema.shape.revision.optional(),
     storyReviewStatusRevision: runnerCheckoutSchema.shape.revision.optional(),
