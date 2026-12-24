@@ -1,10 +1,20 @@
+import { z } from "zod";
 import type {
   CommitStatus,
   GitForgeErrorCode as ContractGitForgeErrorCode,
   GitForgeProviderType,
+  ReviewReadiness,
 } from "@werkli/contracts";
 
 export type { GitForgeProviderType };
+
+const requestDate = z.iso.datetime({ offset: true });
+
+export function requestTimestamp(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const iso = value.replace(/^(\d{4}-\d\d-\d\d) ([\d:.]+) UTC$/, "$1T$2Z");
+  return requestDate.safeParse(iso).success ? new Date(iso).toISOString() : "";
+}
 
 export function parseNextLink(header: string | null): string | null {
   if (!header) return null;
@@ -101,11 +111,31 @@ export interface GitForgePullRequest {
   state: "open" | "closed";
   head: { ref: string; revision: string };
   base: { ref: string; revision: string };
+  fastForwardCandidate?: string;
   merged: boolean;
   mergeRevision: string | null;
 }
 
+export function reviewReadiness(draft: unknown): ReviewReadiness {
+  return draft === true ? "draft" : draft === false ? "ready" : "unknown";
+}
+
+export function titleReadinessChange(
+  previous: unknown,
+  current: unknown,
+  draft: unknown,
+) {
+  if (typeof previous !== "string" || typeof current !== "string") return;
+  const prefix = /^(?:\[(?:draft|wip)\]|\((?:draft|wip)\)|(?:draft|wip):)/i;
+  const now = prefix.test(current);
+  if (prefix.test(previous) === now || draft !== now) return;
+  return now ? "draft" : "ready";
+}
+
 export interface GitForgePullRequestDetail {
+  fastForwardCandidate?: string;
+  mergedAt?: string;
+  readiness?: ReviewReadiness;
   number: number;
   mergeBlockReason?: string;
   title: string;
@@ -223,13 +253,18 @@ export interface GitForgeCoreProvider {
 }
 
 export interface GitForgeProvider extends GitForgeCoreProvider {
+  requiresReview(fullName: string, branch: string): Promise<boolean>;
   readonly type: GitForgeProviderType;
   findOperationPullRequest(
     input: GitForgePullRequestIdentity,
   ): Promise<GitForgePullRequest | null>;
   listPullRequests(
     fullName: string,
-    options?: { state?: "open" | "closed" | "all"; limit?: number },
+    options?: {
+      state?: "open" | "closed" | "all";
+      limit?: number;
+      page?: number;
+    },
   ): Promise<GitForgePullRequestDetail[]>;
   getPullRequest(
     fullName: string,
@@ -380,8 +415,11 @@ export function pullRequestAttribution(requester?: string) {
     : "Created by Werkli.";
 }
 
-export function formatOperationMarker(id: string) {
-  return `<!-- werkli-operation:${id} -->`;
+export function formatOperationMarker(
+  id: string,
+  provider?: GitForgeProviderType,
+) {
+  return `<!-- werkli-operation:${provider === "gitlab" ? " " : ""}${id} -->`;
 }
 
 export function hasOperationMarker(
@@ -417,6 +455,7 @@ export class GitForgeRequestError extends Error {
 }
 
 export interface GitForgePullRequestEvent {
+  readinessChange?: "draft" | "ready";
   repositoryId: number;
   action: "opened" | "reopened" | "synchronized" | "closed";
   pullRequest: GitForgePullRequest;
@@ -470,6 +509,14 @@ export interface GitForgeWebhookAdapter {
   normalizePushEvent(payload: unknown): GitForgePushEvent;
   normalizeBranchEvent(payload: unknown, deleted: boolean): GitForgePushEvent;
   normalizePullRequestEvent(payload: unknown): GitForgePullRequestEvent;
+  supportsImplementationSource(
+    repositoryId: number,
+    headRepositoryId: number | undefined,
+  ): boolean;
+  implementationEvent(
+    rawEvent: string,
+    payload: unknown,
+  ): GitForgePullRequestEvent | null;
   normalizePullRequestReviewEvent(
     payload: unknown,
     rawEvent: string,

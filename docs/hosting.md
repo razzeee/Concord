@@ -169,6 +169,8 @@ Rehearse a [restore](reference-recovery.md#restore-drill) on an isolated host wi
 
 ## Upgrade an existing installation
 
+Before upgrading, confirm that `WEB_ORIGIN` matches the installation and tell users how permanent Handles work. Werkli assigns a Handle to each account that lacks one. It uses the part of the email address before `@` and adds a number if the name is taken. Anyone who can read the Git repository can see that part of the address in committed Handles and link contributions across projects. Changing an email address later leaves the Handle unchanged. The upgrade keeps existing Handles and federation choices.
+
 Follow [upgrade and rollback](reference-recovery.md#upgrade-and-rollback). Take a cold backup first. Keep the project name, `.env`, profiles, volume names and keys. Never run the installer again or use `down -v`. Download the matching Compose files, set `WERKLI_IMAGE_TAG` to the new SHA and run `docker compose pull api worker runner web`. Keep traffic blocked through migration and verification. For older image overrides, follow [the migration steps](runner-host.md#upgrade-an-older-compose-installation).
 
 `WERKLI_DB_PASSWORD` must match the stored password. There is no default. Editing `.env` alone cannot rotate the password. Take a new backup after rotation. For a first [Penpot install](integrations.md#penpot), generate its secrets separately.

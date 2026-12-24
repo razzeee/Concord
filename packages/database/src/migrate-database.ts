@@ -5,8 +5,14 @@ import { createDatabase } from "./index.js";
 export async function migrateDatabase(connectionString: string) {
   const { db, pool } = createDatabase(connectionString);
   try {
-    await migrate(db, {
-      migrationsFolder: new URL("../drizzle", import.meta.url).pathname,
+    const origin = process.env.WEB_ORIGIN ?? "http://localhost:5173";
+    await db.transaction(async (tx) => {
+      await tx.execute(
+        sql`select set_config('werkli.web_origin', ${origin}, true)`,
+      );
+      await migrate(tx, {
+        migrationsFolder: new URL("../drizzle", import.meta.url).pathname,
+      });
     });
   } finally {
     await pool.end();

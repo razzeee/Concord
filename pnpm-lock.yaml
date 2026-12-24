@@ -223,6 +223,9 @@ importers:
       '@werkli/commands':
         specifier: workspace:*
         version: link:../../packages/commands
+      '@werkli/context':
+        specifier: workspace:*
+        version: link:../../packages/context
       '@werkli/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts

@@ -741,6 +741,10 @@ test("workbench rail groups finished threads in Settled and reopens threads", as
         },
         [`/api/workspaces/${workspaceId}/workbench/threads`]:
           currentRevision === "b".repeat(40) ? threads : [],
+        [`/api/workspaces/${workspaceId}/stories/story-cube/browser-checks`]: {
+          criteria: [],
+          attempts: [],
+        },
         [`/api/workspaces/${workspaceId}/analysis-sessions`]: {
           sessions: [pendingCmd, completedAnalysis],
         },

@@ -6,6 +6,8 @@ export const skillAdoptionPaths = [
   ".concord/skill-adoptions.json",
 ];
 export const repositorySnapshotLimits = {
+  maxPriorStoryVersions: 32,
+  maxFirstParents: 256,
   maxFiles: 500,
   maxFileBytes: 512 * 1024,
   maxTotalBytes: 8 * 1024 * 1024,

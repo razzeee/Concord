@@ -27,6 +27,7 @@ import {
   commandSchema,
   commandTerminalStatusSchema,
   runnerResolveResponseSchema,
+  repositorySnapshotLimits,
   idSchema,
   type CommandJob,
 } from "@werkli/contracts";
@@ -92,6 +93,7 @@ import {
   notExists,
   or,
   sql,
+  type SQL,
 } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import * as databaseSchema from "@werkli/database/schema";
@@ -143,8 +145,16 @@ import {
   type GitForgeWebhookJob,
   type RepositorySynchronizationJob,
   type WorkspaceJob,
+  deliveryEventSchema,
+  storyDeliverySchema,
 } from "@werkli/contracts";
-import { parseContextSnapshot, validateContextDraft } from "@werkli/context";
+import {
+  parseContextSnapshot,
+  hasAssignee,
+  storyAssignmentChanges,
+  storyScopeChanged,
+  validateContextDraft,
+} from "@werkli/context";
 import {
   analysisSessionAttempts,
   analysisSessionEvents,
@@ -152,6 +162,7 @@ import {
   analysisSessionSources,
   analysisSessions,
   applicationIndexRuns,
+  auditEvents,
   contextDrafts,
   draftSourceMatches,
   contextIndexRuns,
@@ -178,6 +189,17 @@ import {
   workspaceProvisioning,
   workspaceImports,
   workspaces,
+  storyScopeProperties,
+  indexedReviewRevision,
+  reconcileDeliveryReview,
+  recordReviewedScopeChanges,
+  storyFingerprint,
+  activeStoryObservation,
+  storyObservationKey,
+  legacyDeliveryEvent,
+  retainedLegacyStatus,
+  removedCompletedDelivery,
+  acceptedStoryMerge,
   workspaceAvailable,
 } from "@werkli/database";
 import {
@@ -3352,6 +3374,127 @@ async function authorizeReviewWebhook(
   return request;
 }
 
+type ReviewSource = typeof repositoryConnections.$inferSelect;
+type ReviewIndex = Pick<
+  typeof contextIndexRuns.$inferSelect,
+  "id" | "revision"
+> & { firstParents: string[] | null | undefined };
+
+function reviewTransaction(
+  db: Database,
+  reader: RepositorySnapshotReader | undefined,
+  encryptionKey: string,
+) {
+  return async function transaction<T>(
+    work: (
+      tx: Transaction,
+      verify: (
+        repo: ReviewSource,
+        index: ReviewIndex,
+        merge?: string,
+      ) => Promise<void>,
+    ) => Promise<T>,
+  ) {
+    const checked = new Map<string, boolean>();
+    const retry = new Error("review_ancestry_changed");
+    for (let attempt = 0; ; attempt++) {
+      let read: (() => Promise<void>) | undefined;
+      try {
+        return await db.transaction(async (tx) =>
+          work(tx, async (repo, index, merge) => {
+            const { url, ref, sourceGeneration } = repo;
+            const recent = index.firstParents;
+            if (
+              !reader ||
+              !url ||
+              !ref ||
+              !recent ||
+              recent.length < repositorySnapshotLimits.maxFirstParents
+            )
+              return;
+            const candidates = merge
+              ? [merge]
+              : (
+                  await tx.execute<{ sha: string }>(sql`
+          select distinct pending.sha from indexed_context_artifacts s
+          cross join lateral (
+            select coalesce(a.metadata->>'mergeRevision',a.metadata->>'fastForwardCandidate') as sha,a.metadata from audit_events a
+            where a.workspace_id=${repo.workspaceId} and a.target_id=${repo.id}
+              and a.action='story.delivery_reviewed' and a.metadata#>>'{delivery,storyId}'=s.stable_id
+              and a.metadata->>'sourceGeneration'=${String(sourceGeneration)}
+              and (a.metadata->>'mergeRevision' is not null or a.metadata ? 'fastForwardCandidate')
+            order by a.id desc limit 1
+          ) pending
+          where s.run_id=${index.id} and s.authoritative and s.type='story'
+            and ${indexedReviewRevision(repo.id, sql`pending.metadata`)} is null
+          limit ${repositorySnapshotLimits.maxFiles}`)
+                ).rows.map((row) => row.sha);
+            const missing = candidates.filter(
+              (sha) => sha !== index.revision && !recent.includes(sha),
+            );
+            if (!missing.length) return;
+            const key = (sha: string) =>
+              JSON.stringify([
+                repo.id,
+                sourceGeneration,
+                url,
+                ref,
+                index.revision,
+                sha,
+              ]);
+            const unknown = missing.filter((sha) => !checked.has(key(sha)));
+            if (unknown.length) {
+              read = async () => {
+                const credential = repo.credentialEncrypted
+                  ? decryptRepositoryCredential(
+                      repo.credentialEncrypted,
+                      encryptionKey,
+                    )
+                  : undefined;
+                while (unknown.length) {
+                  const firstParentCandidates = unknown.splice(
+                    0,
+                    repositorySnapshotLimits.maxFirstParents,
+                  );
+                  const result = await reader(
+                    omitUndefined({
+                      url,
+                      revision: index.revision,
+                      credential,
+                      firstParentCandidates,
+                    }),
+                  );
+                  if (
+                    result.revision !== index.revision ||
+                    !result.firstParents ||
+                    result.firstParents.some(
+                      (sha) => !firstParentCandidates.includes(sha),
+                    )
+                  )
+                    throw new Error("revision_mismatch");
+                  for (const sha of firstParentCandidates)
+                    checked.set(key(sha), result.firstParents.includes(sha));
+                }
+              };
+              throw retry;
+            }
+            const found = missing.filter((sha) => checked.get(key(sha)));
+            if (found.length)
+              await tx.execute(sql`insert into context_review_ancestors(run_id,merge_revision)
+          values ${sql.join(
+            found.map((sha) => sql`(${index.id},${sha})`),
+            sql`, `,
+          )} on conflict do nothing`);
+          }),
+        );
+      } catch (error) {
+        if (error !== retry || !read || attempt >= 3) throw error;
+        await read();
+      }
+    }
+  };
+}
+
 async function processForgejoReviewWebhookDelivery(
   db: Database,
   data: GitForgeWebhookJob,
@@ -3360,7 +3503,8 @@ async function processForgejoReviewWebhookDelivery(
   encryptionKey: string,
   reader?: RepositorySnapshotReader,
 ): Promise<void> {
-  const prepared = await db.transaction(async (tx) => {
+  const transaction = reviewTransaction(db, reader, encryptionKey);
+  const prepared = await transaction(async (tx, verify) => {
     const pending = await beginWebhookDelivery(tx, data, jobId);
     if (!pending) return null;
     const { delivery, connection, attempt, finish, webhookAdapter } = pending;
@@ -3421,6 +3565,121 @@ async function processForgejoReviewWebhookDelivery(
         )
         .limit(1);
     }
+    const timestamp = new Date(event.sourceTimestamp);
+    if (
+      !Number.isFinite(timestamp.getTime()) &&
+      (review || !event.pullRequest.merged)
+    ) {
+      await finish(
+        "failed",
+        "invalid_payload",
+        "git_forge_invalid_webhook_payload",
+      );
+      return null;
+    }
+    if (
+      repository &&
+      !review &&
+      repository.ref?.replace(/^refs\/heads\//, "") ===
+        event.pullRequest.base.ref &&
+      event.pullRequest.head.ref.startsWith("werkli/stories-")
+    ) {
+      const { pullRequest } = event;
+      const operationId = pullRequest.head.ref.slice("werkli/stories-".length);
+      const [request] = await tx
+        .select({
+          metadata: auditEvents.metadata,
+          createdAt: auditEvents.createdAt,
+        })
+        .from(auditEvents)
+        .where(
+          and(
+            eq(auditEvents.workspaceId, connection.workspaceId),
+            eq(auditEvents.targetId, repository.id),
+            inArray(auditEvents.action, [
+              "story.review_requested",
+              "story.delivery_review_failed",
+            ]),
+            sql`${auditEvents.metadata}->>'operationId' = ${operationId}`,
+            sql`${auditEvents.metadata}->>'base' = ${pullRequest.base.ref}`,
+            sql`${auditEvents.metadata}->>'sourceGeneration' = ${String(repository.sourceGeneration)}`,
+          ),
+        )
+        .orderBy(desc(auditEvents.id))
+        .limit(1);
+      if (
+        request?.metadata.delivery &&
+        !request.metadata.rejected &&
+        (!request.metadata.forgeId ||
+          (request.metadata.forgeId === connection.id &&
+            request.metadata.externalRepositoryId === event.repositoryId)) &&
+        request.metadata.pullRequest === pullRequest.number
+      ) {
+        const modified =
+          request.metadata.revision !== pullRequest.head.revision;
+        const mergeRevision = pullRequest.merged
+          ? pullRequest.mergeRevision
+          : null;
+        const sha = mergeRevision ?? pullRequest.fastForwardCandidate;
+        const [locked] = await tx
+          .select()
+          .from(repositoryConnections)
+          .where(eq(repositoryConnections.id, repository.id))
+          .for("update");
+        if (
+          !locked ||
+          locked.deletedAt ||
+          locked.sourceGeneration !== repository.sourceGeneration ||
+          locked.ref !== repository.ref ||
+          locked.gitForgeConnectionId !== connection.id ||
+          locked.externalRepositoryId !== event.repositoryId
+        )
+          throw new Error("repository_source_changed");
+        if (sha) {
+          const [current] = await tx
+            .select({
+              id: contextIndexRuns.id,
+              revision: contextIndexRuns.revision,
+              firstParents: contextIndexRuns.firstParents,
+            })
+            .from(contextIndexRuns)
+            .where(
+              and(
+                eq(contextIndexRuns.connectionId, locked.id),
+                eq(contextIndexRuns.current, true),
+                sql`exists(select from context_promotions p where p.run_id=${contextIndexRuns.id} and p.source_generation=${locked.sourceGeneration})`,
+              ),
+            )
+            .limit(1);
+          if (current) await verify(locked, current, sha);
+        }
+        await reconcileDeliveryReview(tx, recordAudit, {
+          workspaceId: connection.workspaceId,
+          actorId: null,
+          connectionId: repository.id,
+          requestId: jobId,
+          operationId,
+          decision: event.action,
+          sourceTimestamp: event.sourceTimestamp,
+          requestedAt: request.createdAt.toISOString(),
+          sourceGeneration: repository.sourceGeneration,
+          mergeRevision,
+          merged: pullRequest.merged,
+          fastForwardCandidate: pullRequest.fastForwardCandidate,
+          modified,
+          delivery: request.metadata.delivery,
+        });
+        await tx
+          .update(gitForgeWebhookDeliveries)
+          .set({
+            status: "processed",
+            processedAt: new Date(),
+            updatedAt: new Date(),
+          })
+          .where(eq(gitForgeWebhookDeliveries.id, delivery.id));
+        return null;
+      }
+    }
     if (!repository || !review) {
       await finish(
         "ignored",
@@ -3446,7 +3705,6 @@ async function processForgejoReviewWebhookDelivery(
       return null;
     }
 
-    const timestamp = new Date(event.sourceTimestamp);
     if (
       (review.sourceUpdatedAt && timestamp < review.sourceUpdatedAt) ||
       review.state === "merged"
@@ -6080,6 +6338,812 @@ async function authorizeIndex(
     throw new Error("Repository access unavailable");
 }
 
+function pendingDepartures(
+  tx: Transaction,
+  data: ContextReindexJob,
+  sourceGeneration: number,
+) {
+  return tx
+    .select({
+      actorId: auditEvents.actorId,
+      requestId: auditEvents.requestId,
+      metadata: auditEvents.metadata,
+    })
+    .from(auditEvents)
+    .where(
+      and(
+        eq(auditEvents.workspaceId, data.workspaceId),
+        eq(auditEvents.targetId, data.connectionId),
+        eq(auditEvents.action, "story.departure_pending_index"),
+        sql`${auditEvents.metadata}->>'sourceGeneration' = ${String(sourceGeneration)}`,
+        sql`${auditEvents.id} > coalesce((
+          select max(id) from audit_events
+          where workspace_id=${data.workspaceId} and target_id=${data.connectionId}
+            and action='story.departures_indexed'
+            and metadata->>'sourceGeneration'=${String(sourceGeneration)}
+        ),0)`,
+      ),
+    )
+    .orderBy(asc(auditEvents.id));
+}
+
+type DepartureTeam = { handles: Set<string>; fileRevision: string | undefined };
+type DepartureSnapshots = Map<string, Map<string, DepartureTeam>>;
+
+async function confirmFastForwards(
+  tx: Transaction,
+  connectionId: string,
+  sourceGeneration: number,
+  workspaceId: string,
+  requestId: string,
+) {
+  const { rows } = await tx.execute<{ metadata: Record<string, unknown> }>(sql`
+    select distinct on (a.metadata->>'operationId') a.metadata
+    from audit_events a where a.workspace_id=${workspaceId} and a.target_id=${connectionId}
+      and a.action='story.delivery_reviewed' and a.metadata ? 'fastForwardCandidate'
+      and a.metadata->>'sourceGeneration'=${String(sourceGeneration)}
+      and not exists(select from audit_events b where b.workspace_id=a.workspace_id and b.target_id=a.target_id
+        and b.action=a.action and b.metadata->>'operationId'=a.metadata->>'operationId'
+        and b.metadata->>'mergeRevision' is not null)
+      and ${indexedReviewRevision(connectionId, sql`a.metadata || jsonb_build_object('mergeRevision',a.metadata->'fastForwardCandidate')`)} is not null
+    order by a.metadata->>'operationId',a.id desc limit ${repositorySnapshotLimits.maxFiles}`);
+  for (const {
+    metadata: { fastForwardCandidate, ...metadata },
+  } of rows)
+    await recordAudit(tx, {
+      workspaceId,
+      requestId,
+      actorId: null,
+      action: "story.delivery_reviewed",
+      targetType: "repository_connection",
+      targetId: connectionId,
+      outcome: "succeeded",
+      metadata: { ...metadata, mergeRevision: fastForwardCandidate },
+    });
+  if (rows.length)
+    await tx.execute(
+      sql`select reconcile_story_placements(connection_id,workspace_id,revision) from context_index_runs where connection_id=${connectionId} and current`,
+    );
+}
+
+async function recordExternalDelivery(
+  tx: Transaction,
+  data: ContextReindexJob,
+  runId: string,
+  jobId: string,
+  sourceGeneration: number,
+  snapshots: DepartureSnapshots,
+  firstParents: string[] | null | undefined,
+) {
+  const [previous] = await tx
+    .select({ id: contextIndexRuns.id })
+    .from(contextIndexRuns)
+    .where(
+      and(
+        eq(contextIndexRuns.connectionId, data.connectionId),
+        eq(contextIndexRuns.current, true),
+      ),
+    );
+  const transitions: string[] = [];
+  if (previous?.id === runId) return transitions;
+  const departures = await pendingDepartures(tx, data, sourceGeneration);
+  if (departures.length)
+    await recordAudit(tx, {
+      workspaceId: data.workspaceId,
+      actorId: null,
+      requestId: jobId,
+      action: "story.departures_indexed",
+      targetType: "repository",
+      targetId: data.connectionId,
+      outcome: "succeeded",
+      metadata: { revision: data.revision, sourceGeneration },
+    });
+  if (!previous && !departures.length) return transitions;
+  const stories = await tx
+    .select({
+      run: indexedContextArtifacts.runId,
+      decisionRevision: indexedContextArtifacts.storyDecisionRevision,
+      assignmentStatusRevision: indexedContextArtifacts.storyStatusRevision,
+      assignmentHistory: indexedContextArtifacts.storyAssignmentHistory,
+      fileRevision: indexedContextArtifacts.storyRevision,
+      statusRevision: sql<
+        string | null
+      >`coalesce(${indexedContextArtifacts.storyReviewStatusRevision},${indexedContextArtifacts.storyStatusRevision},${indexedContextArtifacts.storyDecisionRevision},${indexedContextArtifacts.storyRevision})`,
+      storyRevision: sql<
+        string | null
+      >`coalesce(${indexedContextArtifacts.storyDecisionRevision},${indexedContextArtifacts.storyRevision})`,
+      id: indexedContextArtifacts.stableId,
+      path: indexedContextArtifacts.path,
+      markdown: indexedContextArtifacts.markdown,
+      properties: indexedContextArtifacts.properties,
+    })
+    .from(indexedContextArtifacts)
+    .where(
+      and(
+        inArray(
+          indexedContextArtifacts.runId,
+          previous ? [previous.id, runId] : [runId],
+        ),
+        eq(indexedContextArtifacts.authoritative, true),
+        eq(indexedContextArtifacts.type, "story"),
+      ),
+    );
+  const prior = new Map(
+    stories
+      .filter((row) => row.run === previous?.id)
+      .map((row) => [row.id, row]),
+  );
+  const resets = stories.flatMap((story) =>
+    story.run === runId &&
+    story.id &&
+    prior.has(story.id) &&
+    prior.get(story.id)?.properties.delivery === undefined &&
+    storyDeliverySchema.safeParse(story.properties.delivery).data?.status ===
+      "not-started"
+      ? [story.id]
+      : [],
+  );
+  if (resets.length)
+    await tx.execute(sql`update story_priorities set previous_version=version
+      where connection_id=${data.connectionId} and status='not-started'
+      and story_id in (${sql.join(
+        resets.map((id) => sql`${id}`),
+        sql`, `,
+      )})`);
+  const legacy = [...prior.values()].flatMap((story) =>
+    story.id && story.properties.delivery === undefined ? [story.id] : [],
+  );
+  const ongoing = new Map<string, "in-progress" | "in-review">();
+  const completed = new Set<string>();
+  const activeObservation = activeStoryObservation();
+  if (legacy.length) {
+    const matchesScope = (revision: SQL, path: SQL, fingerprint: SQL) => sql`(
+      ${fingerprint}=${storyFingerprint(sql`spec.properties - 'delivery' - 'owners' - 'status'`, sql`spec.markdown`)}
+      or exists(select from context_index_runs r join indexed_context_artifacts a on a.run_id=r.id
+        where r.connection_id=${data.connectionId} and r.revision=${revision} and r.status='completed'
+          and a.authoritative and a.stable_id=spec.stable_id and a.path=${path} and a.markdown=spec.markdown
+          and ${storyScopeProperties(sql`a.properties`)}=${storyScopeProperties(sql`spec.properties`)}))`;
+    const active = await tx.execute<{ story: string; thread: string }>(sql`
+      select spec.stable_id as story,t.id as thread from indexed_context_artifacts spec
+      join interactive_threads t on t.workspace_id=${data.workspaceId}
+        and (t.story_artifact_id=spec.stable_id or (t.story_artifact_id is null and t.story_path=spec.path))
+      where spec.run_id=${previous!.id} and spec.type='story' and spec.authoritative
+        and not (spec.properties ? 'delivery')
+        and t.status='active' and not t.review_handoff and coalesce(t.client_request_id,'') not like 'coding:%'
+        and (t.story_revision is null or ${matchesScope(sql`t.story_revision`, sql`coalesce(t.story_path,spec.path)`, sql`t.delivered_story_fingerprint`)})`);
+    const mergedThreads = new Set<string>();
+    const requestKey = storyObservationKey();
+    const observations = await tx.execute<{
+      story: string;
+      metadata: Record<string, unknown>;
+      completed: boolean;
+      thread: string | null;
+    }>(sql`
+      with latest as (
+      select distinct on (target_id,${requestKey}) target_id as story,metadata,action,request_id,id
+      from audit_events
+      where workspace_id=${data.workspaceId} and metadata->>'connectionId'=${data.connectionId}
+        and target_id in (${sql.join(
+          legacy.map((id) => sql`${id}`),
+          sql`, `,
+        )})
+        and (action='story.delivery' and (metadata ? 'scopeChanged' or metadata->>'from'<>metadata->>'to')
+          or action in ('story.merge_observed','story.review_observed') and ${activeObservation})
+      order by target_id,${requestKey},id desc)
+      select latest.story,latest.metadata,verified.thread,verified.id is not null as completed from latest
+      left join lateral (
+        select audit_events.id,origin.thread from audit_events
+        join indexed_context_artifacts spec on spec.run_id=${previous!.id}
+          and spec.stable_id=latest.story and spec.type='story' and spec.authoritative
+        join lateral (
+          select t.id as thread,t.story_revision as revision,t.story_path as path,t.delivered_story_fingerprint as fingerprint
+          from interactive_threads t join repository_connections repo on repo.id::text=audit_events.target_id
+          where t.workspace_id=audit_events.workspace_id and not t.review_handoff
+            and (t.application_connection_id=repo.id or t.application_connection_id is null
+              and repo.kind='primary_application' and t.created_at>=repo.created_at)
+            and coalesce(t.application_source_generation,1)::text=audit_events.metadata->>'sourceGeneration'
+            and t.pull_request_url=audit_events.metadata->>'pullRequestUrl'
+            and t.pull_request_number::text=audit_events.metadata->>'pullRequestNumber'
+            and (t.story_artifact_id=latest.story or t.story_artifact_id is null and t.story_path=spec.path)
+            and not (audit_events.metadata ? 'linkId')
+          union all
+          select null,link.metadata->>'storyRevision',link.metadata->>'storyPath',audit_events.metadata->>'deliveredStoryFingerprint'
+          from audit_events link where link.workspace_id=audit_events.workspace_id
+            and link.target_id=audit_events.target_id and link.action='story.implementation_pr_opened'
+            and link.id<audit_events.id and link.metadata->>'storyArtifactId'=latest.story
+            and link.metadata->>'pullRequestUrl'=audit_events.metadata->>'pullRequestUrl'
+            and link.metadata->>'sourceGeneration'=audit_events.metadata->>'sourceGeneration'
+            and link.metadata->>'linkId' is not distinct from audit_events.metadata->>'linkId'
+        ) origin on origin.revision is not null
+        where audit_events.workspace_id=${data.workspaceId}
+          and latest.metadata->>'state'='merged'
+          and action='pull_request.merged_in_tandem'
+          and request_id=latest.request_id and target_id=latest.metadata->>'repositoryId'
+          and metadata->>'sourceGeneration'=latest.metadata->>'sourceGeneration'
+          and metadata->>'pullRequestUrl'=latest.metadata->>'pullRequestUrl'
+          and metadata->>'linkId' is not distinct from latest.metadata->>'linkId'
+          and metadata->>'linkedStoryId'=latest.story and metadata->>'merged'='true'
+          and (metadata->>'storyOutcome'='updated' or ${acceptedStoryMerge()})
+          and metadata->>'partial' is distinct from 'true'
+          and ${matchesScope(sql`origin.revision`, sql`origin.path`, sql`origin.fingerprint`)}
+          and not exists(select from audit_events decision where decision.workspace_id=${data.workspaceId}
+            and decision.action='story.delivery' and decision.target_id=latest.story
+            and decision.metadata->>'connectionId'=${data.connectionId} and decision.id>latest.id
+            and (decision.metadata ? 'scopeChanged' or decision.metadata->>'from'<>decision.metadata->>'to')
+            and decision.metadata->>'to'<>'done' and decision.metadata->>'from'<>'done')
+        order by origin.thread nulls last limit 1
+      ) verified on true where action='story.delivery'
+        or (action='story.review_observed' and metadata->>'uncertain'='false')
+      order by action='story.delivery'`);
+    for (const {
+      story,
+      metadata,
+      completed: verified,
+      thread,
+    } of observations.rows) {
+      if (verified) completed.add(story);
+      if (thread) mergedThreads.add(thread);
+      if (
+        metadata.scopeChanged === true &&
+        (metadata.to === "in-review" || metadata.to === "in-progress")
+      )
+        ongoing.set(story, metadata.to);
+      else if (metadata.state === "open" && ongoing.get(story) !== "in-review")
+        ongoing.set(
+          story,
+          metadata.readiness === "ready" ? "in-review" : "in-progress",
+        );
+    }
+    for (const row of active.rows)
+      if (!mergedThreads.has(row.thread) && !ongoing.has(row.story))
+        ongoing.set(row.story, "in-progress");
+  }
+  const retainedStatuses = new Map(
+    legacy.length
+      ? (
+          await tx.execute<{
+            story: string;
+            metadata: Record<string, unknown>;
+            removed: boolean;
+          }>(sql`
+    with latest as (
+      select distinct on (target_id) target_id as story, action, metadata, ${removedCompletedDelivery()} as removed
+      from audit_events where workspace_id=${data.workspaceId}
+        and target_id in (${sql.join(
+          legacy.map((id) => sql`${id}`),
+          sql`, `,
+        )})
+        and metadata->>'connectionId'=${data.connectionId}
+        and ${legacyDeliveryEvent()} and ${activeObservation}
+      order by target_id,id desc
+    )
+    select story,metadata,removed from latest l where l.action<>'story.merge_observed'
+      or exists (
+          select from audit_events a join repository_connections r on r.id::text=a.target_id
+          where a.workspace_id=${data.workspaceId} and a.action='pull_request.merged_in_tandem'
+            and r.deleted_at is null and r.source_generation::text=l.metadata->>'sourceGeneration'
+            and a.target_id=l.metadata->>'repositoryId' and a.metadata->>'sourceGeneration'=r.source_generation::text
+            and a.metadata->>'pullRequestUrl'=l.metadata->>'pullRequestUrl'
+            and a.metadata->>'linkId' is not distinct from l.metadata->>'linkId'
+            and a.metadata->>'linkedStoryId'=l.story and a.metadata->>'merged'='true'
+        )`)
+        ).rows.map(
+          ({ story, metadata, removed }) =>
+            [
+              story,
+              retainedLegacyStatus(metadata) ??
+                (removed && completed.has(story) && !ongoing.has(story)
+                  ? "done"
+                  : undefined),
+            ] as const,
+        )
+      : [],
+  );
+  const ended = departures.length
+    ? await tx
+        .select({
+          story: auditEvents.targetId,
+          id: auditEvents.id,
+          metadata: auditEvents.metadata,
+        })
+        .from(auditEvents)
+        .where(
+          and(
+            eq(auditEvents.workspaceId, data.workspaceId),
+            eq(auditEvents.action, "story.assignment_ended"),
+            inArray(
+              auditEvents.requestId,
+              departures.map((row) => row.requestId),
+            ),
+            sql`${auditEvents.metadata}->>'connectionId'=${data.connectionId}`,
+          ),
+        )
+    : [];
+  const manual = await tx
+    .select({
+      id: auditEvents.targetId,
+      eventId: auditEvents.id,
+      metadata: auditEvents.metadata,
+    })
+    .from(auditEvents)
+    .where(
+      and(
+        eq(auditEvents.workspaceId, data.workspaceId),
+        eq(auditEvents.action, "story.delivery"),
+        sql`(${auditEvents.metadata}->>'sourceGeneration' is null or ${auditEvents.metadata}->>'sourceGeneration'=${String(sourceGeneration)})`,
+        or(
+          inArray(sql`${auditEvents.metadata}->>'revision'`, [
+            data.revision,
+            ...departures.map(({ metadata }) => String(metadata.revision)),
+          ]),
+          previous &&
+            sql`${auditEvents.metadata} ? 'storyPath'
+            and ${auditEvents.id} > (select max(i.id) from audit_events i
+              where i.workspace_id=${data.workspaceId} and i.action='context.indexed'
+              and i.target_id=${previous.id})`,
+        ),
+        sql`${auditEvents.metadata}->>'connectionId' = ${data.connectionId}`,
+        sql`${auditEvents.metadata}->>'cause' <> 'git'`,
+      ),
+    )
+    .orderBy(desc(auditEvents.id));
+  function read(value: unknown) {
+    return storyDeliverySchema.safeParse(
+      value === undefined ? { status: "not-started" } : value,
+    ).data;
+  }
+  const publications = new Map(
+    (
+      await tx.execute<{
+        story: string;
+        actorId: string | null;
+        actor: string | null;
+      }>(sql`
+      select distinct on (s.stable_id) s.stable_id as story,a.actor_id as "actorId",u.name as actor
+      from indexed_context_artifacts s
+      join context_drafts d on d.workspace_id=${data.workspaceId} and d.connection_id=${data.connectionId}
+        and d.base_source_generation=${sourceGeneration} and d.artifact->>'id'=s.stable_id
+        and (d.path=s.path or (
+          d.published_revision=coalesce(s.story_status_revision,s.story_decision_revision)
+          and exists(select from indexed_context_artifacts original
+            where original.run_id=${previous?.id ?? null} and original.authoritative
+              and original.type='story' and original.stable_id=s.stable_id and original.path=d.path)))
+        and d.status='published' and d.rendered_markdown=d.published_markdown
+        and d.published_revision in (${data.revision},coalesce(s.story_status_revision,s.story_decision_revision,s.story_revision))
+      join audit_events a on a.workspace_id=d.workspace_id and a.action='context_draft.publication_requested'
+        and a.metadata->>'deliveryDraftId'=d.id::text
+        and a.metadata->>'deliveryHash'=encode(sha256(convert_to(d.published_markdown,'UTF8')),'hex')
+      left join users u on u.id=a.actor_id
+      where s.run_id=${runId} and s.authoritative and s.type='story'
+      order by s.stable_id,a.id desc`)
+    ).rows.map((row) => [row.story, row]),
+  );
+  const materialized: SQL[] = [];
+  for (const story of stories) {
+    if (story.run !== runId || !story.id) continue;
+    const old = prior.get(story.id);
+    const recorded = manual.filter((row) => row.id === story.id);
+    const latest = recorded[0]?.metadata;
+    const matchesStory = (metadata: Record<string, unknown>) =>
+      metadata.sourceGeneration === sourceGeneration &&
+      typeof metadata.storyPath === "string" &&
+      (metadata.storyPath === story.path || metadata.storyPath === old?.path);
+    const skipped =
+      latest && matchesStory(latest) && latest.revision !== data.revision
+        ? latest
+        : undefined;
+    const published =
+      recorded.some((row) => row.metadata.revision === data.revision) ||
+      (!!skipped &&
+        (skipped.storyPath === story.path ||
+          (skipped.cause === "assign" &&
+            skipped.revision === story.decisionRevision)) &&
+        skipped.revision === story.storyRevision);
+
+    const before = read(old?.properties.delivery);
+    const after = read(story.properties.delivery);
+    if (!before || !after) continue;
+    const retained = retainedStatuses.get(story.id) ?? ongoing.get(story.id);
+    if (retained) {
+      before.status = retained;
+      if (story.properties.delivery === undefined) after.status = retained;
+    }
+    const effectiveStatus = before.status;
+    if (skipped && !published) {
+      const event = deliveryEventSchema.parse(skipped);
+      before.status = event.to;
+      let team = before.assignees;
+      for (const { metadata } of recorded.toReversed()) {
+        if (!matchesStory(metadata)) continue;
+        const change = deliveryEventSchema.parse(metadata);
+        team = storyDeliverySchema.parse({
+          status: change.to,
+          assignees: metadata.assignedTeam ?? [
+            ...team.filter((handle) => !hasAssignee(change.removed, handle)),
+            ...change.added,
+          ],
+        }).assignees;
+      }
+      if (
+        event.cause !== "assign" ||
+        team.some((ref) => !hasAssignee(after.assignees, ref)) ||
+        after.assignees.some((ref) => !hasAssignee(team, ref))
+      )
+        before.assignees = team;
+    }
+    if (
+      old &&
+      old.properties.delivery === undefined &&
+      story.properties.delivery !== undefined &&
+      after.status !== "not-started" &&
+      !recorded.some(
+        ({ metadata }) =>
+          matchesStory(metadata) && metadata.from !== metadata.to,
+      ) &&
+      (published
+        ? recorded.some(
+            ({ metadata }) =>
+              (metadata.revision === data.revision ||
+                metadata.revision === story.storyRevision) &&
+              metadata.from === after.status &&
+              metadata.to === after.status,
+          )
+        : effectiveStatus === after.status && after.assignees.length)
+    )
+      materialized.push(sql`(${story.id},${after.status})`);
+    const teamPublication =
+      (latest?.cause === "assign" || latest?.cause === "departure") &&
+      latest.from === latest.to &&
+      latest.to === after.status;
+    if (teamPublication) {
+      const decision = recorded.find(
+        ({ metadata }) =>
+          matchesStory(metadata) && metadata.from !== metadata.to,
+      );
+      before.status = decision
+        ? deliveryEventSchema.parse(decision.metadata).to
+        : effectiveStatus;
+    }
+    const original = new Set(before.assignees.map((ref) => ref.toLowerCase()));
+    for (const { metadata } of recorded)
+      if (
+        metadata.revision === data.revision ||
+        departures.some((row) => row.metadata.revision === metadata.revision)
+      )
+        for (const ref of deliveryEventSchema.parse(metadata).added)
+          original.add(ref.toLowerCase());
+    const current = new Set(after.assignees.map((ref) => ref.toLowerCase()));
+    const history = story.assignmentHistory;
+    const priorPublication = published
+      ? recorded.slice(1).find(({ metadata }) => matchesStory(metadata))
+          ?.metadata
+      : skipped;
+    const changes = storyAssignmentChanges(
+      history,
+      priorPublication?.revision ?? old?.fileRevision,
+    );
+    const publishedChange =
+      published && latest && deliveryEventSchema.parse(latest);
+    const statusPublication =
+      publishedChange &&
+      publishedChange.from !== publishedChange.to &&
+      publishedChange.to === after.status;
+    const assignmentPublication =
+      publishedChange &&
+      publishedChange.from === publishedChange.to &&
+      publishedChange.to === after.status &&
+      (publishedChange.added.length > 0 || publishedChange.removed.length > 0);
+    const reassigned = new Set<string>();
+    if ((!published || statusPublication || assignmentPublication) && changes)
+      for (const entry of changes)
+        for (const handle of entry.added)
+          if (!publishedChange || !hasAssignee(publishedChange.added, handle))
+            reassigned.add(handle.toLowerCase());
+    const added = after.assignees.filter(
+      (ref) =>
+        !original.has(ref.toLowerCase()) || reassigned.has(ref.toLowerCase()),
+    );
+    const removed = before.assignees.filter(
+      (ref) =>
+        !current.has(ref.toLowerCase()) &&
+        !ended.some(
+          (row) =>
+            row.story === story.id &&
+            (!recorded[0] || row.id > recorded[0].eventId) &&
+            hasAssignee(deliveryEventSchema.parse(row.metadata).removed, ref),
+        ),
+    );
+    const externalAdded = !published
+      ? added
+      : added.filter((ref) => reassigned.has(ref.toLowerCase()));
+    const externalRemoved = !published
+      ? removed
+      : (statusPublication || assignmentPublication) && changes
+        ? removed.filter(
+            (handle) =>
+              !hasAssignee(publishedChange.removed, handle) &&
+              (!priorPublication ||
+                changes.some((change) =>
+                  hasAssignee(change.removed ?? [], handle),
+                )),
+          )
+        : [];
+    const changed = old && storyScopeChanged(old, story);
+    const restored =
+      (!published || teamPublication) &&
+      !changed &&
+      !!story.storyRevision &&
+      !!(priorPublication?.revision ?? old?.storyRevision) &&
+      story.storyRevision !==
+        (priorPublication?.revision ?? old?.storyRevision) &&
+      before.status === after.status &&
+      story.properties.delivery !== undefined;
+    const restoredStatus =
+      restored &&
+      changes &&
+      changes.length > 1 &&
+      story.statusRevision !==
+        (priorPublication?.revision ?? old?.statusRevision) &&
+      ((!published && story.statusRevision === story.fileRevision) ||
+        changes
+          .slice(0, -1)
+          .some((entry) => entry.revision === story.statusRevision));
+    const scopeChanged =
+      changed &&
+      ((before.status === "done" && after.status === "done") ||
+        ((before.status === "in-progress" || before.status === "in-review") &&
+          (after.status === "in-progress" || after.status === "in-review")));
+    if (
+      !scopeChanged &&
+      !restored &&
+      before.status === after.status &&
+      !added.length &&
+      !removed.length
+    )
+      continue;
+    const statusChanged = before.status !== after.status;
+    if (
+      old &&
+      (!published ||
+        scopeChanged ||
+        restoredStatus ||
+        (teamPublication && statusChanged) ||
+        externalAdded.length ||
+        externalRemoved.length)
+    ) {
+      const publication =
+        changed && before.status === "done"
+          ? publications.get(story.id)
+          : undefined;
+      if (
+        !publication &&
+        !scopeChanged &&
+        !statusPublication &&
+        before.status !== after.status &&
+        after.status !== "not-started"
+      )
+        transitions.push(story.id);
+      const deliveryAudit = {
+        workspaceId: data.workspaceId,
+        action: "story.delivery" as const,
+        targetType: "story" as const,
+        targetId: story.id,
+        requestId: jobId,
+        outcome: "succeeded" as const,
+      };
+      const indexedEvent = {
+        connectionId: data.connectionId,
+        revision: data.revision,
+        sourceGeneration,
+        at: new Date().toISOString(),
+        to: after.status,
+      };
+      const decision = published ? story.storyRevision : story.statusRevision;
+      const decisionHistory =
+        changes ??
+        (!published &&
+        !priorPublication &&
+        statusChanged &&
+        !changed &&
+        decision &&
+        (decision === data.revision || firstParents?.includes(decision))
+          ? history
+          : undefined);
+      const decisionIndex =
+        decisionHistory?.findIndex(
+          (_, index) =>
+            (index
+              ? decisionHistory[index - 1]!.revision
+              : story.fileRevision) === decision,
+        ) ?? -1;
+      const laterChanges =
+        !published && (statusChanged || restoredStatus)
+          ? storyAssignmentChanges(history, story.assignmentStatusRevision)
+          : undefined;
+      const priorTeam =
+        !publication &&
+        (statusChanged || statusPublication || assignmentPublication) &&
+        decision &&
+        decisionIndex >= 0 &&
+        (assignmentPublication || story.statusRevision === decision) &&
+        decisionHistory &&
+        decisionHistory.length > decisionIndex + 1;
+      const partition = (field: "added" | "removed", handles: string[]) => {
+        const prior: string[] = [];
+        const atDecision: string[] = [];
+        const later: string[] = [];
+        for (const handle of handles) {
+          const matches = (entry?: NonNullable<typeof history>[number]) =>
+            hasAssignee(entry?.[field] ?? [], handle);
+          if ((!published && publication) || laterChanges?.some(matches))
+            later.push(handle);
+          else if (
+            priorTeam &&
+            !matches(decisionHistory[decisionIndex]) &&
+            decisionHistory.slice(decisionIndex + 1).some(matches)
+          )
+            prior.push(handle);
+          else if (laterChanges && !matches(history?.[laterChanges.length]))
+            later.push(handle);
+          else atDecision.push(handle);
+        }
+        return { prior, atDecision, later };
+      };
+      const {
+        prior: priorAdded,
+        atDecision: decisionAdded,
+        later: laterAdded,
+      } = partition("added", externalAdded);
+      const {
+        prior: priorRemoved,
+        atDecision: decisionRemoved,
+        later: laterRemoved,
+      } = partition("removed", externalRemoved);
+      if (
+        laterChanges &&
+        statusChanged &&
+        !publication &&
+        decision === story.assignmentStatusRevision
+      ) {
+        const statusChange = history?.[laterChanges.length];
+        const removals = laterChanges.flatMap((change) => change.removed ?? []);
+        for (const handle of statusChange?.added ?? []) {
+          if (current.has(handle.toLowerCase())) continue;
+          const removal = removals.find(
+            (ref) => ref.toLowerCase() === handle.toLowerCase(),
+          );
+          if (!removal) continue;
+          decisionAdded.push(handle);
+          if (!hasAssignee(laterRemoved, removal)) laterRemoved.push(removal);
+        }
+      }
+      const priorStatus =
+        assignmentPublication &&
+        statusChanged &&
+        decisionIndex >= 0 &&
+        changes
+          ?.slice(decisionIndex, -1)
+          .some((entry) => entry.revision === story.assignmentStatusRevision);
+      const beforeDeliveryId =
+        (statusPublication ||
+          (assignmentPublication && (!statusChanged || priorStatus))) &&
+        !changed &&
+        !restoredStatus &&
+        latest &&
+        latest.revision === decision &&
+        matchesStory(latest) &&
+        (priorStatus || priorAdded.length || priorRemoved.length) &&
+        priorAdded.length === externalAdded.length &&
+        priorRemoved.length === externalRemoved.length
+          ? recorded[0]!.eventId
+          : undefined;
+      if (
+        beforeDeliveryId ||
+        (!published && (priorAdded.length || priorRemoved.length))
+      )
+        await recordAudit(tx, {
+          ...deliveryAudit,
+          actorId: null,
+          metadata: {
+            ...indexedEvent,
+            cause: "git",
+            actor: null,
+            ...(beforeDeliveryId && {
+              beforeDeliveryId,
+              revision: decision,
+            }),
+            from: statusPublication ? publishedChange.from : before.status,
+            to: statusPublication
+              ? publishedChange.from
+              : priorStatus
+                ? after.status
+                : before.status,
+            added: priorAdded,
+            removed: priorRemoved,
+          },
+        });
+      if (!beforeDeliveryId)
+        await recordAudit(tx, {
+          ...deliveryAudit,
+          actorId: publication?.actorId ?? null,
+          metadata: {
+            ...indexedEvent,
+            cause: publication
+              ? after.status === "done"
+                ? "done"
+                : "reopen"
+              : "git",
+            ...(scopeChanged && { scopeChanged: !publication }),
+            ...(restoredStatus && { scopeChanged: false }),
+            actor: publication?.actor ?? null,
+            from:
+              statusPublication && !scopeChanged ? after.status : before.status,
+            added: published ? externalAdded : decisionAdded,
+            removed: published ? externalRemoved : decisionRemoved,
+          },
+        });
+      if (laterAdded.length || laterRemoved.length)
+        await recordAudit(tx, {
+          ...deliveryAudit,
+          actorId: null,
+          metadata: {
+            ...indexedEvent,
+            cause: "git",
+            actor: null,
+            from: after.status,
+            added: laterAdded,
+            removed: laterRemoved,
+          },
+        });
+    }
+    const newlyAssigned = new Set(added.map((ref) => ref.toLowerCase()));
+    for (const { actorId, requestId, metadata } of departures) {
+      const { handle, at, actor, revision } = metadata;
+      if (typeof handle !== "string" || !newlyAssigned.has(handle)) continue;
+      if (revision !== data.revision) {
+        const previousTeam = snapshots.get(`${sourceGeneration}:${revision}`);
+        if (!previousTeam) throw new Error("context_index_superseded");
+        const team = previousTeam.get(story.id);
+        if (!team?.handles.has(handle)) continue;
+        if (
+          typeof revision === "string" &&
+          (team.fileRevision === revision ||
+            firstParents?.includes(revision)) &&
+          storyAssignmentChanges(history, team.fileRevision)?.some((change) =>
+            hasAssignee(change.added, handle),
+          )
+        )
+          continue;
+      }
+      newlyAssigned.delete(handle);
+      await recordAudit(tx, {
+        workspaceId: data.workspaceId,
+        actorId,
+        requestId,
+        action: "story.assignment_ended",
+        targetType: "story",
+        targetId: story.id,
+        outcome: "succeeded",
+        metadata: {
+          connectionId: data.connectionId,
+          cause: "departure",
+          actor,
+          at,
+          from: after.status,
+          to: after.status,
+          added: [],
+          removed: [handle],
+        },
+      });
+    }
+  }
+  if (materialized.length)
+    await tx.execute(sql`update story_priorities p set status = s.status
+      from (values ${sql.join(materialized, sql`, `)}) as s(id,status)
+      where p.connection_id=${data.connectionId} and p.story_id=s.id and p.status='not-started'`);
+  return transitions;
+}
+
 export async function processContextIndex(
   db: Database,
   input: ContextReindexJob,
@@ -6090,6 +7154,7 @@ export async function processContextIndex(
 ) {
   const data = contextReindexJobSchema.parse(input);
   const runLock = `context-index:${data.connectionId}:${data.revision}`;
+  const snapshots: DepartureSnapshots = new Map();
   async function hasPublishedReceipt(tx: Transaction) {
     const [receipt] = await tx
       .select({ id: contextDrafts.id })
@@ -6104,7 +7169,11 @@ export async function processContextIndex(
       .limit(1);
     return Boolean(receipt);
   }
-  const prepared = await db.transaction(async (tx) => {
+  const prepare = async (
+    tx: Transaction,
+    verify: (repo: ReviewSource, index: ReviewIndex) => Promise<void>,
+    failedSnapshot = false,
+  ) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${runLock}))`);
     const [latestRun] = await tx
       .select()
@@ -6159,8 +7228,43 @@ export async function processContextIndex(
       connection?.currentRevision === data.revision &&
       connection.generation === data.generation;
     await authorizeIndex(tx, data, encryptionKey, revision?.url);
-    if (latestRun?.status === "completed") {
+    if (
+      current &&
+      workspace &&
+      connection.kind === "context" &&
+      revision &&
+      !latestRun?.current
+    ) {
+      const departures = await pendingDepartures(
+        tx,
+        data,
+        connection.sourceGeneration,
+      );
+      const missing = new Set<string>();
+      for (const { metadata } of departures) {
+        const sha = metadata.revision;
+        if (
+          typeof sha === "string" &&
+          sha !== data.revision &&
+          !snapshots.has(`${connection.sourceGeneration}:${sha}`)
+        )
+          missing.add(sha);
+      }
+      if (missing.size && !failedSnapshot)
+        return { missing, workspace, connection, revision };
+    }
+    if (latestRun?.status === "completed" && !failedSnapshot) {
       if (current && revision && !latestRun.current) {
+        await verify(connection, latestRun);
+        const transitions = await recordExternalDelivery(
+          tx,
+          data,
+          latestRun.id,
+          jobId,
+          connection.sourceGeneration,
+          snapshots,
+          latestRun.firstParents,
+        );
         await tx
           .update(contextIndexRuns)
           .set({ current: false })
@@ -6174,6 +7278,22 @@ export async function processContextIndex(
           .update(contextIndexRuns)
           .set({ current: true })
           .where(eq(contextIndexRuns.id, latestRun.id));
+        await confirmFastForwards(
+          tx,
+          connection.id,
+          connection.sourceGeneration,
+          data.workspaceId,
+          jobId,
+        );
+        await recordReviewedScopeChanges(
+          tx,
+          recordAudit,
+          connection.id,
+          connection.sourceGeneration,
+          data.workspaceId,
+          jobId,
+          transitions,
+        );
       }
       return null;
     }
@@ -6237,10 +7357,63 @@ export async function processContextIndex(
       .returning();
     if (!run) throw new Error("Context index run was not prepared");
     return { run, workspace, connection, revision };
-  });
+  };
+  const transaction = reviewTransaction(db, reader, encryptionKey);
+  let prepared = await transaction(prepare);
+  let snapshotFailure: { error: unknown } | undefined;
+  while (prepared?.missing) {
+    const { connection, workspace, revision, missing } = prepared;
+    try {
+      const credential = connection.credentialEncrypted
+        ? decryptRepositoryCredential(
+            connection.credentialEncrypted,
+            encryptionKey,
+          )
+        : undefined;
+      for (const sha of missing) {
+        const snapshot = await reader(
+          omitUndefined({
+            url: revision.url,
+            revision: sha,
+            credential,
+            includeStoryDates: true,
+          }),
+        );
+        if (snapshot.revision !== sha) throw new Error("revision_mismatch");
+        const teams = new Map<string, DepartureTeam>();
+        const revisions = new Map(
+          snapshot.files.map((file) => [file.path, file.storyRevision]),
+        );
+        for (const story of parseContextSnapshot(
+          snapshot.files,
+          workspace.capabilities as Capability[],
+        ).artifacts) {
+          if (!story.authoritative || story.type !== "story" || !story.id)
+            continue;
+          const delivery = storyDeliverySchema.safeParse(
+            story.properties.delivery,
+          ).data;
+          if (delivery)
+            teams.set(story.id, {
+              handles: new Set(
+                delivery.assignees.map((ref) => ref.toLowerCase()),
+              ),
+              fileRevision: revisions.get(story.path),
+            });
+        }
+        snapshots.set(`${connection.sourceGeneration}:${sha}`, teams);
+      }
+    } catch (error) {
+      snapshotFailure = { error };
+    }
+    prepared = await transaction((tx, verify) =>
+      prepare(tx, verify, !!snapshotFailure),
+    );
+  }
   if (!prepared) return;
 
   try {
+    if (snapshotFailure) throw snapshotFailure.error;
     const credential = prepared.connection.credentialEncrypted
       ? decryptRepositoryCredential(
           prepared.connection.credentialEncrypted,
@@ -6263,16 +7436,33 @@ export async function processContextIndex(
     );
     const index = deriveContextIndex(parsed.artifacts);
     const storyDates = new Map(
-      snapshot.files.map(({ path, storyDates }) => [
-        path,
-        storyDates && {
-          storyCreatedAt: new Date(storyDates.createdAt),
-          storyUpdatedAt: new Date(storyDates.updatedAt),
-        },
-      ]),
+      snapshot.files.map(
+        ({
+          path,
+          storyDates,
+          storyRevision,
+          storyDecisionRevision,
+          storyAssignmentHistory,
+          storyStatusRevision,
+          storyReviewStatusRevision,
+        }) => [
+          path,
+          {
+            storyRevision,
+            storyDecisionRevision,
+            storyAssignmentHistory,
+            storyStatusRevision,
+            storyReviewStatusRevision,
+            ...(storyDates && {
+              storyCreatedAt: new Date(storyDates.createdAt),
+              storyUpdatedAt: new Date(storyDates.updatedAt),
+            }),
+          },
+        ],
+      ),
     );
 
-    await db.transaction(async (tx) => {
+    await transaction(async (tx, verify) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${runLock}))`);
       await authorizeIndex(tx, data, encryptionKey, prepared.revision.url);
       const [run] = await tx
@@ -6405,6 +7595,22 @@ export async function processContextIndex(
         );
       const completedAt = new Date();
       if (current)
+        await verify(connection, {
+          ...run,
+          firstParents: snapshot.firstParents,
+        });
+      const transitions = current
+        ? await recordExternalDelivery(
+            tx,
+            data,
+            run.id,
+            jobId,
+            connection.sourceGeneration,
+            snapshots,
+            snapshot.firstParents,
+          )
+        : [];
+      if (current)
         await tx
           .update(contextIndexRuns)
           .set({ current: false, updatedAt: completedAt })
@@ -6420,6 +7626,7 @@ export async function processContextIndex(
         .set({
           status: "completed",
           current,
+          firstParents: snapshot.firstParents,
           artifactCount: index.artifacts.length,
           errorCode: null,
           retryAt: null,
@@ -6427,6 +7634,24 @@ export async function processContextIndex(
           updatedAt: completedAt,
         })
         .where(eq(contextIndexRuns.id, run.id));
+      if (current)
+        await confirmFastForwards(
+          tx,
+          connection.id,
+          connection.sourceGeneration,
+          data.workspaceId,
+          jobId,
+        );
+      if (current)
+        await recordReviewedScopeChanges(
+          tx,
+          recordAudit,
+          connection.id,
+          connection.sourceGeneration,
+          data.workspaceId,
+          jobId,
+          transitions,
+        );
       await tx
         .insert(sessionEvents)
         .values({

@@ -6,9 +6,9 @@
 
 **Classification:** local-acceptance
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] Update affected rows, counts, filters, details and history across sessions after accepted UI or indexed Git changes. Keep an open Story in place.
-- [ ] Briefly indicate completion before removing a matching row. Provide equivalent feedback with reduced motion.
-- [ ] Offer short-lived Undo for manual status and assignment changes. Recheck permissions and current values, record reversals and explain conflicts with the latest authorized actor and state.
-- [ ] Use two browser sessions to verify concurrent independent edits, conflicting changes, safe Undo and refusal after an intervening edit. Check both List and details on desktop and narrow screens.
+- [x] Update affected rows, counts, filters, details and history across sessions after accepted UI or indexed Git changes. Keep an open Story in place.
+- [x] Briefly indicate completion before removing a matching row. Provide equivalent feedback with reduced motion.
+- [x] Offer short-lived Undo for manual status and assignment changes. Recheck permissions and current values, record reversals and explain conflicts with the latest authorized actor and state.
+- [x] Use two browser sessions to verify concurrent independent edits, conflicting changes, safe Undo and refusal after an intervening edit. Check both List and details on desktop and narrow screens.

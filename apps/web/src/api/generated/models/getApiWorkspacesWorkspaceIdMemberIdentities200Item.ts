@@ -8,4 +8,6 @@
 export type GetApiWorkspacesWorkspaceIdMemberIdentities200Item = {
   id: string;
   name: string;
+  /** @nullable */
+  handle: string | null;
 };

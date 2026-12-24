@@ -107,8 +107,19 @@ export const adminUsersResponseSchema = z
   })
   .strict();
 
+export const handleSchema = z.string().regex(/^[a-z0-9_]{1,30}$/);
+export const handleSuggestionSchema = z.object({
+  handle: handleSchema,
+  domain: z.string(),
+});
+export const completeOidcSignupSchema = z.strictObject({
+  handle: handleSchema,
+});
+export const oidcSignupResultSchema = z.object({ signedIn: z.boolean() });
+
 export const createAdminUserSchema = z
   .object({
+    handle: handleSchema,
     name: z.string().trim().min(1).max(120),
     email: normalizedEmailSchema,
     password: z.string().min(12).max(256),

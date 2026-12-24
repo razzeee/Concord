@@ -18,7 +18,7 @@ test("recover the snapshot link for the selected design file after reload", asyn
     path: "context/product/stories/refunds.md",
     type: "story",
     status: "approved",
-    owners: [],
+    owners: ["Product team"],
     capabilities: ["product"],
     properties: {},
     authoritative: true,
@@ -42,6 +42,7 @@ test("recover the snapshot link for the selected design file after reload", asyn
   let writes = 0;
   let pinnedSnapshotId: string | null = null;
   let reader = false;
+  let delivery = { status: "in-review", assignees: ["@ada@team.example"] };
   await page.route(
     (url) => url.pathname.startsWith("/api/"),
     async (route) => {
@@ -89,6 +90,7 @@ test("recover the snapshot link for the selected design file after reload", asyn
         "/api/account/theme": { themePreference: "system" },
         [`${base}/artifact`]: {
           artifact: story,
+          delivery,
           indexedRevision: revision,
           sourceRevision: revision,
           indexStatus: "current",
@@ -131,6 +133,13 @@ test("recover the snapshot link for the selected design file after reload", asyn
   );
   await page.goto(`/atlas/artifacts/${story.path}`);
   await loaded;
+  await expect(
+    page.getByText("Delivery status", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("In review", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("@ada@team.example", { exact: true }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Generate mockup" }).click();
   const submit = page.getByRole("button", { name: "Generate mockup" }).last();
   await expect(page.getByText("File file-0", { exact: true })).toBeVisible();
@@ -159,7 +168,11 @@ test("recover the snapshot link for the selected design file after reload", asyn
   await result.getByRole("button", { name: "Complete snapshot link" }).click();
   await expect(result).toContainText("Snapshot snapshot-2");
   reader = true;
+  delivery = { status: "done", assignees: [] };
   await page.reload();
+  await expect(page.getByText("Done", { exact: true })).toBeVisible();
+  await expect(page.getByText("Unassigned")).toBeVisible();
+  await expect(page.getByText("@ada@team.example")).toHaveCount(0);
   await expect(result).toContainText("Object board-2");
   await expect(result).toContainText("Snapshot snapshot-2");
   await expect(result.getByRole("button", { name: "Unlink" })).toHaveCount(0);

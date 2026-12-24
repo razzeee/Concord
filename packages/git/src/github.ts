@@ -5,6 +5,7 @@ import { z } from "zod";
 import {
   GitForgeError,
   GitForgePullRequestRejectedError,
+  reviewReadiness,
   GitForgeRequestError,
   parseRetryAt,
   formatOperationMarker,
@@ -46,7 +47,11 @@ const pull = identity.extend({
   merge_commit_sha: commitShaSchema.nullish(),
   updated_at: z.iso.datetime({ offset: true }),
 });
-const detail = pull.extend({ title: z.string(), created_at: z.string() });
+const detail = pull.extend({
+  title: z.string(),
+  created_at: z.iso.datetime({ offset: true }),
+  draft: z.unknown().optional(),
+});
 function normalize(row: z.infer<typeof pull>): GitForgePullRequest {
   const merged = row.merged ?? !!row.merged_at;
   if (merged && (row.state !== "closed" || !row.merge_commit_sha))
@@ -66,6 +71,7 @@ function pullDetail(row: z.infer<typeof detail>) {
   const pr = normalize(row);
   return {
     number: pr.number,
+    readiness: reviewReadiness(row.draft),
     title: row.title,
     body: row.body ?? "",
     state: pr.state,
@@ -79,6 +85,7 @@ function pullDetail(row: z.infer<typeof detail>) {
     url: pr.url,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    ...(row.merged_at && { mergedAt: row.merged_at }),
   };
 }
 const pullAction = z.enum(["opened", "reopened", "synchronize", "closed"]);
@@ -144,6 +151,34 @@ export const gitHubWebhookAdapter: GitForgeWebhookAdapter = {
   },
   normalizePushEvent: normalizeForgejoPushEvent,
   normalizeBranchEvent: normalizeForgejoBranchEvent,
+  supportsImplementationSource: (repositoryId, headRepositoryId) =>
+    repositoryId === headRepositoryId,
+  implementationEvent(name, payload) {
+    if (name !== "pull_request") return null;
+    const change = event.extend({ number: id }).safeParse(payload);
+    if (
+      !change.success ||
+      !this.supportsImplementationSource(
+        change.data.repository.id,
+        change.data.pull_request.head.repo?.id,
+      )
+    )
+      return null;
+    if (
+      ["ready_for_review", "converted_to_draft"].includes(change.data.action)
+    ) {
+      const normalized = this.normalizePullRequestEvent({
+        ...change.data,
+        action: "synchronize",
+      });
+      normalized.readinessChange =
+        change.data.action === "ready_for_review" ? "ready" : "draft";
+      return normalized;
+    }
+    return this.classifyEvent(name, payload) === "pull_request"
+      ? this.normalizePullRequestEvent(payload)
+      : null;
+  },
   normalizePullRequestEvent(payload) {
     const data = event
       .extend({
@@ -405,10 +440,11 @@ export function createGitHubProvider(
     path: string,
     schema: z.ZodType<T>,
     limit = Infinity,
+    firstPage = 1,
   ) {
     const separator = path.includes("?") ? "&" : "?";
     const size = Math.min(limit, 100);
-    for (let page = 1; limit > 0; page++) {
+    for (let page = firstPage; limit > 0; page++) {
       const response = await request(
         `${path}${separator}per_page=${size}&page=${page}`,
       );
@@ -525,6 +561,13 @@ export function createGitHubProvider(
       );
     },
     findOperationPullRequest,
+    async requiresReview(name, branch) {
+      return z
+        .object({ name: z.literal(branch), protected: z.boolean() })
+        .parse(
+          await read(`${repo(name)}/branches/${encodeURIComponent(branch)}`),
+        ).protected;
+    },
     async ensurePullRequest(input) {
       const existing = await findOperationPullRequest(input);
       if (existing) return existing;
@@ -553,6 +596,7 @@ export function createGitHubProvider(
         `${repo(name)}/pulls?state=${options?.state ?? "all"}`,
         detail,
         options?.limit ?? 30,
+        options?.page,
       ))
         rows.push(pullDetail(row));
       return rows;

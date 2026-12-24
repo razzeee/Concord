@@ -64,11 +64,19 @@ export function PersonalIdentity({ userId }: { userId: string }) {
         <h2 id="personal-identity" className="text-xl font-semibold">
           Personal identity
         </h2>
-        <p>
-          People on the Fediverse can find your display name and handle. They
-          can link your replies across projects. Your workspace list stays
-          private.
-        </p>
+        {status.handle && (
+          <p>
+            This handle is permanent. Repository readers can see it in Git
+            history.
+          </p>
+        )}
+        {(ready || status.enabled) && (
+          <p>
+            With federation enabled, people on the Fediverse can find your
+            display name and handle. They can link your replies across projects.
+            Your workspace list stays private.
+          </p>
+        )}
         {!ready && <p>Federation is unavailable on this installation.</p>}
         <form
           className="flex flex-wrap items-end gap-3"

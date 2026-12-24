@@ -898,7 +898,7 @@ export function NewDocumentDraftPage({
         };
   const { workspace, ready, checking, failed, retry, canCreateDraft } =
     useDocumentReadiness(workspaceId);
-  const { currentUserId, currentUserEmail } =
+  const { currentUserHandle, currentUserEmail } =
     useWorkspaceMembersDirectory(workspaceId);
 
   const allowedTypes = artifactTypes.filter(
@@ -926,8 +926,8 @@ export function NewDocumentDraftPage({
     () =>
       selectedOwners ??
       initial?.artifact.owners ??
-      (currentUserId ? [currentUserId] : []),
-    [selectedOwners, initial?.artifact.owners, currentUserId],
+      (currentUserHandle ? [currentUserHandle] : []),
+    [selectedOwners, initial?.artifact.owners, currentUserHandle],
   );
   const [relationships, setRelationships] = useState<
     Array<{ type: ArtifactRelationshipType; target: string }>
@@ -1062,7 +1062,7 @@ export function NewDocumentDraftPage({
         docType !== defaultType ||
         status !== "proposed" ||
         owners.length !== 1 ||
-        owners[0] !== currentUserId ||
+        owners[0] !== currentUserHandle ||
         relationships.length ||
         markdown !== defaultMarkdownForType(defaultType) ||
         customId ||

@@ -1,6 +1,46 @@
 import { expect, test } from "@playwright/test";
 
 for (const colorScheme of ["light", "dark"] as const) {
+  test(`a private installation shows the permanent handle in ${colorScheme} mode`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme });
+    const user = {
+      id: crypto.randomUUID(),
+      name: "Ada",
+      email: "ada@example.test",
+      themePreference: "system",
+    };
+    await page.route("**/api/**", (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (!path.startsWith("/api/")) return route.continue();
+      if (path === "/api/session") return route.fulfill({ json: { user } });
+      if (path === "/api/account/theme")
+        return route.fulfill({ json: { themePreference: "system" } });
+      if (path === "/api/account/federation")
+        return route.fulfill({
+          json: {
+            handle: "ada",
+            domain: "werkli.example.test",
+            enabled: false,
+            operatorEnabled: false,
+            originReady: false,
+            proxyReady: false,
+            version: crypto.randomUUID(),
+            workspaces: [],
+          },
+        });
+      return route.fulfill({ json: [] });
+    });
+    await page.goto("/-/settings/profile");
+    const section = page.getByRole("region", { name: "Personal identity" });
+    await expect(section.getByText("@ada@werkli.example.test")).toBeVisible();
+    await expect(section.getByText(/permanent/)).toBeVisible();
+    await expect(section.getByRole("textbox")).toHaveCount(0);
+    await expect(
+      section.getByRole("button", { name: "Enable identity" }),
+    ).toBeDisabled();
+  });
   test(`choose and revoke a personal identity in ${colorScheme} mode`, async ({
     page,
   }, info) => {

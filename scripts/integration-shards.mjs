@@ -3,9 +3,9 @@ import { BaseSequencer } from "vitest/node";
 
 const groups = {
   "apps/api/src/app.test.ts": [
-    /anonymous publication|command |account /,
-    /(?:delivery|published) gap scans|artifact |code |deployment |registration |legacy /,
-    /document |public |private |owner|organization|workspace |only /,
+    /command |account |delivery respects|.*publication/,
+    /(?:delivery|published) gap scans|artifact |code |deployment |registration |legacy |automatic delivery|.*(?:Board|Undo|placement)|skipped /,
+    /document |public |private |owner|organization|workspace |only |Retry |.*\bsigned |.*Git (?:reset|restoration|team)|GitLab /,
   ],
   "apps/api/src/bearer-workbench-write.test.ts": [
     /approved reads|public fetch|only the Schedule |only another reviewer /,

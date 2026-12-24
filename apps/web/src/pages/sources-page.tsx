@@ -172,6 +172,10 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
   const canManage =
     !isArchived &&
     (workspace?.actions.includes("repositories.manage") ?? false);
+  const exhausted =
+    werkli.useGetApiWorkspacesWorkspaceIdGitForgeExhaustedReviews(workspaceId, {
+      query: { enabled: canManage, refetchInterval: 30_000 },
+    });
   const repositories = werkli.useGetApiWorkspacesWorkspaceIdRepositories(
     workspaceId,
     {
@@ -390,6 +394,26 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
           </div>
         ) : null}
 
+        {canManage && exhausted.data?.length ? (
+          <Alert className="mb-6">
+            <AlertTitle>Story delivery updates stopped</AlertTitle>
+            <AlertDescription>
+              <p>
+                Werkli ran out of retries. Check repository access, then
+                redeliver the original signed webhook on the Git host using the
+                same delivery ID.
+              </p>
+              <ul className="min-w-0">
+                {exhausted.data.map(({ provider, deliveryId }, index) => (
+                  <li key={`${provider}:${deliveryId}:${index}`}>
+                    {gitForgeDisplayName(provider)}{" "}
+                    <code className="break-all">{deliveryId}</code>
+                  </li>
+                ))}
+              </ul>
+            </AlertDescription>
+          </Alert>
+        ) : null}
         <GitForgeSection
           workspaceId={workspaceId}
           connection={forgejo.data}

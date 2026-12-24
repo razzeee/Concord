@@ -29,7 +29,7 @@ function storyOutcomeDescription(result: MergeReceipt) {
       "The story changed after implementation started. Werkli left it unchanged.",
     write_failed: "Werkli could not confirm the story update.",
     unchanged: "Werkli did not update the linked story.",
-    updated: `Werkli recorded the merge in ${result.linkedStoryPath}.`,
+    updated: `Werkli updated ${result.linkedStoryPath}.`,
     already_recorded: "The story already records this merge.",
     not_linked: "No story is linked to this pull request.",
   }[result.storyOutcome];

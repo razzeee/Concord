@@ -111,7 +111,10 @@ function mapJiraRecord(
     parentExternalId = epicExternalId;
   }
 
-  const assignee = extractUser(f.assignee);
+  const account = isRecord(f.assignee) ? f.assignee : {};
+  const key = account.accountId ?? account.key;
+  const id = typeof key === "string" ? key : undefined;
+  const assignee = extractUser(account) ?? (!isEpic ? id : undefined);
   const reporter = extractUser(f.reporter);
 
   return {
@@ -129,7 +132,7 @@ function mapJiraRecord(
     externalUrl: `${baseUrl}/browse/${encodeURIComponent(raw.key)}`,
     labels,
     milestone: null,
-    assignees: assignee ? [assignee] : [],
+    assignees: assignee ? [{ name: assignee, id }] : [],
     reporter,
     parentExternalId: isEpic ? null : parentExternalId,
     epicExternalId: isEpic ? null : epicExternalId,

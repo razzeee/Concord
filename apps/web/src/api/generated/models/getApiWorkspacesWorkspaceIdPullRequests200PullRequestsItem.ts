@@ -6,12 +6,14 @@
  */
 import type { GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemCommitStatus } from './getApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemCommitStatus';
 import type { GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemMergeReceipt } from './getApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemMergeReceipt';
+import type { GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemReadiness } from './getApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemReadiness';
 
 export type GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItem = {
   number: number;
   title: string;
   body: string;
   state: string;
+  readiness?: GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemReadiness;
   headRef: string;
   /** @nullable */
   headSha: string | null;

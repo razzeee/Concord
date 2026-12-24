@@ -4,6 +4,9 @@ import { commitShaSchema, type CommitStatus } from "@werkli/contracts";
 import {
   GitForgeError,
   GitForgePullRequestRejectedError,
+  reviewReadiness,
+  titleReadinessChange,
+  requestTimestamp,
   GitForgeRequestError,
   parseRetryAt,
   parseNextLink,
@@ -274,6 +277,29 @@ export const forgejoWebhookAdapter: GitForgeWebhookAdapter = {
   normalizePushEvent: normalizeForgejoPushEvent,
   normalizeBranchEvent: normalizeForgejoBranchEvent,
   normalizePullRequestEvent: normalizeForgejoPullRequestEvent,
+  supportsImplementationSource: () => true,
+  implementationEvent(name, payload) {
+    if (name !== "pull_request") return null;
+    if (!isRecord(payload) || payload.action !== "edited")
+      return normalizeForgejoPullRequestEvent(payload);
+    const event = normalizeForgejoPullRequestEvent({
+      ...payload,
+      action: "synchronized",
+    });
+    if (
+      isRecord(payload.changes) &&
+      isRecord(payload.changes.title) &&
+      isRecord(payload.pull_request)
+    ) {
+      const readiness = titleReadinessChange(
+        payload.changes.title.from,
+        payload.pull_request.title,
+        payload.pull_request.draft,
+      );
+      if (readiness) event.readinessChange = readiness;
+    }
+    return event;
+  },
   normalizePullRequestReviewEvent(payload, rawEvent) {
     if (
       rawEvent !== "pull_request_approved" &&
@@ -436,15 +462,16 @@ export function createForgejoProvider(
     const headRepository = head && isRecord(head.repo) ? head.repo : null;
     const base = isRecord(raw.base) ? raw.base : null;
     const merged = raw.merged === true;
-    const state = typeof raw.state === "string" ? raw.state : "open";
-    const createdAt =
-      typeof raw.created_at === "string"
-        ? raw.created_at
-        : new Date().toISOString();
-    const updatedAt =
-      typeof raw.updated_at === "string" ? raw.updated_at : createdAt;
+    const mergedAt = requestTimestamp(raw.merged_at);
+    const state = raw.state;
+    if (
+      (state !== "open" && state !== "closed") ||
+      (merged && state !== "closed")
+    )
+      throw new ForgejoError("git_forge_unavailable");
     return {
       number: raw.number,
+      readiness: reviewReadiness(raw.draft),
       title: raw.title,
       body: typeof raw.body === "string" ? raw.body : "",
       state,
@@ -462,8 +489,9 @@ export function createForgejoProvider(
         typeof raw.html_url === "string" && raw.html_url
           ? raw.html_url
           : `${baseOriginPath}/${fullName}/pulls/${raw.number}`,
-      createdAt,
-      updatedAt,
+      createdAt: requestTimestamp(raw.created_at),
+      updatedAt: requestTimestamp(raw.updated_at),
+      ...(mergedAt && { mergedAt }),
     };
   };
 
@@ -697,6 +725,16 @@ export function createForgejoProvider(
       return parseWebhook(await readJson(response));
     },
     findOperationPullRequest,
+    async requiresReview(fullName, branch) {
+      const response = await repoFetch(
+        fullName,
+        `branches/${encodeURIComponent(branch)}`,
+      );
+      await assertOk(response);
+      return z
+        .object({ name: z.literal(branch), protected: z.boolean() })
+        .parse(await readJson(response)).protected;
+    },
     async ensurePullRequest(input) {
       const existing = await findOperationPullRequest(input);
       if (existing) return existing;
@@ -723,7 +761,7 @@ export function createForgejoProvider(
       const limit = options?.limit ?? 30;
       const res = await repoFetch(
         fullName,
-        `pulls?state=${encodeURIComponent(state)}&limit=${limit}`,
+        `pulls?state=${encodeURIComponent(state)}&limit=${limit}${options?.page ? `&page=${options.page}` : ""}`,
       );
       await assertOk(res);
       const raw: unknown = await res.json();
@@ -1216,8 +1254,8 @@ const pullRequestSchema = z
     base: branchSchema,
     merged: z.boolean(),
     merge_commit_sha: z.string().refine(validRevision).nullable(),
-    updated_at: z
-      .string()
+    updated_at: z.iso
+      .datetime({ offset: true })
       .transform((value) => Date.parse(value))
       .pipe(z.number()),
   })

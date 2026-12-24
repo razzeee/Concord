@@ -10,6 +10,7 @@ async function setup(page: Page) {
   const user = {
     id: "aaaaaaaa-2222-4333-8444-555555555555",
     name: "Sam Lee",
+    handle: "@sam@team.example",
     email: "sam@example.com",
   };
   const stories = [
@@ -82,6 +83,7 @@ async function setup(page: Page) {
     }
     const responses: Record<string, unknown> = {
       "/api/session": { user },
+      [`${base}/member-identities`]: [user],
       "/api/account/theme": { themePreference: "system" },
       "/api/workspaces": [
         {
@@ -142,6 +144,37 @@ async function setup(page: Page) {
     },
   };
 }
+
+test("map one legacy owner without matching names or remote Handles", async ({
+  page,
+}) => {
+  const { button, user, batches } = await setup(page);
+  await page.goto("/atlas/product");
+  await button("Select stories").click();
+  await page.getByRole("checkbox", { name: "Select Email receipts" }).click();
+  await button("Edit selected (1)").click();
+  const dialog = page.getByRole("dialog");
+  const member = dialog.getByRole("button", {
+    name: /Sam Lee @sam@team.example/,
+  });
+  const input = dialog.getByLabel("Replace owners");
+  for (const owner of ["Lee, Sam", "Sam Lee", "@sam@remote.example"]) {
+    await input.fill(owner);
+    await input.press("Enter");
+  }
+  await expect(member).toHaveAttribute("aria-pressed", "false");
+  await member.click();
+  await member.click();
+  await expect(member).toHaveAttribute("aria-pressed", "false");
+  await dialog
+    .getByLabel("Map Sam Lee to a personal Handle")
+    .selectOption(user.handle);
+  await expect(member).toHaveAttribute("aria-pressed", "true");
+  await dialog.getByRole("button", { name: /Publish 1 story/ }).click();
+  expect(batches[0]).toMatchObject({
+    changes: { owners: ["Lee, Sam", user.handle, "@sam@remote.example"] },
+  });
+});
 
 test("bulk edits publish one batch and report concurrent draft changes", async ({
   page,
@@ -219,7 +252,7 @@ test("bulk edits publish one batch and report concurrent draft changes", async (
       publicationMode: "direct",
       paths,
       changes: {
-        owners: [user.id],
+        owners: [user.handle],
         status: "approved",
         feature: "payments",
       },

@@ -65,6 +65,17 @@ test("the integration shards cover each selected test exactly once regardless of
   for (const file of testModules) {
     const names = Array.from(file.children.allTests(), (item) => item.fullName);
     assert.ok(names.length, file.moduleId);
+    if (file.moduleId.endsWith("/apps/api/src/app.test.ts")) {
+      for (const part of assignments.get(file.moduleId)) {
+        const count = names.filter((name) =>
+          part.testNamePattern.test(name),
+        ).length;
+        assert.ok(
+          count <= names.length / 2,
+          `One shard runs ${count} of ${names.length} API tests`,
+        );
+      }
+    }
     names.push(
       "new test",
       "suite > owner > anonymous publication",

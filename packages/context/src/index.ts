@@ -1,4 +1,5 @@
 import { posix } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { editableArtifactFields } from "./editable.js";
 export { editableArtifactFields } from "./editable.js";
 import { parsePenpotReviewTarget } from "@werkli/contracts";
@@ -19,6 +20,7 @@ export {
 } from "./story.js";
 import {
   documentDirectories,
+  storyDeliverySchema,
   artifactRelationshipTypeSchema,
   artifactStatusSchema,
   artifactTypeSchema,
@@ -34,6 +36,7 @@ import {
   type ContextArtifact,
   type ContextDraftConflict,
   type DraftArtifactInput,
+  type RepositorySnapshotFile,
 } from "@werkli/contracts";
 
 export {
@@ -126,6 +129,119 @@ function frontMatter(content: string, errors: ArtifactValidationError[]) {
   return { properties: value as Record<string, unknown>, markdown };
 }
 
+export function storyScopeChanged(
+  before: Pick<ContextArtifact, "properties" | "markdown">,
+  after: Pick<ContextArtifact, "properties" | "markdown">,
+) {
+  function scope({ properties }: typeof before) {
+    const fields = { ...properties };
+    for (const key of ["delivery", "status", "owners"]) delete fields[key];
+    if (fields.werkli_version === 1) delete fields.werkli_version;
+    if (Array.isArray(fields.relationships) && !fields.relationships.length)
+      delete fields.relationships;
+    return fields;
+  }
+  return (
+    before.markdown !== after.markdown ||
+    !isDeepStrictEqual(scope(before), scope(after))
+  );
+}
+
+export function storyHistoryChange(previous: string, current: string) {
+  const errors: ArtifactValidationError[] = [];
+  const before = frontMatter(previous, errors);
+  const after = frontMatter(current, errors);
+  if (
+    errors.length ||
+    before.properties.type !== "story" ||
+    after.properties.type !== "story" ||
+    typeof before.properties.id !== "string" ||
+    before.properties.id !== after.properties.id
+  )
+    return;
+  const scopeChanged = storyScopeChanged(before, after);
+  const team = (value: unknown) =>
+    value === undefined
+      ? { status: undefined, assignees: [] }
+      : storyDeliverySchema.safeParse(value).data;
+  const oldTeam = team(before.properties.delivery);
+  const newTeam = team(after.properties.delivery);
+  if (!oldTeam || !newTeam) return;
+  const withDefaults = (value: unknown) =>
+    value && typeof value === "object" ? { assignees: [], ...value } : value;
+  if (
+    !isDeepStrictEqual(
+      withDefaults(before.properties.delivery),
+      withDefaults(after.properties.delivery),
+    )
+  ) {
+    if (!isDeepStrictEqual(oldTeam, newTeam)) {
+      const previousHandles = new Set(
+        oldTeam.assignees.map((handle) => handle.toLowerCase()),
+      );
+      const currentHandles = new Set(
+        newTeam.assignees.map((handle) => handle.toLowerCase()),
+      );
+      return {
+        kind:
+          oldTeam.status !== newTeam.status
+            ? "status"
+            : scopeChanged
+              ? "scope"
+              : "assignment",
+        added: newTeam.assignees.filter(
+          (handle) => !previousHandles.has(handle.toLowerCase()),
+        ),
+        removed: oldTeam.assignees.filter(
+          (handle) => !currentHandles.has(handle.toLowerCase()),
+        ),
+      };
+    }
+    return;
+  }
+  if (scopeChanged) return { kind: "scope", added: [] };
+  return { kind: "administrative", added: [] };
+}
+
+export function storyAssignmentChanges(
+  history: RepositorySnapshotFile["storyAssignmentHistory"] | null,
+  revision: unknown,
+) {
+  if (!history || typeof revision !== "string") return;
+  const boundary = history.findIndex((entry) => entry.revision === revision);
+  return boundary < 0 ? undefined : history.slice(0, boundary + 1);
+}
+
+export function hasAssignee(team: readonly string[], handle: string) {
+  return team.some((member) => member.toLowerCase() === handle.toLowerCase());
+}
+
+export function renderStoryDelivery(
+  content: string,
+  status: ReturnType<typeof storyDeliverySchema.parse>["status"],
+  assignment?: string | string[],
+) {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content);
+  if (!match) throw new Error("Missing Story front matter");
+  const document = parseDocument(match[1]!);
+  const fields = document.toJS();
+  if (document.errors.length || fields?.type !== "story")
+    throw new Error("Invalid Story front matter");
+  const assignees =
+    fields.delivery === undefined
+      ? []
+      : storyDeliverySchema.parse(fields.delivery).assignees;
+  if (typeof assignment === "string" && !hasAssignee(assignees, assignment))
+    assignees.push(assignment);
+  document.setIn(["delivery", "status"], status);
+  if (assignment || fields.delivery === undefined)
+    document.setIn(
+      ["delivery", "assignees"],
+      Array.isArray(assignment) ? assignment : assignees,
+    );
+  return `---\n${document.toString({ lineWidth: 0 })}---\n${content.slice(match[0].length)}`;
+}
+
 export function renderContextArtifact(
   baseContent: string,
   input: DraftArtifactInput,
@@ -148,6 +264,8 @@ export function renderContextArtifact(
   ) {
     document.set("werkli_version", 1);
   }
+  if (input.type === "story" && !baseContent)
+    document.set("delivery", { status: "not-started", assignees: [] });
   if (input.type === "story" && input.targetRepositoryId !== undefined) {
     if (input.targetRepositoryId === null)
       document.delete("target_repository_id");

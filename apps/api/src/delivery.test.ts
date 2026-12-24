@@ -1,5 +1,206 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { forgeDelivery, forgejoDelivery } from "./delivery.js";
+import {
+  forgeDelivery,
+  forgejoDelivery,
+  pendingReviewActions,
+  reviewTransition,
+  verifiedReviewAction,
+} from "./delivery.js";
+
+test.each([
+  ["ready", 130, "draft", 120, "keep"],
+  ["draft", 120, "ready", 130, undefined],
+  ["ready", 130, "draft", 130, ["ready", "draft"]],
+  ["draft", 130, "ready", 130, ["ready", "draft"]],
+  ["ready", 130, "ready", 130, undefined],
+  ["ready", 130, "synchronized", 140, "keep"],
+  ["ready", 130, "draft", "invalid", ["ready", "draft"]],
+  ["ready", 130, "draft", "", ["ready", "draft"]],
+  ["ready", "invalid", "draft", 120, ["draft", "ready"]],
+  ["closed", "", "draft", "", ["closed", "draft"]],
+  ["closed", 130, "closed", "", "keep"],
+  ["ready", 130, "closed", 140, undefined],
+  ["closed", 130, "ready", 130, ["closed", "ready"]],
+  ["ready", 130, "closed", 130, ["closed", "ready"]],
+] as const)(
+  "pending %s at %s against %s at %s",
+  (prior, at, next, time, expected) => {
+    const timestamp = (value: string | number) =>
+      typeof value === "string" ? value : new Date(value * 1000).toISOString();
+    const result = pendingReviewActions(
+      { signedAction: prior, sourceTimestamp: timestamp(at) },
+      next,
+      timestamp(time),
+    );
+    expect(result).toEqual(
+      Array.isArray(expected)
+        ? expected.map((action) => {
+            const value = action === prior ? at : time;
+            return {
+              action,
+              timestamp: typeof value === "number" ? timestamp(value) : "",
+            };
+          })
+        : expected,
+    );
+  },
+);
+
+test("pending actions retain only the latest dated ties and distinct undated evidence", () => {
+  const timestamp = "2026-01-01T00:00:00.000Z";
+  const pending = {
+    signedAction: "ready",
+    sourceTimestamp: timestamp,
+    tiedActions: ["ready", "draft"],
+  };
+  const alternatives = pendingReviewActions(pending, "closed", "");
+  expect(alternatives).toEqual([
+    { action: "ready", timestamp },
+    { action: "draft", timestamp },
+    { action: "closed", timestamp: "" },
+  ]);
+  const latest = { signedAction: "closed", sourceTimestamp: "", alternatives };
+  expect(pendingReviewActions(latest, "closed", "")).toEqual(alternatives);
+  expect(pendingReviewActions(latest, "opened", "2025-01-01T00:00:00Z")).toBe(
+    "keep",
+  );
+  const newer = "2026-01-02T00:00:00.000Z";
+  expect(pendingReviewActions(latest, "reopened", newer)).toEqual([
+    { action: "reopened", timestamp: newer },
+    { action: "closed", timestamp: "" },
+  ]);
+});
+
+test.each([
+  [null, "opened"],
+  ["open", "ready"],
+  ["closed", "ready"],
+] as const)(
+  "verified opening with previous state %s selects %s",
+  (previous, expected) => {
+    const opened = {
+      action: "opened",
+      timestamp: "2026-01-01T00:00:00.000Z",
+    } as const;
+    const ready = { action: "ready", timestamp: "" } as const;
+    const selected = verifiedReviewAction([opened, ready], "ready", previous);
+    expect(selected).toEqual(expected === "ready" ? ready : opened);
+    expect(
+      verifiedReviewAction([opened, ready], "closed", previous),
+    ).toBeUndefined();
+  },
+);
+
+test.each([
+  ["opened", "done", null, 10, 5, "apply"],
+  ["reopened", "done", "closed", 10, 5, "apply"],
+  ["reopened", "done", "open", 10, 5, "apply"],
+  ["reopened", "done", "open", 5, 10, "ignore"],
+  ["synchronized", "done", "open", 10, 5, "ignore"],
+  ["closed", "done", "open", 10, 5, "ignore"],
+  ["reopened", "done", "closed", 5, 10, "ignore"],
+  ["opened", "done", null, 5, 5, "verify"],
+  ["synchronized", "in-progress", "open", 10, 5, "apply"],
+  ["closed", "in-review", "open", 10, 5, "apply"],
+] as const)(
+  "%s after %s with prior state %s at %i vs %i",
+  (action, status, previous, at, manual, expected) => {
+    expect(
+      reviewTransition({
+        action,
+        status,
+        previous,
+        at,
+        manual,
+        reviewChanged: true,
+      }),
+    ).toBe(expected);
+  },
+);
+
+test.each([
+  ["opened", "not-started", false, null, "apply"],
+  ["reopened", "in-progress", false, null, "apply"],
+  ["opened", "done", false, null, "ignore"],
+  ["reopened", "done", false, 5, "ignore"],
+  ["reopened", "in-progress", false, 5, "ignore"],
+  ["closed", "in-review", false, null, "apply"],
+  ["synchronized", "in-review", true, null, "apply"],
+  ["synchronized", "in-progress", true, null, "apply"],
+  ["synchronized", "in-progress", false, null, "ignore"],
+  ["closed", "in-review", false, 5, "ignore"],
+  ["closed", "done", false, null, "ignore"],
+] as const)(
+  "undated %s with status %s, signed readiness %s and manual time %s",
+  (action, status, signedReadiness, manual, expected) => {
+    const event = {
+      action,
+      status,
+      signedReadiness,
+      manual,
+      at: Number.NaN,
+      previous: "open",
+      reviewChanged: true,
+    };
+    expect(reviewTransition(event)).toBe("verify");
+    expect(reviewTransition({ ...event, verified: true })).toBe(expected);
+  },
+);
+
+test.each(["", "bad-date", "2026-01-01T00:00:00Z"])(
+  "verified readiness preserves a manual decision for timestamp %s",
+  (timestamp) => {
+    const event = {
+      action: "synchronized",
+      status: "in-progress",
+      previous: null,
+      at: Date.parse(timestamp),
+      manual: Date.parse("2026-01-01T00:00:00Z"),
+      reviewChanged: true,
+      signedReadiness: true,
+    } as const;
+    expect(reviewTransition(event)).toBe("verify");
+    expect(reviewTransition({ ...event, verified: true })).toBe("ignore");
+  },
+);
+
+test.each([
+  [false, true, "verify"],
+  [true, false, "ignore"],
+  [true, true, "apply"],
+] as const)(
+  "first readiness with verified=%s and signedReadiness=%s",
+  (verified, signedReadiness, expected) => {
+    expect(
+      reviewTransition({
+        action: "synchronized",
+        status: "in-progress",
+        previous: null,
+        at: 10,
+        manual: 5,
+        reviewChanged: true,
+        verified,
+        signedReadiness,
+      }),
+    ).toBe(expected);
+  },
+);
+
+test.each([true, false])(
+  "a repeated close needs evidence of a new transition: %s",
+  (reviewChanged) => {
+    expect(
+      reviewTransition({
+        action: "closed",
+        status: "not-started",
+        previous: "closed",
+        at: 10,
+        manual: 5,
+        reviewChanged,
+      }),
+    ).toBe(reviewChanged ? "apply" : "ignore");
+  },
+);
 
 const head = "b".repeat(40);
 const forge = forgejoDelivery(

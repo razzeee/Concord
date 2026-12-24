@@ -99,6 +99,14 @@ export const mergePullRequestRequestSchema = object({
   expectedPullRequestUrl: string,
 });
 
+export const implementationRequestSchema = z.strictObject({
+  ...c.changeStoryDeliverySchema.pick({ path: true, baseRevision: true }).shape,
+  connectionId: c.idSchema,
+  sourceGeneration: z.number().int().positive(),
+  number: z.number().int().positive().max(2147483647),
+  unlink: c.idSchema.optional(),
+});
+
 export const pullRequestsQuerySchema = object({
   ...reviewSource,
   delivery: z.literal("true").optional(),
@@ -114,6 +122,7 @@ export const pullRequestsQuerySchema = object({
 });
 
 export const createWorkbenchRequestSchema = object({
+  codingRequestId: c.idSchema.optional(),
   finding: c.findingRequestSchema.optional(),
   repositoryId: c.idSchema.optional(),
   expectedRevision: c.commitShaSchema.optional(),
@@ -309,6 +318,12 @@ export const publicContracts: Record<string, HttpContract> = {
   },
   "HEAD /api/webhooks/penpot/:webhookId/:secret": noContent,
   "GET /api/auth/signup": read(c.signupOptionsSchema),
+  "GET /api/auth/handle": read(c.handleSuggestionSchema),
+  "POST /api/auth/signup/oidc": response(
+    200,
+    c.oidcSignupResultSchema,
+    c.completeOidcSignupSchema,
+  ),
   "POST /api/auth/signup/request": response(
     204,
     z.null(),
@@ -655,7 +670,9 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "DELETE /": response(200, c.ownedWorkspaceSchema),
   "POST /recover": response(200, c.ownedWorkspaceSchema),
   "GET /members": read(z.array(c.workspaceMemberSchema)),
-  "GET /member-identities": read(z.array(c.actorSchema)),
+  "GET /member-identities": read(
+    z.array(c.actorSchema.extend({ handle: z.string().nullable() })),
+  ),
   "POST /member-options": response(
     200,
     z.array(c.memberOptionSchema),
@@ -691,6 +708,13 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.saveGitForgeConnectionSchema,
   ),
   "GET /git-forge": read(c.gitForgeConnectionSchema),
+  "GET /git-forge/exhausted-reviews": read(
+    z.array(
+      c.gitForgeWebhookDeliveryKeySchema
+        .pick({ deliveryId: true })
+        .extend({ provider: c.gitForgeProviderSchema }),
+    ),
+  ),
   "DELETE /git-forge": noContent,
   "PUT /git-forge/personal": response(
     200,
@@ -880,6 +904,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "GET /artifacts": read(
     c.artifactCollectionSchema,
     object({
+      storyWork: z.literal("true").optional(),
       feature: optionalString,
       q: optionalString,
       type: repeatedText,
@@ -895,6 +920,25 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "GET /artifacts/:artifactId/neighborhood": read(
     c.artifactNeighborhoodSchema,
     object({ depth: optionalString, type: repeatedText }),
+  ),
+  "GET /stories/view": read(c.storyViewSchema),
+  "POST /stories/priority": response(
+    200,
+    c.storyPrioritySchema,
+    c.reorderStorySchema,
+  ),
+  "PUT /stories/view": response(200, c.storyViewSchema, c.storyViewSchema),
+  "POST /stories/retry-review": response(
+    204,
+    z.null(),
+    c.changeStoryDeliverySchema.pick({ path: true }),
+  ),
+  "POST /stories/delivery": response(
+    200,
+    c.bulkStoryResultSchema.extend({
+      placementVersion: c.storyPrioritySchema.shape.version.optional(),
+    }),
+    c.changeStoryDeliverySchema,
   ),
   "POST /stories/bulk-edit": response(
     200,
@@ -1342,6 +1386,23 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.storyMockupRequestSchema,
   ),
   "DELETE /stories/:storyArtifactId/design-links/:linkId": read(deleted),
+  "GET /stories/:storyArtifactId/implementation-requests": read(
+    z.array(
+      object({
+        connectionId: c.idSchema,
+        sourceGeneration: z.number().int(),
+        fullName: string,
+        links: z.array(
+          object({ linkId: c.idSchema, number: z.number().int() }),
+        ),
+      }),
+    ),
+  ),
+  "POST /stories/:storyArtifactId/implementation-requests": response(
+    200,
+    object({ linkId: c.idSchema, deliveryPending: boolean }),
+    implementationRequestSchema,
+  ),
   "GET /pull-requests": read(
     c.deliveryPullRequestsSchema,
     pullRequestsQuerySchema,
@@ -1467,7 +1528,10 @@ export const workspaceContracts: Record<string, HttpContract> = {
   ),
   "POST /workbench/threads": response(
     201,
-    c.workbenchThreadCreatedSchema,
+    c.workbenchThreadCreatedSchema.extend({
+      deliveryError: optionalString,
+      deliveryReviewUrl: optionalString,
+    }),
     createWorkbenchRequestSchema,
   ),
   "GET /workbench/threads/:threadId/pr-stack": read(c.prStackSchema),

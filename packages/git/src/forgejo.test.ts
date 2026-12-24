@@ -18,6 +18,109 @@ import {
   verifyForgejoWebhook,
 } from "./index.js";
 
+it.each(["forgejo", "gitlab"] as const)(
+  "keeps missing %s dates separate from live updates",
+  async (type) => {
+    const updated_at = "2026-01-02T03:04:05.000Z";
+    const row = {
+      number: 1,
+      iid: 1,
+      title: "story",
+      state: "closed",
+      updated_at,
+    };
+    const provider = createGitForgeProvider(
+      type,
+      "https://git.example",
+      "token",
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(Response.json(row))
+        .mockResolvedValueOnce(
+          Response.json([
+            { ...row, updated_at: undefined, created_at: updated_at },
+          ]),
+        ),
+    );
+    expect(await provider.getPullRequest("team/app", 1)).toMatchObject({
+      createdAt: "",
+      updatedAt: updated_at,
+    });
+    expect(await provider.listPullRequests("team/app")).toMatchObject([
+      { createdAt: updated_at, updatedAt: "" },
+    ]);
+  },
+);
+it.each(["forgejo", "gitlab"] as const)(
+  "keeps %s merge proof separate from malformed merge times",
+  async (type) => {
+    const row = {
+      number: 1,
+      iid: 1,
+      title: "story",
+      state: type === "gitlab" ? "merged" : "closed",
+      merged: true,
+      merge_commit_sha: "b".repeat(40),
+    };
+    const provider = createGitForgeProvider(
+      type,
+      "https://git.example",
+      "token",
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(Response.json({ ...row, merged_at: "2099" }))
+        .mockResolvedValueOnce(
+          Response.json(
+            [
+              "invalid",
+              "2026-02-30T12:00:00Z",
+              "2026-01-02T03:04:05+01:00",
+            ].map((merged_at) => ({ ...row, merged_at })),
+          ),
+        ),
+    );
+    const detail = await provider.getPullRequest("team/app", 1);
+    expect(detail).toMatchObject({
+      merged: true,
+      mergeRevision: row.merge_commit_sha,
+    });
+    expect(detail?.mergedAt).toBeUndefined();
+    const list = await provider.listPullRequests("team/app");
+    expect(list.map((request) => request.mergedAt)).toEqual([
+      undefined,
+      undefined,
+      "2026-01-02T02:04:05.000Z",
+    ]);
+  },
+);
+it.each(["forgejo", "github", "gitlab"] as const)(
+  "reads %s branch protection and refuses incomplete responses",
+  async (type) => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json({ name: "release/a", protected: true }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ name: "release/a", protected: false, can_push: true }),
+      )
+      .mockResolvedValueOnce(Response.json({ name: "release/a" }));
+    const provider = createGitForgeProvider(
+      type,
+      type === "github" ? "https://github.com" : "https://git.example",
+      "token",
+      fetcher,
+    );
+    const check = () => provider.requiresReview("team/context", "release/a");
+    await expect(check()).resolves.toBe(true);
+    expect(String(fetcher.mock.calls[0]![0])).toContain(
+      "/branches/release%2Fa",
+    );
+    await expect(check()).resolves.toBe(false);
+    await expect(check()).rejects.toThrow();
+  },
+);
+
 describe("Forgejo pull request checks", () => {
   const sha = "a".repeat(40);
   const empty = { sha: "", total_count: 0, statuses: null, state: "" };
@@ -83,6 +186,7 @@ describe("createForgejoProvider", () => {
           Response.json({
             number: 7,
             title: "Refunds",
+            state: "open",
             head: { sha: "b".repeat(40) },
             base: { ref: "release/1" },
           }),
@@ -970,6 +1074,19 @@ describe("normalizeForgejoBranchEvent", () => {
 });
 
 describe("normalizeForgejoPullRequestEvent", () => {
+  it.each(["invalid", undefined, "2026-09-03T12:30:00Z"])(
+    "never reopens a closed edit with timestamp %s",
+    (updated_at) => {
+      expect(() =>
+        normalizeForgejoPullRequestEvent({
+          action: "edited",
+          number: 12,
+          repository: { id: 42 },
+          pull_request: pullRequestPayload({ state: "closed", updated_at }),
+        }),
+      ).toThrow();
+    },
+  );
   it.each(["reopened", "closed"] as const)(
     "normalizes the %s lifecycle action with revisions needed for stale-target checks",
     (action) => {
@@ -987,6 +1104,13 @@ describe("normalizeForgejoPullRequestEvent", () => {
         }),
       };
 
+      for (const updated_at of [undefined, "invalid", "2026-02-30T12:00:00Z"])
+        expect(() =>
+          normalizeForgejoPullRequestEvent({
+            ...payload,
+            pull_request: { ...payload.pull_request, updated_at },
+          }),
+        ).toThrow();
       expect(normalizeForgejoPullRequestEvent(payload)).toEqual({
         repositoryId: 42,
         action,

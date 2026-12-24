@@ -126,6 +126,8 @@ diffs-container {
 }
 
 @theme inline {
+  --shadow-drop-before: 0 -3px var(--primary);
+  --shadow-drop-after: 0 3px var(--primary);
   --text-4xs: 0.625rem;
   --text-4xs--line-height: 1.2;
   --text-3xs: 0.6875rem;

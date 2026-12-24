@@ -153,6 +153,74 @@ describe("story import markdown normalization", () => {
 });
 
 describe("deterministic canonical-context batch mapper", () => {
+  it.each(["github", "gitlab"] as const)(
+    "assigns only linked %s accounts and keeps the importer as Story owner",
+    async (provider) => {
+      const assignees = [
+        { id: 11, login: "alice", username: "alice" },
+        { id: 12, login: "alice", username: "alice" },
+        { login: "unknown", username: "unknown" },
+      ];
+      const options = {
+        lookup,
+        fetchImpl: async () =>
+          Response.json([
+            {
+              number: 7,
+              iid: 7,
+              title: "Test",
+              state: "closed",
+              assignees,
+              html_url: "https://github.com/acme/app/issues/7",
+              web_url: "https://gitlab.com/acme/app/-/issues/7",
+              milestone: { title: "Release" },
+            },
+          ]),
+      };
+      const records =
+        provider === "github"
+          ? await fetchGitHubIssues(
+              { repository: "acme/app", token: "token" },
+              options,
+            )
+          : await fetchGitLabIssues(
+              { project: "acme/app", token: "token" },
+              options,
+            );
+      const enabledCapabilities = ["core", "product"] as const;
+      const batch = mapExternalIssuesToContextBatch(records, {
+        existingFiles: [],
+        importingUser: "importer",
+        storyOwner: "@pm@werkli.test",
+        verifiedAccounts: new Map([[11, "@dev@werkli.test"]]),
+        enabledCapabilities,
+      });
+      const [story] = parseContextSnapshot(
+        batch.files,
+        enabledCapabilities,
+      ).artifacts;
+      expect(story?.owners).toEqual(["@pm@werkli.test"]);
+      expect(story?.properties.delivery).toEqual({
+        status: "not-started",
+        assignees: ["@dev@werkli.test"],
+      });
+      expect(story?.properties).toMatchObject({
+        external_source: provider,
+        external_id: "#7",
+        external_url: records[0]!.externalUrl,
+      });
+      expect(story?.properties).not.toHaveProperty("external_status");
+      expect(story?.properties).not.toHaveProperty("external_milestone");
+      expect(batch.files[0]?.workflow).toMatchObject({
+        milestone: "Release",
+        unresolvedAssignees: [{ name: "alice", id: 12 }, { name: "unknown" }],
+      });
+      expect(batch.warnings.map((w) => w.code)).toEqual([
+        "unresolved_assignee",
+        "unresolved_assignee",
+      ]);
+    },
+  );
   it("drops an invalid parent without rewriting relationship examples in a Story", () => {
     const feature: ExternalIssueRecord = {
       provider: "github",
@@ -166,7 +234,7 @@ describe("deterministic canonical-context batch mapper", () => {
       externalUrl: "https://github.com/acme/app/issues/1",
       labels: ["true", "42", "a: b", "#tag"],
       milestone: "null",
-      assignees: ["alice"],
+      assignees: [{ name: "alice" }],
       reporter: null,
       parentExternalId: null,
     };
@@ -186,11 +254,15 @@ describe("deterministic canonical-context batch mapper", () => {
       [feature, story, { ...story, externalId: "#3", parentExternalId: "#1" }],
       {
         importingUser: "alice",
+        storyOwner: "@pm@werkli.test",
+        verifiedAccounts: new Map(),
         enabledCapabilities: capabilities,
         existingFiles: [],
       },
     );
     expect(warnings.map(({ externalId, code }) => [externalId, code])).toEqual([
+      ["#2", "unresolved_assignee"],
+      ["#3", "unresolved_assignee"],
       ["#1", "unresolved_link"],
       ["#3", "missing_parent_feature"],
     ]);
@@ -204,7 +276,6 @@ describe("deterministic canonical-context batch mapper", () => {
         title: story.title,
         status: "proposed",
         external_labels: story.labels,
-        external_milestone: "null",
       });
     }
   });
@@ -223,7 +294,7 @@ describe("deterministic canonical-context batch mapper", () => {
         externalUrl: "https://acme.atlassian.net/browse/PROJ-1",
         labels: ["security"],
         milestone: null,
-        assignees: ["alice@example.com"],
+        assignees: [{ name: "alice@example.com" }],
         reporter: "pm@example.com",
         parentExternalId: null,
       },
@@ -326,6 +397,8 @@ describe("deterministic canonical-context batch mapper", () => {
     const result = mapExternalIssuesToContextBatch(records, {
       existingFiles: existingSnapshot,
       importingUser: "importer@example.com",
+      storyOwner: "@importer@werkli.test",
+      verifiedAccounts: new Map(),
       enabledCapabilities: ["core", "product"],
     });
 
@@ -348,8 +421,13 @@ describe("deterministic canonical-context batch mapper", () => {
 
     const story2 = parsed.find((a) => a.properties.external_id === "PROJ-2")!;
     expect(story2.status).toBe("archived");
-    expect(story2.owners).toEqual(["bob@example.com"]);
-    expect(story2.properties.external_milestone).toBe("Sprint 1");
+    expect(story2.owners).toEqual(["@importer@werkli.test"]);
+    expect(
+      result.files.find((f) => f.externalId === "PROJ-2")?.workflow,
+    ).toMatchObject({ status: "Done", milestone: "Sprint 1" });
+    expect(parsed.find((a) => a.type === "feature")?.owners).toEqual([
+      "alice@example.com",
+    ]);
     expect(story2.relationships).toEqual([
       expect.objectContaining({
         type: "part-of",
@@ -360,7 +438,7 @@ describe("deterministic canonical-context batch mapper", () => {
 
     const story4 = parsed.find((a) => a.properties.external_id === "PROJ-4")!;
     expect(story4.status).toBe("deprecated");
-    expect(story4.owners).toEqual(["importer@example.com"]);
+    expect(story4.owners).toEqual(["@importer@werkli.test"]);
     expect(story4.relationships).toEqual([]);
   });
 });
@@ -603,7 +681,7 @@ describe("provider adapters (GitHub, Jira Cloud v3, Jira DC v2, GitLab)", () => 
                 issuetype: { name: "Story", subtask: false, hierarchyLevel: 0 },
                 parent: { key: "APP-1" },
                 labels: [],
-                assignee: null,
+                assignee: { displayName: "Alice", accountId: "11" },
                 reporter: { displayName: "PM" },
               },
             },
@@ -641,6 +719,19 @@ describe("provider adapters (GitHub, Jira Cloud v3, Jira DC v2, GitLab)", () => 
       status: "archived",
       parentExternalId: "APP-1",
     });
+    const batch = mapExternalIssuesToContextBatch(issues, {
+      existingFiles: [],
+      importingUser: "pm",
+      storyOwner: "@pm@werkli.test",
+      verifiedAccounts: new Map([[11, "@alice@werkli.test"]]),
+      enabledCapabilities: ["core", "product"],
+    });
+    expect(batch.files[1]?.workflow).toEqual({
+      status: "Done",
+      milestone: null,
+      unresolvedAssignees: [{ id: "11", name: "Alice" }],
+    });
+    expect(batch.files[1]?.content).toContain("assignees: []");
   });
 
   it("fetches Jira Data Center v2 issues with dynamic gh-epic-link discovery and offset pagination", async () => {
@@ -701,6 +792,7 @@ describe("provider adapters (GitHub, Jira Cloud v3, Jira DC v2, GitLab)", () => 
                 status: { name: "Done", statusCategory: { key: "done" } },
                 issuetype: { name: "Story", subtask: false },
                 customfield_10014: "DC-1",
+                assignee: { displayName: "Alice", key: "JIRAUSER101" },
                 labels: [],
               },
             },
@@ -726,6 +818,9 @@ describe("provider adapters (GitHub, Jira Cloud v3, Jira DC v2, GitLab)", () => 
     expect(issues).toHaveLength(2);
     expect(issues[0]!.bodyMarkdown).toContain("### Heading");
     expect(issues[1]!.parentExternalId).toBe("DC-1");
+    expect(issues[1]!.assignees).toEqual([
+      { name: "Alice", id: "JIRAUSER101" },
+    ]);
   });
 
   it("follows an unquoted next relation on GitLab keyset pages", async () => {

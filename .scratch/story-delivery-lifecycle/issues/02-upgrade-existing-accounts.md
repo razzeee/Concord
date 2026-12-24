@@ -8,9 +8,9 @@
 
 **Classification:** local-acceptance
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] Explain before rollout that Git readers can see part of an email address and correlate contributions across projects. Keep full emails out of generated references and diagnostics.
-- [ ] Normalize the email local part, use a valid fallback for an empty result and leave room for numeric suffixes. Resolve conflicts in stable order, including workspace and retired names.
-- [ ] Preserve claimed Handles, disabled identities, federation settings and workspace consent. Trigger no federation activity.
-- [ ] Upgrade a disposable pre-change database containing duplicate, long, punctuated and non-ASCII names. Repeat after interruption and after email changes. Verify stable mappings, successful sign-in and the assigned Handle in settings.
+- [x] Explain before rollout that Git readers can see part of an email address and correlate contributions across projects. Keep full emails out of generated references and diagnostics.
+- [x] Normalize the email local part, use a valid fallback for an empty result and leave room for numeric suffixes. Resolve conflicts in stable order, including workspace and retired names.
+- [x] Preserve claimed Handles, disabled identities, federation settings and workspace consent. Trigger no federation activity.
+- [x] Upgrade a disposable pre-change database containing duplicate, long, punctuated and non-ASCII names. Repeat after interruption and after email changes. Verify stable mappings, successful sign-in and the assigned Handle in settings.

@@ -7,10 +7,77 @@ import {
   publicationText,
   projectStoryMarkdown,
   storyCriterionPassages,
+  storyHistoryChange,
   updateStoryMarkdown,
   renderContextArtifact,
+  renderStoryDelivery,
   validateContextDraft,
 } from "./index.js";
+
+test("Story history crosses equivalent YAML only with valid delivery evidence", () => {
+  const story = (fields: string) =>
+    `---\nid: checkout\ntype: story\ndelivery: {${fields}}\n---\nPaid\n`;
+  const before = story("status: done, milestone: winter");
+  const empty = story("status: done, assignees: [], milestone: winter");
+  for (const [from, to] of [
+    [before, empty],
+    [empty, before],
+  ] as const) {
+    expect(storyHistoryChange(from, to)).toEqual({
+      kind: "administrative",
+      added: [],
+    });
+    expect(storyHistoryChange(from, to.replace("Paid", "Refunded"))).toEqual({
+      kind: "scope",
+      added: [],
+    });
+    expect(
+      storyHistoryChange(from, to.replace("winter", "summer")),
+    ).toBeUndefined();
+  }
+  expect(
+    storyHistoryChange(before, empty.replace("[]", "null")),
+  ).toBeUndefined();
+  expect(
+    storyHistoryChange(before, story('milestone: winter, status: "done"')),
+  ).toEqual({ kind: "administrative", added: [] });
+  expect(
+    storyHistoryChange(before, story("status: done, milestone: summer")),
+  ).toBeUndefined();
+  for (const fields of [
+    "status: invalid",
+    "status: done, status: done",
+    "status: done, assignees: null",
+    "status: [",
+  ]) {
+    expect(
+      storyHistoryChange(
+        story(fields),
+        story(fields).replace("checkout", '"checkout"'),
+      ),
+    ).toBeUndefined();
+  }
+});
+
+test("starting work preserves Git edits, unresolved assignments and the Story body", () => {
+  const body = "## Delivery\r\nMerged in 2024.\r\n";
+  const content = `---\ntype: story\nstatus: approved\nowners: [Product]\ndelivery:\n  status: not-started\n  milestone: winter\n  assignees: ["@unknown@remote.example"]\n---\n${body}`;
+  const result = renderStoryDelivery(
+    content,
+    "in-progress",
+    "@ada@team.example",
+  );
+  expect(result).toContain("status: approved");
+  expect(result).toContain("owners: [ Product ]");
+  expect(result).toContain("milestone: winter");
+  expect(result).toContain("status: in-progress");
+  expect(result).toContain("@unknown@remote.example");
+  expect(result).toContain("@ada@team.example");
+  expect(result.endsWith(body)).toBe(true);
+  expect(renderStoryDelivery(result, "in-progress", "@Ada@Team.example")).toBe(
+    result,
+  );
+});
 
 test("publication resolves a linked image against the last matching definition", () => {
   const markdown =
@@ -48,6 +115,46 @@ function artifact(path: string, type: string, extra = "") {
 }
 
 describe("parseContextSnapshot", () => {
+  test.each(["not-started", "in-progress", "in-review", "done"])(
+    "preserves %s delivery, unknown Handles and old merge notes",
+    (status) => {
+      const path = "context/product/stories/outcome.md";
+      const body = "## Delivery\nMerged last year.\n";
+      const base =
+        artifact(
+          path,
+          "story",
+          `custom: retained\ndelivery:\n  status: ${status}\n  assignees: ["@unknown@remote.example"]\n`,
+        ) + body;
+      const rendered = renderContextArtifact(base, {
+        ...editableArtifact(path, base, ["product"])!,
+        title: "Edited",
+      });
+      expect(rendered).toContain('"@unknown@remote.example"');
+      const parsed = parseContextSnapshot(
+        [{ path, content: rendered }],
+        ["product"],
+      ).artifacts[0]!;
+      expect(parsed.properties).toMatchObject({
+        custom: "retained",
+        delivery: { status, assignees: ["@unknown@remote.example"] },
+      });
+      expect(parsed.markdown).toContain(body);
+    },
+  );
+  test.each(["proposed", "approved"] as const)(
+    "new %s Stories start unassigned, legacy edits keep delivery implicit",
+    (status) => {
+      const path = "context/product/stories/outcome.md";
+      const legacy = artifact(path, "story");
+      const draft = { ...editableArtifact(path, legacy, ["product"])!, status };
+      expect(renderContextArtifact("", draft)).toContain(
+        "delivery:\n  status: not-started\n  assignees: []",
+      );
+      expect(renderContextArtifact(legacy, draft)).not.toContain("delivery:");
+    },
+  );
+
   test("a published story target round-trips, can be cleared, and conflicts with a concurrent retarget", () => {
     const path = "context/product/stories/outcome.md";
     const first = "22222222-2222-4333-8444-555555555555";

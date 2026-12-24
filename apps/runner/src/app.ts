@@ -1,9 +1,12 @@
 import { reportException } from "@werkli/reporting/node";
 import { isDraftReviewBranch } from "@werkli/git";
+import { storyHistoryChange } from "@werkli/context";
 import { registerPreview } from "./preview.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
+import { createInterface } from "node:readline";
+import { pipeline } from "node:stream/promises";
 import {
   chmod,
   lstat,
@@ -37,6 +40,7 @@ import {
   runnerSnapshotSchema,
   type ApplicationIndexCoverage,
   type ApplicationRepositorySnapshotFile,
+  type RepositorySnapshotFile,
   type RepositoryCredential,
   type RunnerDraftPublication,
   repoSkillRoots,
@@ -646,6 +650,61 @@ async function ensureRevision(
   }
 }
 
+type StoryVersion = { revision: string; object: string; renamed: boolean };
+
+async function readStoryHistory(
+  mirror: string,
+  versions: Map<string, StoryVersion[]>,
+) {
+  const ids = [...versions.values()].flatMap((history) =>
+    history.map((version) => version.object),
+  );
+  const blobs = new Map<string, string>();
+  if (!ids.length) return blobs;
+  const batch = async (option: string, objects: string[]) => {
+    const result = exec("git", ["--git-dir", mirror, "cat-file", option], {
+      env: gitEnvironment(),
+      encoding: "buffer",
+      maxBuffer: repositorySnapshotLimits.maxTotalBytes + objects.length * 96,
+    });
+    const [response] = await Promise.all([
+      result,
+      pipeline([objects.join("\n") + "\n"], result.child.stdin!),
+    ]);
+    return response.stdout;
+  };
+  const sizes = (await batch("--batch-check", ids))
+    .toString()
+    .trim()
+    .split("\n");
+  let remaining: number = repositorySnapshotLimits.maxTotalBytes;
+  const selected = ids.filter((id, index) => {
+    const [object, type, size] = sizes[index]!.split(" ");
+    const bytes = Number(size);
+    if (
+      object !== id ||
+      type !== "blob" ||
+      !Number.isSafeInteger(bytes) ||
+      bytes > Math.min(remaining, repositorySnapshotLimits.maxFileBytes)
+    )
+      return false;
+    remaining -= bytes;
+    return true;
+  });
+  if (!selected.length) return blobs;
+  const data = await batch("--batch", selected);
+  let offset = 0;
+  for (const id of selected) {
+    const end = data.indexOf(10, offset);
+    const [object, type, size] = data.toString("ascii", offset, end).split(" ");
+    if (object !== id || type !== "blob") break;
+    offset = end + 1 + Number(size);
+    blobs.set(id, data.toString("utf8", end + 1, offset));
+    offset++;
+  }
+  return blobs;
+}
+
 async function readStoryDates(
   mirror: string,
   revision: string,
@@ -658,11 +717,12 @@ async function readStoryDates(
       mirror,
       "log",
       "--first-parent",
-      "--no-renames",
-      "--format=%ct",
-      "--name-status",
+      "--find-renames=100%",
+      "--format=%ct:%H",
+      "--raw",
+      "--no-abbrev",
       "-z",
-      "--diff-filter=AMT",
+      "--diff-filter=AMTR",
       revision,
       "--",
       "context/product/stories/",
@@ -670,9 +730,21 @@ async function readStoryDates(
     { env: gitEnvironment(), stdio: ["ignore", "pipe", "ignore"] },
   );
   const closed = once(child, "close");
-  const dates = new Map<string, { createdAt: string; updatedAt: string }>();
-  const updated = new Map<string, string>();
+  const dates = new Map<
+    string,
+    { createdAt: string; updatedAt: string; storyRevision: string }
+  >();
+  const updated = new Map<
+    string,
+    { updatedAt: string; storyRevision: string }
+  >();
+  const versions = new Map<string, StoryVersion[]>();
+  const tracked = new Map([...paths].map((path) => [path, path]));
+  const typeChanges = new Set<string>();
+  const renamed = new Set<string>();
+  let oldPath: string | undefined;
   let timestamp = "";
+  let storyRevision = "";
   let status = "";
   let remainder = "";
   try {
@@ -682,19 +754,47 @@ async function readStoryDates(
       for (const field of fields) {
         if (!status) {
           const value = field.trim();
-          if (/^\d+$/.test(value))
-            timestamp = new Date(Number(value) * 1000).toISOString();
-          else status = value;
+          const commit = /^(\d+):([0-9a-f]{40,64})$/.exec(value);
+          if (commit) {
+            timestamp = new Date(Number(commit[1]) * 1000).toISOString();
+            storyRevision = commit[2]!;
+          } else status = value;
           continue;
         }
-        if (paths.has(field) && !dates.has(field)) {
-          if (!updated.has(field)) updated.set(field, timestamp);
-          if (status === "A")
-            dates.set(field, {
-              createdAt: timestamp,
-              updatedAt: updated.get(field)!,
-            });
+        const [, , , object, change] = status.split(" ");
+        if (change === "R100" && !oldPath) {
+          oldPath = field;
+          continue;
         }
+        const path = tracked.get(field);
+        if (path) {
+          if (!updated.has(path)) {
+            updated.set(path, { updatedAt: timestamp, storyRevision });
+            versions.set(path, []);
+          } else if (
+            !typeChanges.has(path) &&
+            object &&
+            versions.get(path)!.length <
+              repositorySnapshotLimits.maxPriorStoryVersions
+          )
+            versions.get(path)!.push({
+              revision: storyRevision,
+              object,
+              renamed: renamed.delete(path),
+            });
+          if ((change === "A" || oldPath) && !dates.has(path))
+            dates.set(path, {
+              createdAt: timestamp,
+              ...updated.get(path)!,
+            });
+          if (change === "A" || oldPath) tracked.delete(field);
+          if (oldPath) {
+            tracked.set(oldPath, path);
+            renamed.add(path);
+          }
+          if (change === "T") typeChanges.add(path);
+        }
+        oldPath = undefined;
         status = "";
       }
     }
@@ -703,7 +803,88 @@ async function readStoryDates(
   }
   const [code] = await closed;
   if (code !== 0) throw new RepositoryError("repository_unavailable");
-  return dates;
+  const blobs = await readStoryHistory(mirror, versions).catch(
+    () => new Map<string, string>(),
+  );
+  return {
+    dates,
+    decisions(path: string, content: string) {
+      let storyDecisionRevision: string | undefined;
+      let storyStatusRevision: string | undefined;
+      let storyReviewStatusRevision: string | undefined;
+      const storyAssignmentHistory: NonNullable<
+        RepositorySnapshotFile["storyAssignmentHistory"]
+      > = [];
+      let scopeChanged = false;
+      let assignment = false;
+      let statusChanged = false;
+      for (const version of versions.get(path) ?? []) {
+        const previous = blobs.get(version.object);
+        if (previous === undefined || previous.includes("\0")) break;
+        let added: string[] = [];
+        let removed: string[] | undefined;
+        try {
+          if (version.renamed) {
+            if (previous !== content) break;
+          } else {
+            const change = storyHistoryChange(previous, content);
+            if (!change) break;
+            added = change.added;
+            removed = change.removed;
+            if (change.kind === "status") statusChanged = true;
+            if (change.kind === "assignment") assignment = true;
+            if (change.kind === "scope") scopeChanged = true;
+          }
+        } catch {
+          break;
+        }
+        storyAssignmentHistory.push({
+          revision: version.revision,
+          added,
+          ...(removed?.length && { removed }),
+        });
+        content = previous;
+        if (statusChanged) continue;
+        if (scopeChanged) storyReviewStatusRevision = version.revision;
+        else if (assignment) storyStatusRevision = version.revision;
+        else storyDecisionRevision = version.revision;
+      }
+      return {
+        ...(storyAssignmentHistory.length && {
+          storyAssignmentHistory,
+        }),
+        storyDecisionRevision,
+        storyStatusRevision,
+        storyReviewStatusRevision,
+      };
+    },
+  };
+}
+
+async function matchingFirstParents(
+  mirror: string,
+  revision: string,
+  candidates: string[],
+) {
+  const wanted = new Set(candidates);
+  const found: string[] = [];
+  const child = spawn(
+    "git",
+    ["--git-dir", mirror, "rev-list", "--first-parent", "--skip=1", revision],
+    { env: gitEnvironment(), stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const closed = once(child, "close");
+  for await (const sha of createInterface({ input: child.stdout })) {
+    if (wanted.delete(sha)) found.push(sha);
+    if (!wanted.size) {
+      child.kill();
+      break;
+    }
+  }
+  const [code] = await closed;
+  if (code !== 0 && wanted.size)
+    throw new RepositoryError("repository_unavailable");
+  return found;
 }
 
 async function readContextSnapshot(
@@ -714,11 +895,25 @@ async function readContextSnapshot(
   guidanceRepositoryId?: string,
   attachmentPaths?: string[],
   includeStoryDates?: boolean,
+  firstParentCandidates?: string[],
 ) {
   const mirror = guidanceRepositoryId
     ? await ensureApplicationMirror(root, guidanceRepositoryId, url)
     : await ensureMirror(root, url);
   await ensureRevision(mirror, url, revision, credential);
+  if (firstParentCandidates) {
+    if (guidanceRepositoryId || attachmentPaths || includeStoryDates)
+      throw new RepositoryError("invalid_snapshot");
+    return {
+      revision,
+      files: [],
+      firstParents: await matchingFirstParents(
+        mirror,
+        revision,
+        firstParentCandidates,
+      ),
+    };
+  }
   if (attachmentPaths) {
     if (guidanceRepositoryId) throw new RepositoryError("invalid_snapshot");
     const { stdout } = await git([
@@ -815,14 +1010,37 @@ async function readContextSnapshot(
     )
       throw new RepositoryError("snapshot_too_large");
     if (content.includes("\0")) throw new RepositoryError("invalid_snapshot");
-    const storyDates = dates?.get(entry.path);
+    const storyDates = dates?.dates.get(entry.path);
     files.push({
       path: entry.path,
       content,
-      ...(storyDates && { storyDates }),
+      ...(storyDates && {
+        storyDates: {
+          createdAt: storyDates.createdAt,
+          updatedAt: storyDates.updatedAt,
+        },
+        storyRevision: storyDates.storyRevision,
+        ...dates?.decisions(entry.path, content),
+      }),
     });
   }
-  return { revision, files };
+  const firstParents =
+    includeStoryDates && !guidanceRepositoryId
+      ? (
+          await git([
+            "--git-dir",
+            mirror,
+            "rev-list",
+            "--first-parent",
+            `--max-count=${repositorySnapshotLimits.maxFirstParents + 1}`,
+            revision,
+          ])
+        ).stdout
+          .trim()
+          .split("\n")
+          .slice(1)
+      : undefined;
+  return { revision, files, firstParents };
 }
 
 const languageByExtension: Record<string, string> = {
@@ -1141,6 +1359,7 @@ export async function createRunnerApp(options: RunnerAppOptions) {
         input.guidanceRepositoryId,
         input.attachmentPaths,
         input.includeStoryDates,
+        input.firstParentCandidates,
       ),
     );
   });

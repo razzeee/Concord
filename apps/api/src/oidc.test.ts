@@ -435,6 +435,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL).each(["closed", "public"])(
       await database.pool.end();
     });
 
+    const handle = `jit_${randomUUID().slice(0, 8)}`;
     async function runOidcFlow(
       claimsOverride: Record<string, unknown>,
       flow?: { version?: string; duringExchange?: () => Promise<void> },
@@ -515,10 +516,38 @@ describe.skipIf(!process.env.TEST_DATABASE_URL).each(["closed", "public"])(
       nonce = url.searchParams.get("nonce")!;
       challenge = url.searchParams.get("code_challenge")!;
       const cookie = started.cookies[0]!;
-      return app.inject({
+      const result = await app.inject({
         url: `${callback}?code=jit-code&state=${url.searchParams.get("state")}`,
         cookies: { [cookie.name]: cookie.value },
       });
+      if (result.headers.location !== "/login?oidc=handle") return result;
+      const pending = result.cookies.find(
+        (c) => c.name === cookie.name && c.value,
+      )!;
+      expect(result.cookies.some((c) => c.name === sessionCookieName)).toBe(
+        false,
+      );
+      const finish = (choice: string) =>
+        app.inject({
+          method: "POST",
+          url: "/api/auth/signup/oidc",
+          headers: { origin: options.webOrigin },
+          cookies: { [cookie.name]: pending.value },
+          payload: { handle: choice },
+        });
+      if (claimsOverride.sub) {
+        const adminIdentity = await app.inject({
+          url: "/api/account/federation",
+          headers: { cookie: adminCookie },
+        });
+        expect((await finish(adminIdentity.json().handle)).statusCode).toBe(
+          409,
+        );
+      }
+      const completed = await finish(handle);
+      if (completed.statusCode === 200)
+        expect((await finish(handle)).statusCode).toBe(400);
+      return completed;
     }
 
     function saveProvider(
@@ -587,7 +616,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL).each(["closed", "public"])(
           sql`oidc_identities`,
           () => runOidcFlow({}, { version }),
         );
-        expect(result.headers.location).toBe("/login?oidc=failed");
+        expect(result.statusCode).toBe(400);
         expect(
           await database.db
             .select({ id: users.id })
@@ -702,7 +731,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL).each(["closed", "public"])(
         ).not.toContainEqual(expect.objectContaining({ email: jitUserEmail }));
         const current = (await app.inject("/api/auth/signup")).json();
         const created = await runOidcFlow({ sub: subjectId }, current);
-        expect(created.headers.location).toBe("/login?oidc=created");
+        expect(created.json()).toEqual({ signedIn: false });
       }
       const provisioned = await runOidcFlow({
         sub: subjectId,
@@ -710,7 +739,9 @@ describe.skipIf(!process.env.TEST_DATABASE_URL).each(["closed", "public"])(
         email_verified: true,
         name: "JIT User",
       });
-      expect(provisioned.headers.location).toBe("/");
+      if (registrationMode === "public")
+        expect(provisioned.headers.location).toBe("/");
+      else expect(provisioned.json()).toEqual({ signedIn: true });
       const sessionCookie = provisioned.cookies.find(
         (c) => c.name === sessionCookieName,
       )!;
@@ -727,6 +758,14 @@ describe.skipIf(!process.env.TEST_DATABASE_URL).each(["closed", "public"])(
         cookies: { [sessionCookie.name]: sessionCookie.value },
       });
       expect(workspacesRes.json()).toEqual([]);
+      expect(
+        (
+          await app.inject({
+            url: "/api/account/federation",
+            cookies: { [sessionCookie.name]: sessionCookie.value },
+          })
+        ).json(),
+      ).toMatchObject({ handle, enabled: false });
 
       let deleted: number | undefined;
       const interrupted = await runOidcFlow(

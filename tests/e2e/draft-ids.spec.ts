@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 const workspaceId = "2ec2e12b-826b-4eb8-a51b-49912c035be1";
 const draftId = "2ec2e12b-826b-4eb8-a51b-49912c035be2";
 const authorId = "2ec2e12b-826b-4eb8-a51b-49912c035be3";
+const authorHandle = "@author@team.example";
 const draftNumber = 1;
 const base = `/api/workspaces/${workspaceId}`;
 const uuid =
@@ -18,6 +19,9 @@ test.beforeEach(async ({ page }) => {
     Object.defineProperty(Crypto.prototype, "randomUUID", { value: undefined });
   });
   const responses: Record<string, unknown> = {
+    [`${base}/member-identities`]: [
+      { id: authorId, name: "Author", handle: authorHandle },
+    ],
     "/api/session": {
       user: {
         id: authorId,
@@ -993,7 +997,9 @@ test("autosaves the first edit and resumes it from Stories without crypto.random
     page.getByLabel("Title", { exact: true }).fill("Order history"),
   ]);
   expect(response.request().postDataJSON().requestId).toMatch(uuid);
-  expect(response.request().postDataJSON().artifact.owners).toEqual([authorId]);
+  expect(response.request().postDataJSON().artifact.owners).toEqual([
+    authorHandle,
+  ]);
   await expect(page).toHaveURL(
     new RegExp(`/drafts/${draftNumber}[?]q=order&sort=az$`),
   );
@@ -1187,11 +1193,88 @@ test("recovers local edits, autosaves them and waits for publication confirmatio
   ).toHaveCount(0);
 });
 
+test("publishing changed scope requires Keep Done or Reopen", async ({
+  page,
+}) => {
+  const path = "context/product/stories/receipt.md";
+  const revision = "a".repeat(40);
+  const artifact = {
+    id: "receipt",
+    type: "story",
+    title: "Find a refund receipt",
+    status: "approved",
+    owners: ["author@example.com"],
+    capabilities: ["product"],
+    relationships: [],
+    markdown:
+      "## Description\n\nFind refunds.\n\n## Acceptance criteria\n\nShow the receipt.",
+  };
+  await page.route(`**${base}/artifact?*`, (route) =>
+    route.fulfill({
+      json: {
+        artifact: {
+          ...artifact,
+          path,
+          authoritative: true,
+          properties: { delivery: { status: "done" } },
+          links: [],
+          errors: [],
+        },
+        indexStatus: "current",
+        sourceStatus: "current",
+        indexedRevision: revision,
+        sourceRevision: revision,
+        incomingRelationships: [],
+        outgoingRelationships: [],
+        backlinks: [],
+      },
+    }),
+  );
+  await page.route(`**${base}/changes/preview`, (route) =>
+    route.fulfill({
+      json: {
+        previousArtifact: artifact,
+        errors: [],
+        contentHash: "a".repeat(64),
+        diff: "+Email the receipt.",
+        reopenDiff: "+status: in-progress\n+Email the receipt.",
+        markdown: route.request().postDataJSON().artifact.markdown,
+      },
+    }),
+  );
+  await page.route(`**${base}/changes/submit`, (route) =>
+    route.fulfill({ status: 202, json: { id: draftId, number: draftNumber } }),
+  );
+  await page.goto(
+    `/product-workspace/changes/${draftId}?path=${path}&revision=${revision}`,
+  );
+  await page
+    .getByLabel("Acceptance criteria", { exact: true })
+    .fill("Email the receipt.");
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Publish story" }).click();
+  const dialog = page.getByRole("dialog", { name: "Check changes" });
+  const publish = dialog.getByRole("button", { name: "Publish story" });
+  await expect(publish).toBeDisabled();
+  await dialog.getByLabel("Keep Done").check();
+  await expect(publish).toBeEnabled();
+  await dialog.getByLabel("Reopen").check();
+  await dialog.getByText("Exact Git diff").click();
+  await expect(dialog.getByText(/status: in-progress/)).toBeVisible();
+  const submitted = page.waitForRequest(`**${base}/changes/submit`);
+  await publish.click();
+  expect((await submitted).postDataJSON().deliveryDecision).toBe("reopen");
+});
+
 test("publishing a status change ignores relationship order and returns to the story", async ({
   page,
 }, testInfo) => {
   const path = "context/product/stories/story-receipt.md";
   const revision = "b".repeat(40);
+  await page.route(
+    `**${base}/stories/story-receipt/browser-checks**`,
+    (route) => route.fulfill({ json: { criteria: [], attempts: [] } }),
+  );
   const artifact = {
     id: "story-receipt",
     type: "story",
@@ -1788,7 +1871,7 @@ test("drafts each document type without changing metadata and restores notes on 
         title: "Refund amount",
         markdown: template,
         status: "proposed",
-        owners: [authorId],
+        owners: [authorHandle],
       },
     });
     await expect(page).toHaveURL(new RegExp(`/drafts/${draftNumber}$`));

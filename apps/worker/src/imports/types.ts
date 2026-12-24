@@ -5,6 +5,12 @@ import type {
 
 export type ExternalIssueKind = "feature" | "story" | "subtask";
 
+export function forgeAccountId(id: unknown) {
+  return typeof id === "number" && Number.isSafeInteger(id) && id > 0
+    ? id
+    : undefined;
+}
+
 export interface ExternalIssueRecord {
   provider: Exclude<WorkspaceImportProvider, "git">;
   externalId: string;
@@ -17,7 +23,7 @@ export interface ExternalIssueRecord {
   externalUrl: string;
   labels: string[];
   milestone: string | null;
-  assignees: string[];
+  assignees: { name: string; id?: number | string | undefined }[];
   reporter: string | null;
   parentExternalId: string | null;
   epicExternalId?: string | null;

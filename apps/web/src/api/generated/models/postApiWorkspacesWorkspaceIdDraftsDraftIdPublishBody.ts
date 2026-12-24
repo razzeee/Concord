@@ -4,8 +4,10 @@
  * Werkli API
  * OpenAPI spec version: 1.0
  */
+import type { PostApiWorkspacesWorkspaceIdDraftsDraftIdPublishBodyDeliveryDecision } from './postApiWorkspacesWorkspaceIdDraftsDraftIdPublishBodyDeliveryDecision';
 
 export type PostApiWorkspacesWorkspaceIdDraftsDraftIdPublishBody = {
   /** @pattern ^[0-9a-f]{64}$ */
   contentHash: string;
+  deliveryDecision?: PostApiWorkspacesWorkspaceIdDraftsDraftIdPublishBodyDeliveryDecision;
 };

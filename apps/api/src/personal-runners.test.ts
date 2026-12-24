@@ -147,7 +147,11 @@ describe.skipIf(!databaseUrl)("Personal runner pairing", () => {
       email: "second@example.com",
       password: "acceptance-password",
     };
-    await post("/api/admin/users", { ...other, name: "Guest" }, cookie);
+    await post(
+      "/api/admin/users",
+      { ...other, name: "Guest", handle: "guest" },
+      cookie,
+    );
     const guest = String(
       (await post("/api/auth/login", other)).headers["set-cookie"],
     ).split(";")[0]!;
@@ -274,7 +278,11 @@ describe.skipIf(!databaseUrl)("Personal runner pairing", () => {
       email: "engineer@example.com",
       password: "acceptance-password",
     };
-    await post("/api/admin/users", { ...member, name: "Engineer" }, cookie);
+    await post(
+      "/api/admin/users",
+      { ...member, name: "Engineer", handle: "engineer" },
+      cookie,
+    );
     const guest = String(
       (await post("/api/auth/login", member)).headers["set-cookie"],
     ).split(";")[0]!;
@@ -417,7 +425,11 @@ describe.skipIf(!databaseUrl)("Personal runner pairing", () => {
       email: "registrant@example.com",
       password: "acceptance-password",
     };
-    await post("/api/admin/users", { ...admin, name: "Registrant" }, cookie);
+    await post(
+      "/api/admin/users",
+      { ...admin, name: "Registrant", handle: "registrant" },
+      cookie,
+    );
     const session = String(
       (await post("/api/auth/login", admin)).headers["set-cookie"],
     ).split(";")[0]!;

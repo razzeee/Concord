@@ -694,6 +694,139 @@
       "when": 1797349333251,
       "tag": "0098_reply_removals",
       "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "7",
+      "when": 1797349333252,
+      "tag": "0099_oidc_registration",
+      "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "7",
+      "when": 1797349333253,
+      "tag": "0100_personal_handles",
+      "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "7",
+      "when": 1797349333254,
+      "tag": "0101_story_board_preferences",
+      "breakpoints": true
+    },
+    {
+      "idx": 102,
+      "version": "7",
+      "when": 1797349333255,
+      "tag": "0102_story_priorities",
+      "breakpoints": true
+    },
+    {
+      "idx": 103,
+      "version": "7",
+      "when": 1797349333256,
+      "tag": "0103_story_placements",
+      "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "7",
+      "when": 1797349333257,
+      "tag": "0104_reconcile_story_placements",
+      "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "7",
+      "when": 1797349333258,
+      "tag": "0105_linked_review_receipts",
+      "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1797349333259,
+      "tag": "0106_linked_review_leases",
+      "breakpoints": true
+    },
+    {
+      "idx": 107,
+      "version": "7",
+      "when": 1797349333260,
+      "tag": "0107_linked_review_retries",
+      "breakpoints": true
+    },
+    {
+      "idx": 108,
+      "version": "7",
+      "when": 1797349333261,
+      "tag": "0108_linked_review_source",
+      "breakpoints": true
+    },
+    {
+      "idx": 109,
+      "version": "7",
+      "when": 1797349333262,
+      "tag": "0109_index_story_revision",
+      "breakpoints": true
+    },
+    {
+      "idx": 110,
+      "version": "7",
+      "when": 1797349333263,
+      "tag": "0110_story_decision_revision",
+      "breakpoints": true
+    },
+    {
+      "idx": 111,
+      "version": "7",
+      "when": 1797349333264,
+      "tag": "0111_context_promotions",
+      "breakpoints": true
+    },
+    {
+      "idx": 112,
+      "version": "7",
+      "when": 1797349333265,
+      "tag": "0112_review_ancestry",
+      "breakpoints": true
+    },
+    {
+      "idx": 113,
+      "version": "7",
+      "when": 1797349333266,
+      "tag": "0113_review_decisions",
+      "breakpoints": true
+    },
+    {
+      "idx": 114,
+      "version": "7",
+      "when": 1797349333267,
+      "tag": "0114_story_placement_continuity",
+      "breakpoints": true
+    },
+    {
+      "idx": 115,
+      "version": "7",
+      "when": 1797349333268,
+      "tag": "0115_story_assignment_history",
+      "breakpoints": true
+    },
+    {
+      "idx": 116,
+      "version": "7",
+      "when": 1797349333269,
+      "tag": "0116_story_assignment_placement",
+      "breakpoints": true
+    },
+    {
+      "idx": 117,
+      "version": "7",
+      "when": 1797349333270,
+      "tag": "0117_reviewed_story_status",
+      "breakpoints": true
     }
   ]
 }

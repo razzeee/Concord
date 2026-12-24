@@ -3,6 +3,7 @@ import {
   DEFAULT_THEME_CONFIG,
   defaultDiffPreferences,
   type DiffPreferences,
+  type RepositorySnapshotFile,
 } from "@werkli/contracts";
 import type {
   GapScanSelection,
@@ -385,6 +386,12 @@ export const oidcLoginAttempts = pgTable(
   {
     cookieHash: text("cookie_hash").primaryKey(),
     signupVersion: text("signup_version"),
+    registration: jsonb("registration").$type<{
+      provider: string;
+      subject: string;
+      email: string;
+      name: string;
+    }>(),
     state: text("state").notNull(),
     nonce: text("nonce").notNull(),
     verifier: text("verifier").notNull(),
@@ -1749,6 +1756,22 @@ export const gitForgeWebhookDeliveries = pgTable(
     deliveryId: text("delivery_id").notNull(),
     event: text("event").notNull(),
     eventKind: text("event_kind"),
+    linkedReviewPending: boolean("linked_review_pending")
+      .notNull()
+      .default(false),
+    linkedReviewAttempts: integer("linked_review_attempts")
+      .notNull()
+      .default(0),
+    linkedReviewSource: jsonb("linked_review_source").$type<{
+      connectionId: string;
+      sourceGeneration: number;
+      forgeGeneration: number;
+      linkId: string | null;
+      operationId: string | null;
+    }>(),
+    linkedReviewRetryAt: timestamp("linked_review_retry_at", {
+      withTimezone: true,
+    }).defaultNow(),
     rawBody: text("raw_body").notNull(),
     checksum: text("checksum").notNull(),
     repositoryId: text("repository_id"),
@@ -1769,6 +1792,9 @@ export const gitForgeWebhookDeliveries = pgTable(
       .defaultNow(),
   },
   (table) => [
+    index("linked_review_due")
+      .on(table.linkedReviewRetryAt)
+      .where(sql`${table.linkedReviewPending}`),
     uniqueIndex("git_forge_webhook_delivery_connection_delivery_unique").on(
       table.connectionId,
       table.deliveryId,
@@ -1831,6 +1857,7 @@ export const repositoryRevisions = pgTable(
 export const contextIndexRuns = pgTable(
   "context_index_runs",
   {
+    firstParents: text("first_parents").array(),
     id: uuid("id").primaryKey().defaultRandom(),
     workspaceId: uuid("workspace_id")
       .notNull()
@@ -1884,6 +1911,13 @@ export const contextIndexRuns = pgTable(
 export const indexedContextArtifacts = pgTable(
   "indexed_context_artifacts",
   {
+    storyDecisionRevision: text("story_decision_revision"),
+    storyAssignmentHistory: jsonb("story_assignment_history").$type<
+      NonNullable<RepositorySnapshotFile["storyAssignmentHistory"]>
+    >(),
+    storyStatusRevision: text("story_status_revision"),
+    storyReviewStatusRevision: text("story_review_status_revision"),
+    storyRevision: text("story_revision"),
     storyCreatedAt: timestamp("story_created_at", { withTimezone: true }),
     storyUpdatedAt: timestamp("story_updated_at", { withTimezone: true }),
     id: uuid("id").primaryKey().defaultRandom(),
@@ -4310,6 +4344,14 @@ export const workspaceImports = pgTable(
             externalId: string;
             externalUrl: string;
             kind: "feature" | "story";
+            workflow?: {
+              status: string;
+              milestone: string | null;
+              unresolvedAssignees: {
+                name: string;
+                id?: number | string | undefined;
+              }[];
+            };
           }[];
           reviewRecoveryJobId?: string;
           reviewCreateStarted?: boolean;

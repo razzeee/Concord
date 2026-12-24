@@ -1,3 +1,19 @@
+import {
+  matchesReviewedChange,
+  orderDeliveryEvents,
+  placementFeedback,
+  reviewedChangeUntil,
+} from "./delivery-review.js";
+import { withReviewLease } from "./review-lease.js";
+import {
+  checkPriority,
+  hasStoryPriority,
+  priorityRows,
+  storyPlacements,
+  unchangedPlacementScope,
+  originalDeliveryScope,
+  maxContextArtifacts,
+} from "./story-priority.js";
 import { registerAccountPreferenceRoutes } from "./account-preferences.js";
 import { approveStoryPost } from "./approve-story-post.js";
 import { registerDiscussions } from "./discussions.js";
@@ -167,8 +183,18 @@ import {
   runnerPulseSchema,
 } from "@werkli/contracts";
 import { isLastOrganizationOwner } from "./organization-owners.js";
-import { documentOwners, workspaceAccounts } from "./document-owners.js";
+import {
+  documentOwners,
+  personalHandle,
+  validateOwnerHandles,
+  workspaceAccounts,
+} from "./document-owners.js";
 import { revokeWorkspaceAccess } from "./revoke-workspace-access.js";
+import {
+  recordStoryDepartures,
+  type StoryDepartures,
+  updateEndedAssignments,
+} from "./story-assignments.js";
 import {
   changeRunnerAccess,
   runnerChoices,
@@ -218,6 +244,7 @@ import {
   revokeUserSessions,
   sessionCookieName,
   verifyPassword,
+  formatHandle,
 } from "@werkli/auth";
 import {
   accountIdentitiesResponseSchema,
@@ -231,6 +258,15 @@ import {
   applicationRepositoryPathSchema,
   artifactCollectionSchema,
   artifactDetailSchema,
+  deliveryEventSchema,
+  acceptedPlacementSchema,
+  storyDeliverySchema,
+  storyViewSchema,
+  reorderStorySchema,
+  changeStoryDeliverySchema,
+  type DeliveryDecision,
+  type ContextDraftPreview,
+  deliveryProposalSchema,
   artifactNeighborhoodSchema,
   artifactRelationshipTypeSchema,
   artifactSearchFiltersSchema,
@@ -320,7 +356,10 @@ import {
   mergeContextDraft,
   editableArtifactFields,
   parseContextSnapshot,
+  hasAssignee,
   renderContextArtifact,
+  renderStoryDelivery,
+  storyScopeChanged,
   storyCoverage,
   validateContextDraft,
 } from "@werkli/context";
@@ -335,6 +374,8 @@ import {
   contextChangeSubmissions,
   draftSourceMatches,
   contextIndexRuns,
+  reviewedStoryRevision,
+  reviewedStoryStatusRevision,
   contextReviews,
   createDatabase,
   diffFilesSeen,
@@ -505,7 +546,6 @@ class HttpError extends Error {
 type Database = ReturnType<typeof createDatabase>["db"];
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 type SqlExecutor = Database | Transaction;
-const maxContextArtifacts = 500;
 const maxNeighborhoodEdges = 1_000;
 const maxApplicationFiles = 500;
 const deterministicFakeExecutionProvenance = {
@@ -845,6 +885,7 @@ export async function createApp(options: AppOptions) {
             routeUrl,
           )) ||
         routeUrl === "/api/auth/oidc/start" ||
+        routeUrl === "/api/auth/signup/oidc" ||
         routeUrl.startsWith("/api/auth/github/") ||
         routeUrl === "/api/auth/oidc/callback" ||
         routeUrl.startsWith("/api/admin/")
@@ -1669,6 +1710,7 @@ export async function createApp(options: AppOptions) {
       );
       return {
         revision: connection.currentRevision,
+        access,
         sourceStatus: connection.status,
         sourceErrorCode: connection.errorCode,
         artifacts: parseContextSnapshot(
@@ -3056,6 +3098,7 @@ export async function createApp(options: AppOptions) {
         workspaceId,
         draftAction(draft.path),
       );
+      await validateOwnerHandles(db, draft.artifact.owners);
       if (
         source.revision !== draft.baseRevision ||
         !draftSourceMatches(draft, source.connection)
@@ -3085,6 +3128,21 @@ export async function createApp(options: AppOptions) {
         );
       }
       return previewChange(source, draft, draftPreviewHash(draft), draft.id);
+    }
+
+    function publicationMarkdown(
+      { markdown, reopenDiff }: ContextDraftPreview,
+      decision: DeliveryDecision,
+    ) {
+      if ((reopenDiff !== undefined) !== !!decision)
+        throw new HttpError(
+          422,
+          "delivery_decision_required",
+          "Check the Story changes and choose Keep Done or Reopen.",
+        );
+      return decision === "reopen"
+        ? renderStoryDelivery(markdown, "in-progress")
+        : markdown;
     }
 
     async function previewChange(
@@ -3158,14 +3216,52 @@ export async function createApp(options: AppOptions) {
           });
         }
       }
+      let markdown = draft.renderedMarkdown;
+      const original = source.artifacts.find(
+        (item) => item.path === draft.path,
+      );
+      let reopenDiff;
+      if (original?.type === "story" && !errors.length) {
+        const [proposed] = parseContextSnapshot(
+          [{ path: draft.path, content: draft.renderedMarkdown }],
+          source.capabilities,
+        ).artifacts;
+        if (
+          proposed &&
+          storyScopeChanged(original, proposed) &&
+          (storyDeliverySchema.safeParse(original.properties.delivery).data
+            ?.status === "done" ||
+            (original.properties.delivery === undefined &&
+              (await platformExtensions.inferredDone(
+                draft.workspaceId,
+                source.access,
+                source.revision,
+                draft.path,
+              ))))
+        ) {
+          if (
+            storyDeliverySchema.safeParse(proposed.properties.delivery).data
+              ?.status !== "done"
+          )
+            markdown = renderStoryDelivery(markdown, "done");
+          reopenDiff = (
+            await options.repositoryDraftPreviewer({
+              path: draft.path,
+              baseContent: draft.baseContent,
+              content: renderStoryDelivery(markdown, "in-progress"),
+            })
+          ).diff;
+        }
+      }
       const { diff } = await options.repositoryDraftPreviewer({
         path: draft.path,
         baseContent: draft.baseContent,
-        content: draft.renderedMarkdown,
+        content: markdown,
       });
       return contextDraftPreviewSchema.parse({
+        ...(reopenDiff !== undefined && { reopenDiff }),
         contentHash,
-        markdown: draft.renderedMarkdown,
+        markdown,
         diff,
         errors,
       });
@@ -3201,6 +3297,178 @@ export async function createApp(options: AppOptions) {
       }
     });
 
+    const receipts = gitForgeWebhookDeliveries;
+    const reviewAttemptLimit = 24;
+    const exhaustedReview = () =>
+      new HttpError(
+        409,
+        "review_exhausted",
+        "Ask a repository manager to redeliver the original signed webhook.",
+      );
+    async function processReview(
+      connectionId: string,
+      deliveryId: string,
+      trigger:
+        | { kind: "scheduled" }
+        | {
+            kind: "manual";
+            requestId: string;
+            actorId: string;
+            storyId: string;
+            path: string;
+          }
+        | {
+            kind: "signed";
+            event: string;
+            checksum: string;
+            requestId: string;
+          },
+    ) {
+      const operation = `delivery:${connectionId}:${deliveryId}`;
+      await withReviewLease(
+        db,
+        operation,
+        async (owner) => {
+          const [claimed] = await db
+            .select({
+              connection: gitForgeConnections,
+              receipt: receipts,
+              available: sql<boolean>`${workspaceAvailable(gitForgeConnections.workspaceId)}`,
+            })
+            .from(receipts)
+            .innerJoin(
+              gitForgeConnections,
+              eq(gitForgeConnections.id, receipts.connectionId),
+            )
+            .where(
+              and(
+                eq(receipts.connectionId, connectionId),
+                eq(receipts.deliveryId, deliveryId),
+                trigger.kind === "manual"
+                  ? undefined
+                  : eq(receipts.linkedReviewPending, true),
+                trigger.kind === "manual"
+                  ? undefined
+                  : trigger.kind === "signed"
+                    ? and(
+                        eq(receipts.checksum, trigger.checksum),
+                        eq(receipts.event, trigger.event),
+                      )
+                    : sql`${receipts.linkedReviewRetryAt} <= now()`,
+              ),
+            );
+          if (!claimed) return;
+          const { connection, receipt } = claimed;
+          if (
+            trigger.kind === "manual" &&
+            receipt.linkedReviewPending &&
+            !receipt.linkedReviewRetryAt
+          )
+            throw exhaustedReview();
+          const owned = and(
+            eq(receipts.id, receipt.id),
+            sql`exists(select from linked_review_leases where operation=${operation} and owner=${owner})`,
+          );
+          if (!claimed.available) {
+            if (trigger.kind === "manual") return;
+            await db
+              .update(receipts)
+              .set({ linkedReviewRetryAt: sql`now()+interval '5 minutes'` })
+              .where(owned);
+            return;
+          }
+          try {
+            if (
+              createHash("sha256").update(receipt.rawBody).digest("hex") !==
+              receipt.checksum
+            )
+              throw new Error("Invalid webhook checksum");
+            const review = getGitForgeWebhookAdapter(
+              parseGitForgeType(connection.provider),
+            ).implementationEvent(receipt.event, JSON.parse(receipt.rawBody));
+            if (!review) throw new Error("Invalid review event");
+            if (trigger.kind === "manual") {
+              if (review.pullRequest.merged) return;
+              await db.insert(auditEvents).values({
+                workspaceId: connection.workspaceId,
+                actorId: trigger.actorId,
+                action: "story.review_retry_requested",
+                targetType: "story",
+                targetId: trigger.storyId,
+                requestId: trigger.requestId,
+                outcome: "succeeded",
+                metadata: { receiptId: receipt.id },
+              });
+            }
+            const outcome = await platformExtensions.applyLinkedReview(
+              connection,
+              review,
+              trigger.kind === "scheduled" ? receipt.id : trigger.requestId,
+              receipt,
+              trigger.kind === "manual" ? trigger.path : undefined,
+            );
+            if (
+              outcome === "awaiting_review" ||
+              outcome === "awaiting_link" ||
+              outcome === "awaiting_source"
+            ) {
+              await db
+                .update(receipts)
+                .set({
+                  linkedReviewPending: true,
+                  linkedReviewRetryAt:
+                    outcome === "awaiting_link"
+                      ? sql`now()+interval '3 seconds'`
+                      : sql`now()+interval '1 minute'`,
+                })
+                .where(owned);
+              return;
+            }
+            await db
+              .update(receipts)
+              .set({ linkedReviewPending: false, linkedReviewRetryAt: null })
+              .where(owned);
+          } catch (error) {
+            if (!receipt.linkedReviewPending) throw error;
+            const attempts = receipt.linkedReviewAttempts + 1;
+            await db
+              .update(receipts)
+              .set({
+                linkedReviewAttempts: attempts,
+                linkedReviewRetryAt:
+                  attempts >= reviewAttemptLimit
+                    ? null
+                    : sql`now()+${Math.min(300, 2 ** attempts)} * interval '1 second'`,
+              })
+              .where(owned);
+            throw error;
+          }
+        },
+        () => undefined,
+      );
+    }
+
+    async function recoverReviews() {
+      const due = await db
+        .select({
+          connectionId: receipts.connectionId,
+          deliveryId: receipts.deliveryId,
+        })
+        .from(receipts)
+        .where(
+          and(
+            eq(receipts.linkedReviewPending, true),
+            sql`${receipts.linkedReviewRetryAt} <= now()`,
+            sql`not exists(select from linked_review_leases where operation='delivery:' || ${receipts.connectionId}::text || ':' || ${receipts.deliveryId} and expires_at>now())`,
+          ),
+        )
+        .orderBy(asc(receipts.linkedReviewRetryAt))
+        .limit(10);
+      for (const row of due)
+        await processReview(row.connectionId, row.deliveryId, {
+          kind: "scheduled",
+        }).catch(() => app.log.warn("Linked review update failed"));
+    }
     app.post("/api/webhooks/git-forge/:webhookId", async (request, reply) => {
       const { webhookId } = request.params as { webhookId: string };
       if (!idSchema.safeParse(webhookId).success)
@@ -3278,6 +3546,13 @@ export async function createApp(options: AppOptions) {
         );
       }
       const eventKind = webhookAdapter.classifyEvent(event, request.body);
+      const checksum = createHash("sha256").update(rawBody).digest("hex");
+      let review;
+      try {
+        review = webhookAdapter.implementationEvent(event, request.body);
+      } catch {
+        review = null;
+      }
       await db.transaction(async (tx) => {
         const [delivery] = await tx
           .insert(gitForgeWebhookDeliveries)
@@ -3287,7 +3562,25 @@ export async function createApp(options: AppOptions) {
             event,
             eventKind,
             rawBody: rawBody.toString("utf8"),
-            checksum: createHash("sha256").update(rawBody).digest("hex"),
+            checksum,
+            linkedReviewSource: review
+              ? sql`(select jsonb_build_object(
+              'connectionId',r.id,'sourceGeneration',r.source_generation,'forgeGeneration',${connection.generation}::integer,
+              'linkId',(select a.metadata->>'linkId' from audit_events a
+                where a.workspace_id=r.workspace_id and a.target_id=r.id::text
+                  and a.action in ('story.implementation_pr_opened','story.implementation_pr_unlinked')
+                  and a.metadata->>'sourceGeneration'=r.source_generation::text
+                  and a.metadata->>'pullRequestUrl'=${review.pullRequest.url}
+                order by a.id desc limit 1),
+              'operationId',(select owner from linked_review_leases where operation=${`merge:${connection.workspaceId}`} and expires_at>now()))
+              from repository_connections r where r.workspace_id=${connection.workspaceId}
+                and r.git_forge_connection_id=${connection.id} and r.external_repository_id=${review.repositoryId}
+                and r.kind in ('primary_application','application') and r.deleted_at is null limit 1)`
+              : null,
+            linkedReviewPending: !!review,
+            linkedReviewRetryAt: review
+              ? sql`now()+interval '3 seconds'`
+              : null,
           })
           .onConflictDoNothing({
             target: [
@@ -3302,6 +3595,13 @@ export async function createApp(options: AppOptions) {
           payload: { connectionId: connection.id, deliveryId },
         });
       });
+      if (review)
+        await processReview(connection.id, deliveryId, {
+          kind: "signed",
+          event,
+          checksum,
+          requestId: request.id,
+        });
       return reply.code(202).send({ accepted: true });
     });
 
@@ -3846,15 +4146,10 @@ export async function createApp(options: AppOptions) {
         await tx
           .delete(federationConsents)
           .where(eq(federationConsents.userId, user.id));
-        await tx
-          .update(federationHandles)
-          .set({
-            enabled: false,
-            userId: null,
-            signingKeyEncrypted: "",
-            version: randomUUID(),
-          })
-          .where(eq(federationHandles.userId, user.id));
+        const affected = await tx.execute<{ workspace_id: string }>(sql`
+          select workspace_id from workspace_memberships where user_id=${user.id}
+          union select o.workspace_id from workspace_owners o join organization_memberships m using (organization_id)
+          where m.user_id=${user.id} order by workspace_id`);
         await revokeWorkspaceAccess(tx, null, user.id, user.id);
         await tx.execute(
           sql`delete from workspace_invitations where invited_by=${user.id} or user_id=${user.id}`,
@@ -3865,6 +4160,23 @@ export async function createApp(options: AppOptions) {
         await tx.execute(
           sql`delete from workspace_memberships where user_id=${user.id}`,
         );
+        for (const row of affected.rows)
+          await recordStoryDepartures(
+            tx,
+            row.workspace_id,
+            user.id,
+            { id: user.id, name: "Ghost" },
+            request.id,
+          );
+        await tx
+          .update(federationHandles)
+          .set({
+            enabled: false,
+            userId: null,
+            signingKeyEncrypted: "",
+            version: randomUUID(),
+          })
+          .where(eq(federationHandles.userId, user.id));
         await tx.execute(
           sql`delete from oidc_identities where user_id=${user.id}`,
         );
@@ -4202,6 +4514,7 @@ export async function createApp(options: AppOptions) {
             "invalid_retention",
             "Only departing members can keep direct assignments",
           );
+        const departures: StoryDepartures = [];
         await db.transaction(async (tx) => {
           await tx.execute(
             sql`select pg_advisory_xact_lock(hashtext('admin-users'))`,
@@ -4314,8 +4627,8 @@ export async function createApp(options: AppOptions) {
                   ),
                 )
                 .for("update");
+              if (direct && retained.delete(workspaceId)) continue;
               if (!direct) continue;
-              if (retained.delete(workspaceId)) continue;
               await tx
                 .delete(workspaceMemberships)
                 .where(
@@ -4350,6 +4663,16 @@ export async function createApp(options: AppOptions) {
                   eq(organizationMemberships.userId, target.id),
                 ),
               );
+            for (const { id: workspaceId } of owned)
+              departures.push(
+                ...(await recordStoryDepartures(
+                  tx,
+                  workspaceId,
+                  target.id,
+                  user,
+                  request.id,
+                )),
+              );
             await tx.execute(sql`
               delete from federation_consents c using workspace_owners o
               where c.workspace_id=o.workspace_id and o.organization_id=${organizationId}
@@ -4373,6 +4696,7 @@ export async function createApp(options: AppOptions) {
             },
           });
         });
+        await platformExtensions.endStoryAssignments(departures, user, reply);
         return { updated: true };
       },
     );
@@ -5518,11 +5842,22 @@ export async function createApp(options: AppOptions) {
           allowArchived: true,
           organizationSettings: true,
         });
-        return db
-          .select({ id: users.id, name: users.name })
+        const members = await db
+          .select({
+            id: users.id,
+            name: users.name,
+            handle: federationHandles.handle,
+            origin: federationHandles.origin,
+          })
           .from(users)
+          .leftJoin(federationHandles, eq(federationHandles.userId, users.id))
           .where(workspaceAccounts(db, workspaceId))
           .orderBy(asc(users.name), asc(users.id));
+        return members.map(({ id, name, handle, origin }) => ({
+          id,
+          name,
+          handle: handle && origin ? formatHandle(handle, origin) : null,
+        }));
       },
     );
 
@@ -6162,7 +6497,7 @@ export async function createApp(options: AppOptions) {
         };
         if (!idSchema.safeParse(memberId).success)
           throw new HttpError(400, "invalid_user_id", "User ID is invalid");
-        await db.transaction(async (tx) => {
+        const departures = await db.transaction(async (tx) => {
           await tx.execute(
             sql`select pg_advisory_xact_lock(hashtext(lower(${workspaceId})))`,
           );
@@ -6213,7 +6548,15 @@ export async function createApp(options: AppOptions) {
             outcome: "succeeded",
             metadata: { oldRoles: current.roles },
           });
+          return recordStoryDepartures(
+            tx,
+            workspaceId,
+            memberId,
+            user,
+            request.id,
+          );
         });
+        await platformExtensions.endStoryAssignments(departures, user, reply);
         return reply.code(204).send();
       },
     );
@@ -6696,6 +7039,41 @@ export async function createApp(options: AppOptions) {
           return saved;
         });
         return publicGitForgeConnection(connection);
+      },
+    );
+
+    app.get(
+      "/api/workspaces/:workspaceId/git-forge/exhausted-reviews",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        await authorizeWorkspace(
+          db,
+          user.id,
+          workspaceId,
+          "repositories.manage",
+        );
+        return db
+          .select({
+            provider: gitForgeConnections.provider,
+            deliveryId: receipts.deliveryId,
+          })
+          .from(receipts)
+          .innerJoin(
+            gitForgeConnections,
+            eq(gitForgeConnections.id, receipts.connectionId),
+          )
+          .where(
+            and(
+              eq(gitForgeConnections.workspaceId, workspaceId),
+              eq(receipts.linkedReviewPending, true),
+              isNull(receipts.linkedReviewRetryAt),
+              sql`${receipts.linkedReviewAttempts} >= ${reviewAttemptLimit}`,
+            ),
+          )
+          .orderBy(asc(receipts.createdAt), asc(receipts.id))
+          .limit(25);
       },
     );
 
@@ -7735,6 +8113,7 @@ export async function createApp(options: AppOptions) {
           version: federationHandles.version,
           origin: federationHandles.origin,
           actor: federationHandles.personalActorId,
+          key: federationHandles.signingKeyEncrypted,
         };
         const owner = eq(federationHandles.userId, user.id);
         let [identity] = await tx
@@ -7851,11 +8230,18 @@ export async function createApp(options: AppOptions) {
               .delete(federationConsents)
               .where(eq(federationConsents.userId, user.id));
           }
+          const signingKeyEncrypted =
+            identity?.key ||
+            (await reserveSigningKey(
+              options.repositoryEncryptionKey,
+              `person-${actor}`,
+            ));
           [identity] = identity
             ? await tx
                 .update(federationHandles)
                 .set({
                   enabled: workspaceId ? true : change.enabled,
+                  signingKeyEncrypted,
                   version: randomUUID(),
                 })
                 .where(owner)
@@ -7868,10 +8254,7 @@ export async function createApp(options: AppOptions) {
                   handle: change.handle,
                   origin: settings.origin,
                   enabled: true,
-                  signingKeyEncrypted: await reserveSigningKey(
-                    options.repositoryEncryptionKey,
-                    `person-${actor}`,
-                  ),
+                  signingKeyEncrypted,
                 })
                 .onConflictDoNothing()
                 .returning(fields);
@@ -10680,6 +11063,282 @@ export async function createApp(options: AppOptions) {
       };
     });
 
+    const storyViewPath = "/api/workspaces/:workspaceId/stories/view";
+    async function storyView(request: FastifyRequest, reply: FastifyReply) {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const { workspaceId } = request.params as { workspaceId: string };
+      const access = await authorizeWorkspace(
+        db,
+        user.id,
+        workspaceId,
+        "workspace.view",
+        { indexedRead: true },
+      );
+      if (!access.capabilities.includes("product"))
+        throw new HttpError(
+          403,
+          "product_disabled",
+          "Stories are unavailable.",
+        );
+      const member = sql`workspace_id = ${workspaceId} and user_id = ${user.id}`;
+      if (request.method === "GET") {
+        const result = await db.execute(
+          sql`select 1 from story_board_preferences where ${member}`,
+        );
+        return { view: result.rowCount ? "board" : "list" };
+      }
+      const preference = storyViewSchema.parse(request.body);
+      if (preference.view === "board")
+        await db.execute(sql`insert into story_board_preferences (workspace_id, user_id)
+          values (${workspaceId}, ${user.id}) on conflict do nothing`);
+      else
+        await db.execute(
+          sql`delete from story_board_preferences where ${member}`,
+        );
+      return preference;
+    }
+    app.get(storyViewPath, storyView);
+    app.put(storyViewPath, storyView);
+
+    app.post(
+      "/api/workspaces/:workspaceId/stories/retry-review",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        const { path } = changeStoryDeliverySchema
+          .pick({ path: true })
+          .parse(request.body);
+        const context = await indexedContext(user.id, workspaceId);
+        if (
+          !platformExtensions.deliveryAction(context.access) ||
+          !context.access.capabilities.includes("delivery") ||
+          workbenchActor(request)
+        )
+          throw new HttpError(
+            403,
+            "role_forbidden",
+            "You cannot retry Story reviews.",
+          );
+        const [story] = await db
+          .select({ id: indexedContextArtifacts.stableId })
+          .from(indexedContextArtifacts)
+          .where(
+            and(
+              context.visibleArtifacts,
+              eq(indexedContextArtifacts.type, "story"),
+              eq(indexedContextArtifacts.authoritative, true),
+              eq(indexedContextArtifacts.path, path),
+            ),
+          )
+          .limit(1);
+        if (!story?.id)
+          throw new HttpError(404, "not_found", "Story not found.");
+        const observations =
+          await platformExtensions.uncertainStoryObservations(
+            workspaceId,
+            story.id,
+            context.run.connectionId,
+          );
+        const eligible = observations.filter((observation) =>
+          platformExtensions.canRetryObservation(context.access, observation),
+        );
+        if (
+          !eligible.length &&
+          observations.some((o) => o.kind === "exhausted")
+        )
+          throw exhaustedReview();
+        if (observations.length && !eligible.length)
+          throw new HttpError(
+            403,
+            "role_forbidden",
+            "You cannot retry these Story reviews.",
+          );
+        let failure: unknown;
+        for (const observation of eligible) {
+          try {
+            if (observation.kind === "link") {
+              await platformExtensions.retryImplementationLink(
+                workspaceId,
+                story.id,
+                observation.linkId,
+                request.id,
+                user.id,
+              );
+              continue;
+            }
+            if (observation.kind === "signed")
+              await processReview(
+                observation.connectionId,
+                observation.deliveryId,
+                {
+                  kind: "manual",
+                  actorId: user.id,
+                  requestId: request.id,
+                  storyId: story.id,
+                  path,
+                },
+              );
+          } catch (error) {
+            failure ??= error;
+          }
+        }
+        if (failure) throw failure;
+        return reply.code(204).send();
+      },
+    );
+    app.post(
+      "/api/workspaces/:workspaceId/stories/priority",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        const move = reorderStorySchema.parse(request.body);
+        const context = await indexedContext(user.id, workspaceId);
+        const action = platformExtensions.deliveryAction(context.access);
+        if (!action || workbenchActor(request))
+          throw new HttpError(
+            403,
+            "priority_forbidden",
+            "You cannot reorder Stories.",
+          );
+        const { run } = context;
+        const columns = await platformExtensions.priorityColumns(
+          workspaceId,
+          context.access,
+          run,
+        );
+        return db.transaction(async (tx) => {
+          const currentAccess = await authorizeWorkspace(
+            tx,
+            user.id,
+            workspaceId,
+            action,
+            {
+              forShare: true,
+            },
+          );
+          if (!platformExtensions.deliveryAction(currentAccess))
+            throw new HttpError(
+              403,
+              "priority_forbidden",
+              "You cannot reorder Stories.",
+            );
+          platformExtensions.checkStoryCapabilities(
+            context.access,
+            currentAccess,
+          );
+          const conflict = new HttpError(
+            409,
+            "priority_conflict",
+            "The order changed. Check the latest order and try again.",
+          );
+          const [source] = await tx
+            .select({ generation: repositoryConnections.sourceGeneration })
+            .from(repositoryConnections)
+            .where(
+              and(
+                eq(repositoryConnections.id, run.connectionId),
+                isNull(repositoryConnections.deletedAt),
+              ),
+            )
+            .for("share");
+          if (!source) throw conflict;
+          const locked = await tx.execute(
+            sql`select id from context_index_runs where id=${run.id} and current for update`,
+          );
+          if (!locked.rowCount) throw conflict;
+          const rows = await priorityRows(tx, run.connectionId, columns);
+          const { card } = checkPriority(rows, move.id, move.version, conflict);
+          if (card.status !== move.status) throw conflict;
+          const cards = rows.filter((row) => row.status === move.status);
+          const from = cards.indexOf(card);
+          const order = cards.map((row) => row.id);
+          order.splice(from, 1);
+          let to: number;
+          if (move.side === "undo") {
+            const [event] = await tx
+              .select()
+              .from(auditEvents)
+              .where(
+                and(
+                  eq(auditEvents.workspaceId, workspaceId),
+                  eq(auditEvents.action, "story.priority"),
+                  eq(auditEvents.targetId, move.id),
+                  sql`${auditEvents.metadata}->>'status'=${move.status}`,
+                  sql`${auditEvents.metadata}->>'connectionId'=${run.connectionId}`,
+                  sql`${auditEvents.metadata}->>'sourceGeneration'=${String(source.generation)}`,
+                  unchangedPlacementScope(
+                    run,
+                    sql`${move.id}`,
+                    sql`${auditEvents.metadata}->>'scopeRevision'`,
+                  ),
+                ),
+              )
+              .orderBy(desc(auditEvents.id))
+              .limit(1);
+            if (
+              !event ||
+              event.actorId !== user.id ||
+              event.metadata.version !== move.version ||
+              event.metadata.side === "undo" ||
+              Date.now() - event.createdAt.getTime() > 30000
+            )
+              throw conflict;
+            const { previous, next } = event.metadata;
+            if (!previous && !next) throw conflict;
+            to = previous
+              ? order.findIndex((id) => id === previous) + 1
+              : order.findIndex((id) => id === next);
+            if (order[to - 1] !== previous || order[to] !== next)
+              throw conflict;
+          } else {
+            const anchor = order.findIndex((id) => id === move.anchor);
+            if (anchor === -1) throw conflict;
+            to = anchor + Number(move.side === "after");
+          }
+          const target = cards[to];
+          if (to === from || !target) throw conflict;
+          order.splice(to, 0, move.id);
+          const version = randomUUID();
+          const updates = cards.flatMap((row, index) =>
+            row.id === order[index]
+              ? []
+              : [sql`(${order[index]}::text,${row.position}::integer)`],
+          );
+          await tx.execute(sql`update story_priorities p set position=v.position,
+          version=case when p.story_id=${move.id} then ${version}::uuid else p.version end,
+          actor_id=case when p.story_id=${move.id} then ${user.id}::uuid else p.actor_id end
+          from (values ${sql.join(updates, sql`,`)}) v(id,position)
+          where p.connection_id=${run.connectionId} and p.story_id=v.id`);
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            requestId: request.id,
+            action: "story.priority",
+            targetType: "story",
+            targetId: move.id,
+            outcome: "succeeded",
+            metadata: {
+              ...move,
+              previousVersion: move.version,
+              version,
+              from,
+              to,
+              previous: cards[from - 1]?.id,
+              next: cards[from + 1]?.id,
+              runId: run.id,
+              connectionId: run.connectionId,
+              sourceGeneration: source.generation,
+              scopeRevision: run.revision,
+            },
+          });
+          return { position: target.position, version };
+        });
+      },
+    );
+
     app.get(
       "/api/workspaces/:workspaceId/artifacts",
       async (request, reply) => {
@@ -10785,6 +11444,48 @@ export async function createApp(options: AppOptions) {
           context.run.id,
           artifacts.map(({ id }) => id),
         );
+        const storyIds = artifacts.flatMap((item) =>
+          item.type === "story" && item.stableId ? [item.stableId] : [],
+        );
+        const decisions =
+          storyIds.length && context.run.current
+            ? await db
+                .selectDistinctOn([auditEvents.targetId], {
+                  id: auditEvents.targetId,
+                  metadata: auditEvents.metadata,
+                })
+                .from(auditEvents)
+                .where(
+                  and(
+                    eq(auditEvents.workspaceId, workspaceId),
+                    eq(auditEvents.action, "story.delivery"),
+                    inArray(auditEvents.targetId, storyIds),
+                    sql`${auditEvents.metadata}->>'connectionId'=${context.run.connectionId}`,
+                    sql`(${auditEvents.metadata} ? 'scopeChanged' or ${auditEvents.metadata}->>'from' <> ${auditEvents.metadata}->>'to')`,
+                  ),
+                )
+                .orderBy(auditEvents.targetId, desc(auditEvents.id))
+            : [];
+        const changed = new Set(
+          decisions
+            .filter((row) => row.metadata.scopeChanged === true)
+            .map((row) => row.id),
+        );
+        const work =
+          (request.query as { storyWork?: string }).storyWork === "true" &&
+          context.run.current &&
+          storyIds.length
+            ? await platformExtensions.storyListWork(
+                workspaceId,
+                context.access,
+                context.run,
+                await platformExtensions.visibleDeliveryStories(
+                  context.access,
+                  context.run,
+                ),
+                user.id,
+              )
+            : undefined;
         return artifactCollectionSchema.parse({
           ...context.metadata,
           filters: { ...filters, owners: filterOwners },
@@ -10795,6 +11496,10 @@ export async function createApp(options: AppOptions) {
               edges.relationships,
             ),
             owners: owners.project(artifact.owners),
+            ...work?.get(artifact.path),
+            ...(artifact.type === "story" &&
+              artifact.stableId &&
+              changed.has(artifact.stableId) && { scopeChanged: true }),
             ...(artifact.storyCreatedAt &&
               artifact.storyUpdatedAt && {
                 storyDates: {
@@ -10941,7 +11646,244 @@ export async function createApp(options: AppOptions) {
         workspaceId,
         options.repositoryEncryptionKey,
       );
+      const delivery =
+        artifact.type === "story" && artifact.authoritative
+          ? await platformExtensions.storyDelivery(
+              workspaceId,
+              context.access,
+              artifact,
+              context.run,
+            )
+          : undefined;
+      const deliveryReview =
+        delivery && artifact.stableId && context.run.current
+          ? await platformExtensions.deliveryReview(
+              db,
+              workspaceId,
+              context.run.connectionId,
+              artifact.stableId,
+              delivery.status,
+              platformExtensions.deliveryAction(context.access)
+                ? { recovery: { userId: user.id, requestId: request.id } }
+                : {},
+            )
+          : undefined;
+      const priority =
+        delivery &&
+        artifact.stableId &&
+        context.run.current &&
+        hasStoryPriority(artifact)
+          ? (await storyPlacements(db, context.run, [artifact.stableId]))
+              .rows[0]
+          : undefined;
+      const priorityVersion = priority?.version;
+      const deliveryEvents =
+        delivery && artifact.stableId && context.run.current
+          ? await db
+              .select({
+                eventId: auditEvents.id,
+                action: auditEvents.action,
+                metadata: auditEvents.metadata,
+                actorId: auditEvents.actorId,
+                originalScope: originalDeliveryScope(
+                  context.run,
+                  sql`${artifact.stableId}`,
+                  sql`${auditEvents.metadata}`,
+                ),
+                indexedReview: sql<
+                  string | null
+                >`case when ${auditEvents.action}='story.delivery_reviewed' then ${reviewedStoryRevision(context.run.connectionId, sql`${auditEvents.metadata}`)} end`,
+                statusReview: sql<
+                  string | null
+                >`case when ${auditEvents.action}='story.delivery_reviewed' then ${reviewedStoryStatusRevision(context.run.connectionId, sql`${auditEvents.metadata}`)} end`,
+              })
+              .from(auditEvents)
+              .where(
+                and(
+                  eq(auditEvents.workspaceId, workspaceId),
+                  or(
+                    and(
+                      inArray(auditEvents.action, [
+                        "story.delivery",
+                        "story.assignment_ended",
+                        "story.merge_observed",
+                      ]),
+                      eq(auditEvents.targetId, artifact.stableId),
+                      sql`${auditEvents.metadata}->>'connectionId' = ${context.run.connectionId}`,
+                    ),
+                    and(
+                      eq(auditEvents.action, "story.delivery_reviewed"),
+                      eq(auditEvents.targetId, context.run.connectionId),
+                      sql`${auditEvents.metadata}->'delivery'->>'storyId' = ${artifact.stableId}`,
+                      sql`${auditEvents.metadata}->>'mergeRevision' is not null`,
+                    ),
+                  ),
+                ),
+              )
+              .orderBy(asc(auditEvents.id))
+          : undefined;
+      const history =
+        deliveryEvents && orderDeliveryEvents(deliveryEvents).reverse();
+      const merged = new Map(
+        history
+          ?.filter(
+            (row) =>
+              row.action === "story.delivery_reviewed" && row.statusReview,
+          )
+          .map(({ metadata, indexedReview, statusReview, originalScope }) => [
+            statusReview!,
+            { delivery: metadata.delivery, originalScope, indexedReview },
+          ]),
+      );
+      const decision = history?.find(
+        ({ action, metadata }) =>
+          action === "story.delivery" &&
+          (metadata.scopeChanged !== undefined ||
+            metadata.from !== metadata.to),
+      );
+      const lastChange = history?.find(
+        ({ action }) =>
+          action === "story.delivery" || action === "story.assignment_ended",
+      );
+      const reviewedUndoRevision =
+        typeof lastChange?.metadata.revision === "string"
+          ? lastChange.metadata.revision
+          : undefined;
+      const review = reviewedUndoRevision
+        ? merged.get(reviewedUndoRevision)
+        : undefined;
+      const proposal = deliveryProposalSchema.safeParse(review?.delivery).data;
+      const direct =
+        priority &&
+        history?.find(
+          (row) =>
+            row.originalScope &&
+            row.action === "story.delivery" &&
+            acceptedPlacementSchema.safeParse(row.metadata.placement).data
+              ?.acceptedVersion === (priority.failed ?? priority.version),
+        );
+      const originalScope = review?.indexedReview && review.originalScope;
+      const reviewedPlacement =
+        priority && platformExtensions.deliveryAction(context.access)
+          ? placementFeedback(
+              user.id,
+              priority,
+              direct?.actorId
+                ? {
+                    actorId: direct.actorId,
+                    event: deliveryEventSchema.parse(direct.metadata),
+                  }
+                : originalScope &&
+                    review?.indexedReview &&
+                    proposal?.placement?.acceptedVersion ===
+                      (priority.failed ?? priority.version)
+                  ? { ...proposal, decisionRevision: review.indexedReview }
+                  : undefined,
+              lastChange?.metadata,
+            )
+          : undefined;
+      const reviewedUndoUntil =
+        platformExtensions.deliveryAction(context.access) &&
+        originalScope &&
+        reviewedUndoRevision &&
+        (!proposal?.placement || reviewedPlacement?.applied) &&
+        (reviewedUndoRevision === context.run.revision ||
+          (proposal &&
+            (
+              await db.execute<{ ok: boolean }>(
+                sql`select ${unchangedPlacementScope(context.run, sql`${artifact.stableId}`, sql`${reviewedUndoRevision}`)} as ok`,
+              )
+            ).rows[0]?.ok))
+          ? reviewedChangeUntil(
+              user.id,
+              reviewedUndoRevision,
+              proposal,
+              lastChange?.metadata,
+            )
+          : undefined;
+      const ended = new Set<string>();
+      const changes = history
+        ?.filter((row) => row.action !== "story.delivery_reviewed")
+        .reverse()
+        .flatMap(({ metadata, actorId, action }) => {
+          const event = deliveryEventSchema.parse(metadata);
+          if (action === "story.merge_observed") return { event, actorId };
+          updateEndedAssignments(ended, action, event);
+          if (action !== "story.assignment_ended") {
+            event.removed = event.removed.filter(
+              (handle) => !ended.has(handle.toLowerCase()),
+            );
+            if (
+              event.scopeChanged === undefined &&
+              !event.removed.length &&
+              !event.added.length &&
+              event.from === event.to
+            )
+              return [];
+          }
+          const review =
+            typeof metadata.revision === "string"
+              ? merged.get(metadata.revision)?.delivery
+              : undefined;
+          if (!review || event.cause !== "git") return { event, actorId };
+          const { event: proposed, actorId: proposer } =
+            deliveryProposalSchema.parse(review);
+          return matchesReviewedChange(proposed, event)
+            ? {
+                event: {
+                  ...event,
+                  actor: proposed.actor,
+                  cause: proposed.cause,
+                },
+                actorId: proposer,
+              }
+            : { event, actorId };
+        })
+        .reverse();
+      let assignedBy: string | undefined;
+      if (delivery?.assignees.length && changes?.length) {
+        const handle = await personalHandle(db, user.id);
+        if (handle && hasAssignee(delivery.assignees, handle)) {
+          const change = changes.find(
+            ({ event }) =>
+              hasAssignee(event.added, handle) ||
+              hasAssignee(event.removed, handle),
+          );
+          if (
+            change?.event.cause === "assign" &&
+            hasAssignee(change.event.added, handle) &&
+            change.actorId &&
+            change.actorId !== user.id
+          )
+            assignedBy = change.event.actor ?? undefined;
+        }
+      }
+      const cleanup = ended.size
+        ? storyDeliverySchema
+            .safeParse(artifact.properties.delivery)
+            .data?.assignees.filter((handle) => ended.has(handle.toLowerCase()))
+        : undefined;
       return artifactDetailSchema.parse({
+        reviewedPlacement,
+        reviewedUndoUntil,
+        reviewedUndoRevision: reviewedUndoUntil
+          ? reviewedUndoRevision
+          : undefined,
+        reviewedUndoPlacementVersion: reviewedUndoUntil
+          ? proposal?.placement?.acceptedVersion
+          : undefined,
+        priorityVersion,
+        delivery: delivery && {
+          ...delivery,
+          ...(decision?.metadata.scopeChanged === true && {
+            scopeChanged: true,
+          }),
+          assignees: delivery.assignees.filter((handle) => !ended.has(handle)),
+        },
+        deliveryCleanup: cleanup?.length ? cleanup : undefined,
+        assignedBy,
+        deliveryHistory: changes?.map(({ event }) => event),
+        deliveryReview,
         historical: !context.run.current,
         connectionId: context.run.connectionId,
         ...context.metadata,
@@ -11323,6 +12265,7 @@ export async function createApp(options: AppOptions) {
           await tx.execute(
             sql`select pg_advisory_xact_lock(hashtext(${`story-create:${workspaceId}`}))`,
           );
+          await validateOwnerHandles(tx, input.artifact.owners);
           const baseSlug =
             input.artifact.title
               .toLowerCase()
@@ -11884,7 +12827,7 @@ export async function createApp(options: AppOptions) {
       );
       const artifact = {
         ...input.artifact,
-        owners: ownerRefs.restore(
+        owners: await ownerRefs.restore(
           input.artifact.owners,
           (draft ?? reviewDraft)?.artifact.owners ?? original?.owners ?? [],
         ),
@@ -11993,7 +12936,7 @@ export async function createApp(options: AppOptions) {
               base.content,
               {
                 ...input.artifact,
-                owners: ownerRefs.restore(
+                owners: await ownerRefs.restore(
                   input.artifact.owners,
                   reviewed.artifact.owners,
                 ),
@@ -12087,7 +13030,7 @@ export async function createApp(options: AppOptions) {
           baseContent,
           {
             ...input.artifact,
-            owners: ownerRefs.restore(
+            owners: await ownerRefs.restore(
               input.artifact.owners,
               savedBase?.artifact.owners ?? original?.owners ?? [],
             ),
@@ -12848,6 +13791,10 @@ export async function createApp(options: AppOptions) {
             throw new HttpError(404, "not_found", "Repository was not found");
           const publishing = {
             ...change,
+            renderedMarkdown: publicationMarkdown(
+              preview,
+              input.deliveryDecision,
+            ),
             ...clearedPublicationFailure,
             status: "publishing" as const,
             reviewUpdate: input.reviewUpdate ?? null,
@@ -12941,7 +13888,17 @@ export async function createApp(options: AppOptions) {
             targetId: record!.id,
             requestId: request.id,
             outcome: "succeeded",
-            metadata: { path: input.path, baseRevision: input.baseRevision },
+            metadata: {
+              path: input.path,
+              baseRevision: input.baseRevision,
+              ...(input.deliveryDecision && {
+                deliveryDecision: input.deliveryDecision,
+                deliveryDraftId: input.reviewUpdate?.draftId ?? record!.id,
+                deliveryHash: createHash("sha256")
+                  .update(publishing.renderedMarkdown)
+                  .digest("hex"),
+              }),
+            },
           });
           return record!;
         });
@@ -13172,7 +14129,7 @@ export async function createApp(options: AppOptions) {
       const artifact: DraftArtifactInput = input.artifact
         ? {
             ...input.artifact,
-            owners: ownerRefs.restore(
+            owners: await ownerRefs.restore(
               input.artifact.owners,
               previous?.artifact.owners ?? parsed?.owners ?? [],
             ),
@@ -13651,7 +14608,7 @@ export async function createApp(options: AppOptions) {
           );
           const artifact = rebased?.artifact ?? {
             ...submittedArtifact,
-            owners: ownerRefs.restore(
+            owners: await ownerRefs.restore(
               submittedArtifact.owners,
               draft.artifact.owners,
             ),
@@ -14039,6 +14996,10 @@ export async function createApp(options: AppOptions) {
           const [publishing] = await tx
             .update(contextDrafts)
             .set({
+              renderedMarkdown: publicationMarkdown(
+                preview,
+                input.deliveryDecision,
+              ),
               status: "publishing",
               ...clearedPublicationFailure,
               publicationOperationId: operationId,
@@ -14075,6 +15036,13 @@ export async function createApp(options: AppOptions) {
               operationId,
               path: draft.path,
               baseRevision: draft.baseRevision,
+              ...(input.deliveryDecision && {
+                deliveryDecision: input.deliveryDecision,
+                deliveryDraftId: draft.id,
+                deliveryHash: createHash("sha256")
+                  .update(publishing!.renderedMarkdown)
+                  .digest("hex"),
+              }),
             },
           });
           return publishing!;
@@ -14406,7 +15374,7 @@ export async function createApp(options: AppOptions) {
         );
         const artifact = {
           ...input.artifact,
-          owners: ownerRefs.restore(input.artifact.owners, [
+          owners: await ownerRefs.restore(input.artifact.owners, [
             ...new Set([
               ...draft.artifact.owners,
               ...(source.artifacts.find((item) => item.path === draft.path)
@@ -16322,7 +17290,28 @@ export async function createApp(options: AppOptions) {
       );
     });
 
-    app.addHook("onClose", async () => pool.end());
+    let recovering: Promise<void> | undefined;
+    let timer: NodeJS.Timeout;
+    app.addHook("onReady", async () => {
+      timer = setInterval(() => {
+        recovering ??= withRepositoryVerification(
+          {
+            encryptionKey: options.repositoryEncryptionKey,
+            provider: gitForgeProviderFactory,
+          },
+          recoverReviews,
+        )
+          .catch(() => app.log.warn("Could not load pending reviews"))
+          .finally(() => {
+            recovering = undefined;
+          });
+      }, 2000).unref();
+    });
+    app.addHook("onClose", async () => {
+      clearInterval(timer);
+      await recovering;
+      await pool.end();
+    });
     if ("registrationMode" in options) {
       app.addHook("onReady", async () => {
         try {

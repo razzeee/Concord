@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Route } from "@playwright/test";
+import { issueStream } from "./issue-stream";
 
 for (const start of [
   "code file",
@@ -12,6 +13,7 @@ for (const start of [
 ] as const) {
   test(`${start}: choose a repository before starting Workbench`, async ({
     page,
+    browser,
   }) => {
     const workspaceId = "11111111-2222-4333-8444-555555555555";
     const continuedAnalysis = start.startsWith("continued analysis");
@@ -24,7 +26,7 @@ for (const start of [
       path: "context/product/stories/notifications.md",
       title: "Notification preferences",
       type: "story",
-      status: "approved",
+      status: start === "published story" ? "proposed" : "approved",
       owners: ["Engineer"],
       capabilities: ["product"],
       markdown:
@@ -83,9 +85,27 @@ for (const start of [
       number: 2,
     };
     let newerValidation = false;
-    await page.route(
-      (url) => url.pathname.startsWith("/api/"),
-      async (route) => {
+    let creations = 0;
+    let deliveryWrites = 0;
+    const thread = {
+      id: workspaceId,
+      number: 1,
+      title: story.title,
+      status: "active",
+      branch: "preferences",
+      baseBranch: "main",
+      updatedAt: new Date().toISOString(),
+      storyPath: story.path,
+      storyRevision: currentRevision,
+      storyArtifactId: story.id,
+    };
+    const teammate =
+      start === "published story"
+        ? await browser.newPage({ viewport: page.viewportSize() })
+        : undefined;
+    const mockWorkspaceApi =
+      (client: typeof page) =>
+      async (route: Route): Promise<void> => {
         const url = new URL(route.request().url());
         const path = url.pathname;
         const historical =
@@ -98,7 +118,7 @@ for (const start of [
         const responses: Record<string, unknown> = {
           "/api/session": {
             user: {
-              id: workspaceId,
+              id: client === teammate ? apps[0]!.id : workspaceId,
               name: "Engineer",
               email: "engineer@example.test",
             },
@@ -162,7 +182,18 @@ for (const start of [
           [`${base}/artifacts`]: {
             indexStatus: "current",
             indexedRevision: "b".repeat(40),
-            artifacts: start === "new thread" ? [] : [story],
+            artifacts:
+              start === "new thread"
+                ? []
+                : [
+                    {
+                      ...story,
+                      activeThread:
+                        start === "published story" && creations
+                          ? thread.number
+                          : undefined,
+                    },
+                  ],
           },
           [`${base}/artifact`]: {
             artifact: historical
@@ -212,18 +243,65 @@ for (const start of [
             byteCount: 27,
           },
           [`${base}/drafts`]: { drafts: [] },
+          [`${base}/stories/${story.id}/browser-checks`]: {
+            criteria: [],
+            attempts: [],
+          },
+          [`${base}/workbench/threads`]:
+            start === "published story" && creations ? [thread] : [],
         };
+        if (path === `${base}/stories/delivery`) {
+          deliveryWrites++;
+          return route.fulfill({
+            json: { revision: "d".repeat(40), reviewUrl: null },
+          });
+        }
+        if (
+          start === "published story" &&
+          (path === `${base}/workbench/threads/1` ||
+            path === `${base}/workbench/threads/${workspaceId}`)
+        )
+          return route.fulfill({
+            json: {
+              thread,
+              view: {
+                busy: false,
+                items: [],
+                activeTools: [],
+                pendingQuestions: [],
+                queuedInputs: 0,
+              },
+              diff: { changedFiles: [], diff: "" },
+              commands: [],
+              viewers: [],
+              commandGrants: [],
+              canApproveCommands: false,
+            },
+          });
         if (
           path === `${base}/workbench/threads` &&
           route.request().method() === "POST"
-        )
+        ) {
+          creations++;
           return route.fulfill({
             status: 201,
-            json: { id: workspaceId, number: 1 },
+            json:
+              start === "published story"
+                ? {
+                    ...thread,
+                    deliveryError: "Git did not confirm the change.",
+                  }
+                : { id: workspaceId, number: 1 },
           });
+        }
         return route.fulfill({ json: responses[path] ?? [] });
-      },
-    );
+      };
+    for (const client of [page, teammate])
+      if (client)
+        await client.route(
+          (url) => url.pathname.startsWith("/api/"),
+          mockWorkspaceApi(client),
+        );
     if (start === "code file") {
       await page.goto(
         `/atlas/code/blob/src/notify.ts?connectionId=${apps[1]!.id}&sourceGeneration=3&rev=${currentRevision}`,
@@ -364,7 +442,14 @@ for (const start of [
       return;
     }
     if (start === "published story" || start === "historical published story") {
+      await issueStream(page, "/stream");
       const historical = start === "historical published story";
+      if (teammate) {
+        await teammate.goto(`/atlas/artifacts/${story.path}`);
+        await expect(
+          teammate.getByRole("button", { name: "Start coding", exact: true }),
+        ).toBeEnabled();
+      }
       await page.goto(
         `/atlas/artifacts/${story.path}${historical ? `?rev=${historicalRevision}` : ""}`,
       );
@@ -389,12 +474,49 @@ for (const start of [
       await page
         .getByRole("button", { name: "Start coding", exact: true })
         .click();
-      expect((await request).postDataJSON()).toMatchObject({
+      const created = (await request).postDataJSON();
+      expect(created).toMatchObject({
         repositoryId: apps[historical ? 1 : 0]!.id,
         storyArtifactId: story.id,
         storyPath: story.path,
         storyRevision: historical ? historicalRevision : currentRevision,
       });
+      if (teammate) {
+        await expect(page).toHaveURL(/\/workbench\/1$/);
+        const resume = teammate.getByRole("link", { name: "Resume thread" });
+        await expect(resume).toHaveAttribute("href", /workbench\/1$/, {
+          timeout: 15000,
+        });
+        await expect(teammate).toHaveURL(`/atlas/artifacts/${story.path}`);
+        await teammate.close();
+        await expect(
+          page.getByRole("link", { name: "Story at bbbbbbb" }),
+        ).toBeVisible();
+        await expect(
+          page.getByText("Git did not confirm the change.", { exact: true }),
+        ).toBeVisible();
+        const retry = page.waitForRequest((req) =>
+          req.url().endsWith("/stories/delivery"),
+        );
+        await page.getByRole("button", { name: "Retry delivery" }).click();
+        expect((await retry).postDataJSON()).toEqual({
+          path: story.path,
+          baseRevision: currentRevision,
+          action: "start",
+        });
+        await expect(
+          page.getByRole("listitem", { name: "Story delivery updated" }),
+        ).toBeVisible();
+        await page.goto("/atlas/product");
+        await page.getByRole("link", { name: "Resume thread" }).press("Enter");
+        await expect(page).toHaveURL(/\/workbench\/1$/);
+        await expect(
+          page.getByRole("link", { name: "Story at bbbbbbb" }),
+        ).toBeVisible();
+        expect(creations).toBe(1);
+        expect(deliveryWrites).toBe(1);
+        expect(created.codingRequestId).toBeTruthy();
+      } else expect(created.codingRequestId).toBeUndefined();
       return;
     }
     await page.goto(
@@ -455,6 +577,7 @@ for (const start of [
     expect(payload.sourceGeneration).toBe(3);
     if (start !== "new thread")
       expect(payload).toMatchObject({
+        codingRequestId: expect.any(String),
         storyArtifactId: story.id,
         storyPath: story.path,
         storyRevision: "b".repeat(40),

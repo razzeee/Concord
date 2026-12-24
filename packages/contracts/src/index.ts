@@ -4,7 +4,7 @@ export { sharedDisplayNameSchema } from "./shared-identity.js";
 export * from "./remote-catalog.js";
 import { workspaceTokenPrefixPattern } from "./remote-catalog.js";
 export * from "./gaps.js";
-import { adminUserOidcIdentitySchema } from "./admin.js";
+import { adminUserOidcIdentitySchema, handleSchema } from "./admin.js";
 import {
   commandDestinationSchema,
   commandSecretNameSchema,
@@ -1159,6 +1159,11 @@ export const attachmentPathSchema = z
     /^context\/product\/(?:[a-z0-9_-][a-z0-9_.-]*\/)+[a-z0-9_-][a-z0-9_.-]*\.(?:png|jpe?g|webp)$/i,
   );
 export const runnerSnapshotSchema = runnerCheckoutSchema.extend({
+  firstParentCandidates: z
+    .array(runnerCheckoutSchema.shape.revision)
+    .min(1)
+    .max(repositorySnapshotLimits.maxFirstParents)
+    .optional(),
   includeStoryDates: z.boolean().optional(),
   guidanceRepositoryId: idSchema.optional(),
   attachmentPaths: z
@@ -1183,6 +1188,20 @@ const storyDatesSchema = z
   .strict();
 export const repositorySnapshotFileSchema = z
   .object({
+    storyAssignmentHistory: z
+      .array(
+        z.strictObject({
+          revision: runnerCheckoutSchema.shape.revision,
+          added: z.array(z.string()),
+          removed: z.array(z.string()).optional(),
+        }),
+      )
+      .max(repositorySnapshotLimits.maxPriorStoryVersions)
+      .optional(),
+    storyDecisionRevision: runnerCheckoutSchema.shape.revision.optional(),
+    storyStatusRevision: runnerCheckoutSchema.shape.revision.optional(),
+    storyReviewStatusRevision: runnerCheckoutSchema.shape.revision.optional(),
+    storyRevision: runnerCheckoutSchema.shape.revision.optional(),
     storyDates: storyDatesSchema.optional(),
     path: z.string().regex(/^context\/(?:product|design|delivery)\/.+\.md$/),
     content: z.string().max(repositorySnapshotLimits.maxFileBytes),
@@ -1190,6 +1209,10 @@ export const repositorySnapshotFileSchema = z
   .strict();
 export const runnerSnapshotResponseSchema = z
   .object({
+    firstParents: z
+      .array(runnerCheckoutSchema.shape.revision)
+      .max(repositorySnapshotLimits.maxFirstParents)
+      .optional(),
     attachments: z
       .array(snapshotAttachmentSchema)
       .max(attachmentLimits.count)
@@ -1710,7 +1733,7 @@ export const federationStatusSchema = z.object({
   version: idSchema.nullable(),
 });
 export const changeFederationSchema = z.strictObject({
-  handle: z.string().regex(/^[a-z0-9_]{1,30}$/),
+  handle: handleSchema,
   enabled: z.boolean(),
   previous: idSchema.nullable(),
 });
@@ -1987,12 +2010,60 @@ const artifactIndexMetadataSchema = z
     indexStatus: artifactIndexStatusSchema,
   })
   .strict();
+export const storyViewSchema = z.object({ view: z.enum(["list", "board"]) });
+export const storyPrioritySchema = z.object({
+  position: z.number().int().positive(),
+  version: idSchema,
+  failedPlacement: idSchema.optional(),
+  reviewedPlacement: z
+    .object({
+      version: idSchema,
+      revision: runnerCheckoutSchema.shape.revision,
+      applied: z.boolean(),
+      until: z.string().datetime(),
+    })
+    .optional(),
+});
+
+export const storyDeliverySchema = z.object({
+  status: z.enum(["not-started", "in-progress", "in-review", "done"]),
+  assignees: z.array(z.string()).default([]),
+});
+export const reorderStorySchema = z.strictObject({
+  id: z.string().min(1).max(500),
+  status: storyDeliverySchema.shape.status,
+  version: idSchema,
+  side: z.enum(["before", "after", "undo"]),
+  anchor: z.string().min(1).max(500).optional(),
+});
 export const artifactCollectionSchema = z
   .object({
     ...artifactIndexMetadataSchema.shape,
     filters: artifactSearchFiltersSchema,
     artifacts: z.array(
       indexedContextArtifactSchema.extend({
+        priority: storyPrioritySchema.optional(),
+        scopeChanged: z.boolean().optional(),
+        delivery: storyDeliverySchema
+          .extend({
+            uncertain: z.boolean().optional(),
+            pending: z.boolean().optional(),
+            cleanup: z.boolean().optional(),
+          })
+          .optional(),
+        activeThread: z.number().int().positive().optional(),
+        mergedThread: z.number().int().positive().optional(),
+        mergedPr: z.number().int().positive().optional(),
+        implementationUnavailable: z.boolean().optional(),
+        openPr: z
+          .object({
+            number: z.number().int().positive(),
+            url: z.string(),
+            provider: gitForgeProviderSchema.nullable(),
+            connectionId: idSchema.optional(),
+            sourceGeneration: z.number().int().positive().optional(),
+          })
+          .optional(),
         storyDates: storyDatesSchema.optional(),
       }),
     ),
@@ -2011,8 +2082,88 @@ export const indexedArtifactRelationshipSchema = artifactRelationshipSchema
     resolvedTargetArtifactId: idSchema.nullable(),
   })
   .strict();
+export const manualDeliveryActionSchema = z.enum([
+  "assign",
+  "start",
+  "reopen",
+  ...storyDeliverySchema.shape.status.options,
+]);
+const deliveryActionSchema = z.enum([
+  "undo",
+  ...manualDeliveryActionSchema.options,
+]);
+export const deliveryEventSchema = z.object({
+  scopeChanged: z.boolean().optional(),
+  mergeOutcome: z
+    .enum(["open-work", "unverified", "requires-review", "write-failed"])
+    .optional(),
+  cause: z.enum([
+    "git",
+    "coding",
+    "departure",
+    "linked-review",
+    ...deliveryActionSchema.options,
+  ]),
+  actor: z.string().nullable(),
+  at: z.string().datetime(),
+  from: storyDeliverySchema.shape.status,
+  to: storyDeliverySchema.shape.status,
+  added: z.array(z.string()),
+  removed: z.array(z.string()),
+});
+const boardPlacementSchema = z.strictObject({
+  version: idSchema,
+  side: z.enum(["before", "after"]).optional(),
+  anchor: reorderStorySchema.shape.anchor,
+  anchorVersion: idSchema.optional(),
+});
+export const acceptedPlacementSchema = boardPlacementSchema.extend({
+  acceptedVersion: idSchema,
+  restore: boardPlacementSchema.omit({ version: true }).extend({
+    anchorStatus: storyDeliverySchema.shape.status.optional(),
+  }),
+});
+export const deliveryProposalSchema = z.object({
+  scopeRevision: runnerCheckoutSchema.shape.revision.optional(),
+  placement: acceptedPlacementSchema.optional(),
+  storyId: z.string(),
+  actorId: idSchema.optional(),
+  threadId: z.string().optional(),
+  proposal: storyDeliverySchema,
+  event: deliveryEventSchema.omit({ at: true, mergeOutcome: true }),
+});
 export const artifactDetailSchema = artifactIndexMetadataSchema
   .extend({
+    deliveryReview: storyDeliverySchema
+      .extend({
+        state: z.enum([
+          "pending",
+          "closed",
+          "conflict",
+          "unavailable",
+          "merged",
+          "rejected",
+          "changes-requested",
+        ]),
+        url: z.string().url().nullable(),
+      })
+      .optional(),
+    deliveryHistory: z.array(deliveryEventSchema).optional(),
+    reviewedUndoUntil: z.string().datetime().optional(),
+    reviewedPlacement: storyPrioritySchema.shape.reviewedPlacement,
+    reviewedUndoRevision: runnerCheckoutSchema.shape.revision.optional(),
+    reviewedUndoPlacementVersion: idSchema.optional(),
+    priorityVersion: idSchema.optional(),
+    deliveryCleanup: z.array(z.string()).optional(),
+    assignedBy: z.string().optional(),
+    delivery: storyDeliverySchema
+      .extend({
+        uncertain: z.boolean().optional(),
+        canRetry: z.boolean().optional(),
+        needsRedelivery: z.boolean().optional(),
+        scopeChanged: z.boolean().optional(),
+      })
+      .optional(),
     connectionId: idSchema,
     historical: z.boolean().optional(),
     artifact: indexedContextArtifactSchema,
@@ -2129,6 +2280,17 @@ export const bulkStoryEditSchema = z
   })
   .strict();
 export type BulkStoryEdit = z.infer<typeof bulkStoryEditSchema>;
+export const changeStoryDeliverySchema = z
+  .object({
+    placement: boardPlacementSchema.optional(),
+    baseRevision: runnerCheckoutSchema.shape.revision,
+    path: contextDraftPathSchema,
+    action: z.enum([...deliveryActionSchema.options, "reconcile"]),
+    assignIfUnassigned: z.boolean().optional(),
+    assignees: z.array(z.string().min(1)).optional(),
+    confirmOpenWork: z.boolean().optional(),
+  })
+  .strict();
 export const bulkStoryResultSchema = z.object({
   revision: runnerCheckoutSchema.shape.revision,
   reviewUrl: z.string().url().nullable(),
@@ -2353,7 +2515,10 @@ export const reviewSuggestionSchema = proposalSchema.extend({
   current: z.string().nullable(),
 });
 export type ReviewSuggestion = z.infer<typeof reviewSuggestionSchema>;
+const deliveryDecisionSchema = z.enum(["keep-done", "reopen"]).optional();
+export type DeliveryDecision = z.infer<typeof deliveryDecisionSchema>;
 export const submitContextChangeSchema = contextChangeSchema.extend({
+  deliveryDecision: deliveryDecisionSchema,
   suggestionId: idSchema.optional(),
   contentHash: z.string().regex(/^[a-f0-9]{64}$/),
   publicationMode: contextPublicationModeSchema,
@@ -2519,6 +2684,7 @@ export const contextDraftSchema = z
   .strict();
 export const contextDraftPreviewSchema = z
   .object({
+    reopenDiff: z.string().optional(),
     previousArtifact: draftArtifactInputSchema.nullable().optional(),
     contentHash: z.string().regex(/^[0-9a-f]{64}$/),
     markdown: z.string(),
@@ -2531,7 +2697,10 @@ export const contextDraftCollectionSchema = z
   .strict();
 export const storyDraftCollectionSchema = contextDraftCollectionSchema;
 export const publishContextDraftSchema = z
-  .object({ contentHash: z.string().regex(/^[0-9a-f]{64}$/) })
+  .object({
+    contentHash: z.string().regex(/^[0-9a-f]{64}$/),
+    deliveryDecision: deliveryDecisionSchema,
+  })
   .strict();
 export const resolveContextDraftSchema = z
   .object({
@@ -2577,6 +2746,7 @@ export const contextReindexJobSchema = z
     action: z
       .enum([
         "repositories.manage",
+        "engineering.use",
         "product.use",
         "design.use",
         "delivery.use",

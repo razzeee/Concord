@@ -6,6 +6,7 @@ import {
   matchesStoryPullRequest,
 } from "@/lib/story-pull-requests";
 import { toast } from "@/components/ui/toast";
+import { useCodingDelivery } from "@/lib/coding-delivery";
 import type { StoryAiReport } from "@/lib/story-annotations";
 import { cn } from "@/lib/utils";
 import { FindingDecision } from "@/components/finding-decision";
@@ -1505,6 +1506,7 @@ export function DraftAiReviewCard({
 }
 
 export function ImplementStoryCard({
+  trackDelivery,
   workspaceId,
   targetRepositoryId,
   artifactId,
@@ -1514,6 +1516,7 @@ export function ImplementStoryCard({
   activeThreadNumber,
   relatedPrs,
 }: {
+  trackDelivery: boolean;
   workspaceId: string;
   artifactId: string;
   path: string;
@@ -1551,10 +1554,12 @@ export function ImplementStoryCard({
   const storyFilters = useLocation({
     select: (location) => productNavigation(location.search),
   });
+  const delivery = useCodingDelivery(workspaceId);
   const startInteractiveMutation =
     werkli.usePostApiWorkspacesWorkspaceIdWorkbenchThreads({
       mutation: {
         onSuccess: (res) => {
+          if (trackDelivery) delivery.report(res);
           void navigate({
             to: "/$workspaceSlug/workbench/$threadNumber",
             params: { workspaceSlug, threadNumber: String(res.number) },
@@ -1573,6 +1578,7 @@ export function ImplementStoryCard({
       workspaceId,
       data: omitUndefined({
         title: `Implement: ${title}`,
+        ...(trackDelivery && { codingRequestId: delivery.codingRequestId }),
         storyArtifactId: artifactId,
         repositoryId: readiness.application?.id,
         sourceGeneration: readiness.application?.sourceGeneration,

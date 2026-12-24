@@ -2,10 +2,11 @@ import { Link } from "@tanstack/react-router";
 import { ChevronDownIcon, GitCommitHorizontalIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { projectStoryMarkdown } from "@werkli/context/story";
-import type { IndexedContextArtifact } from "@werkli/contracts";
+import type { ArtifactCollection } from "@werkli/contracts";
 import { useGetApiWorkspacesWorkspaceIdArtifacts } from "@/api/generated/werkli";
 import { MarkdownPreview } from "@/components/markdown-editor";
 import { SourcesRequiredEmpty } from "@/components/sources-required-empty";
+import { deliveryLabels } from "@/components/story-board";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Empty,
@@ -17,12 +18,18 @@ import { NativeSelectOption } from "@/components/ui/native-select";
 import { isNotIndexedError } from "@/lib/api-client";
 import { artifactNavigationSearch } from "@/lib/artifact-navigation";
 import { ErrorAlert, ListSkeleton } from "@/lib/page-primitives";
-import { storyGuidance, type StoryWork } from "@/lib/story-guidance";
+import {
+  retiredStory,
+  storyGuidance,
+  type StoryWork,
+} from "@/lib/story-guidance";
 import { storyImplementation } from "@/lib/story-implementation";
 import { useStoryWork } from "@/lib/story-pull-requests";
 import { orderStories, type productSearch, storyTitle } from "@/story-order";
 
+type Story = ArtifactCollection["artifacts"][number];
 type Props = {
+  viewer: string | null | undefined;
   workspaceId: string;
   workspaceSlug: string;
   filters: ReturnType<typeof productSearch>;
@@ -81,7 +88,7 @@ function Branch({ children }: { children: ReactNode }) {
 export function NextStory(props: Props) {
   const query = useGetApiWorkspacesWorkspaceIdArtifacts(
     props.workspaceId,
-    { type: "story", capability: "product" },
+    { type: "story", capability: "product", storyWork: "true" },
     { query: { refetchInterval: 5000 } },
   );
   if (query.isPending)
@@ -121,13 +128,12 @@ export function NextStory(props: Props) {
       aria-label="Story guidance"
       className="@container flex min-w-0 flex-col gap-7 text-sm wrap-anywhere"
     >
-      {(indexStatus !== "current" || sourceStatus !== "current") && (
+      {indexStatus !== "current" || sourceStatus !== "current" ? (
         <p role="alert" className="text-warning">
           These stories may be out of date. Check the context repository in
           Sources before starting work.
         </p>
-      )}
-      {!stories.length ? (
+      ) : !stories.length ? (
         <Empty>
           <EmptyHeader>
             <EmptyTitle>No stories to compare</EmptyTitle>
@@ -180,6 +186,7 @@ export function NextStory(props: Props) {
             <StoryChoices
               key={`${indexedRevision}:${props.filters.goal ?? ""}`}
               workspaceId={props.workspaceId}
+              viewer={props.viewer}
               stories={stories}
               artifacts={artifacts}
               goal={goal}
@@ -195,6 +202,7 @@ export function NextStory(props: Props) {
 }
 
 function StoryChoices({
+  viewer,
   workspaceId,
   artifacts,
   stories,
@@ -202,10 +210,10 @@ function StoryChoices({
   revision,
   workspaceSlug,
   filters,
-}: Pick<Props, "workspaceId" | "workspaceSlug" | "filters"> & {
-  stories: IndexedContextArtifact[];
-  artifacts: IndexedContextArtifact[];
-  goal: IndexedContextArtifact | undefined;
+}: Pick<Props, "workspaceId" | "workspaceSlug" | "filters" | "viewer"> & {
+  stories: Story[];
+  artifacts: Story[];
+  goal: Story | undefined;
   revision: string;
 }) {
   const [selected, setSelected] = useState<string>();
@@ -218,14 +226,14 @@ function StoryChoices({
         .map((link) => link.resolvedTargetArtifactId),
     ),
   );
-  const archived = artifacts.filter(
+  const retired = artifacts.filter(
     (story) =>
       story.type === "story" &&
-      story.status === "archived" &&
+      retiredStory(story.status) &&
       story.authoritative &&
       referenced.has(story.artifactId),
   );
-  const tracked = [...stories, ...archived];
+  const tracked = [...stories, ...retired];
   const { storyThreadQueries, prsByPath } = useStoryWork(
     workspaceId,
     tracked,
@@ -236,7 +244,7 @@ function StoryChoices({
     string,
     NonNullable<ReturnType<typeof storyImplementation>>
   >();
-  const work = new Map<string, StoryWork>();
+  const states = new Map<string, StoryWork>();
   let incomplete = false;
   for (const [index, story] of tracked.entries()) {
     const threads = storyThreadQueries[index]!;
@@ -253,18 +261,23 @@ function StoryChoices({
       revision,
       threads.data ?? [],
       prs.pullRequests,
-      partial,
+      partial || !!story.implementationUnavailable,
     );
     if (result) {
       evidence.set(story.artifactId, result);
-      work.set(story.artifactId, result.state);
-    } else if (story.status === "archived") {
-      work.set(story.artifactId, "verify");
+      states.set(story.artifactId, result.state);
+    } else if (
+      partial ||
+      story.implementationUnavailable ||
+      index >= stories.length
+    ) {
+      states.set(story.artifactId, "verify");
     }
     if (confirmed.includes(story.artifactId) && result?.state !== "active")
-      work.set(story.artifactId, "confirmed");
+      states.set(story.artifactId, "confirmed");
   }
   const {
+    work,
     candidates,
     completed,
     remaining,
@@ -273,7 +286,7 @@ function StoryChoices({
     checks,
     satisfied,
     inProgress,
-  } = storyGuidance(tracked, goal, work);
+  } = storyGuidance(tracked, goal, states, viewer);
   const [first, second] = candidates;
   const choice = candidates.find((item) => item.story.id === selected) ?? first;
   const done = choice && completed.get(choice.story);
@@ -287,16 +300,17 @@ function StoryChoices({
   const tied =
     first &&
     second &&
+    first.story.priority?.position === second.story.priority?.position &&
     first.checks.length === second.checks.length &&
     first.following.length === second.following.length;
-  function destination(story: IndexedContextArtifact) {
+  function destination(story: Story) {
     return {
       to: "/$workspaceSlug/artifacts/$" as const,
       params: { workspaceSlug, _splat: story.path },
       search: artifactNavigationSearch(revision, { ...filters, product: true }),
     };
   }
-  function link(story: IndexedContextArtifact) {
+  function link(story: Story) {
     return (
       <Link
         {...destination(story)}
@@ -306,9 +320,9 @@ function StoryChoices({
       </Link>
     );
   }
-  function workLink(story: IndexedContextArtifact) {
+  function workLink(story: Story) {
     const result = evidence.get(story.artifactId);
-    if (!result) return story.status === "archived" ? "Archived" : null;
+    if (!result) return null;
     const className = "text-primary underline-offset-4 hover:underline";
     if ("thread" in result)
       return (
@@ -329,7 +343,7 @@ function StoryChoices({
       );
     return result.label;
   }
-  function confirm(story: IndexedContextArtifact) {
+  function confirm(story: Story) {
     return (
       <Button
         variant="link"
@@ -340,7 +354,8 @@ function StoryChoices({
       </Button>
     );
   }
-  function workRow(story: IndexedContextArtifact) {
+  function workRow(story: Story) {
+    const state = work.get(story.artifactId);
     return (
       <li
         key={story.path}
@@ -348,9 +363,16 @@ function StoryChoices({
       >
         {link(story)}
         <span className="flex flex-wrap items-center gap-2 text-muted-foreground">
+          {state === "assigned" &&
+            `Assigned to ${story.delivery?.assignees.join(", ")}`}
+          {state === "verify" && "Check delivery status"}
+          {story.delivery &&
+            (state === "active" || state === "done") &&
+            story.delivery.status !== "not-started" &&
+            deliveryLabels[story.delivery.status]}
           {workLink(story)}
-          {work.get(story.artifactId) === "verify" && confirm(story)}
-          {work.get(story.artifactId) === "confirmed" && (
+          {state === "verify" && confirm(story)}
+          {state === "confirmed" && (
             <>
               Counted as delivered
               <Button
@@ -568,8 +590,8 @@ function StoryChoices({
                 </Button>
               )}
               <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-                We favor fewer outside dependencies, then more direct
-                dependents.
+                We show unassigned stories and stories assigned to you. Fewer
+                outside dependencies come first, then shared Priority.
               </p>
             </fieldset>
           )}

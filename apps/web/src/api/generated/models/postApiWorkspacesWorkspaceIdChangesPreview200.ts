@@ -8,6 +8,7 @@ import type { PostApiWorkspacesWorkspaceIdChangesPreview200ErrorsItem } from './
 import type { PostApiWorkspacesWorkspaceIdChangesPreview200PreviousArtifact } from './postApiWorkspacesWorkspaceIdChangesPreview200PreviousArtifact';
 
 export type PostApiWorkspacesWorkspaceIdChangesPreview200 = {
+  reopenDiff?: string;
   previousArtifact?: PostApiWorkspacesWorkspaceIdChangesPreview200PreviousArtifact;
   /** @pattern ^[0-9a-f]{64}$ */
   contentHash: string;

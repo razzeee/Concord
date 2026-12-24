@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { workspaceNavigation } from "./workspace-navigation";
+import { mapExternalIssuesToContextBatch } from "../../apps/worker/src/imports/mapper";
+import { parse } from "yaml";
 
 const WORKSPACE_ID = "11111111-2222-4333-8444-555555555555";
 const BASE = `/api/workspaces/${WORKSPACE_ID}`;
@@ -29,6 +31,45 @@ function createWorkspacePayload(role: "admin" | "product_owner" | "viewer") {
 }
 
 test.describe("Workspace Import", () => {
+  for (const colorScheme of ["light", "dark"] as const) {
+    test(`Sources shows exhausted Story reviews until recovery in ${colorScheme}`, async ({
+      page,
+    }) => {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      const deliveryId = "72c02d7e-91a6-4272-b929-087e25fb9a34";
+      let recovered = false;
+      await page.route("**/api/**", (route) => {
+        const path = new URL(route.request().url()).pathname;
+        if (path === `${BASE}/events`)
+          return route.fulfill({ contentType: "text/event-stream", body: "" });
+        if (path === `${BASE}/git-forge`)
+          return route.fulfill({ status: 404, json: { error: "Not found" } });
+        const responses: Record<string, unknown> = {
+          "/api/session": {
+            user: {
+              id: WORKSPACE_ID,
+              name: "Author",
+              email: "author@example.com",
+            },
+          },
+          "/api/workspaces": [createWorkspacePayload("admin")],
+          [`${BASE}/git-forge/exhausted-reviews`]: recovered
+            ? []
+            : [{ provider: "github", deliveryId }],
+        };
+        return route.fulfill({ json: responses[path] ?? [] });
+      });
+      await page.goto("/acme-product/repositories");
+      await expect(page.getByText(deliveryId, { exact: false })).toBeVisible();
+      await expect(
+        page.getByText(/redeliver the original signed webhook/i),
+      ).toBeVisible();
+      recovered = true;
+      await page.reload();
+      await expect(page.getByText(deliveryId, { exact: false })).toHaveCount(0);
+    });
+  }
+
   test("retries a failed history load before showing an empty history", async ({
     page,
   }) => {
@@ -192,6 +233,39 @@ test.describe("Workspace Import", () => {
   }) => {
     const reviewId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     const directId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const batch = mapExternalIssuesToContextBatch(
+      [
+        {
+          kind: "story",
+          provider: "github",
+          externalId: "#55",
+          keyPrefix: "gh-55",
+          title: "Refund a payment",
+          externalUrl: "https://github.com/acme/direct/issues/55",
+          bodyMarkdown: "Show the original payment.",
+          status: "proposed",
+          externalStatus: "open",
+          labels: [],
+          milestone: null,
+          assignees: [
+            { id: 17, name: "alice" },
+            { id: 18, name: "unknown" },
+          ],
+          reporter: "pm",
+          parentExternalId: null,
+        },
+      ],
+      {
+        storyOwner: "@admin@team.example",
+        importingUser: WORKSPACE_ID,
+        verifiedAccounts: new Map([[17, "@ada@team.example"]]),
+        existingFiles: [],
+        enabledCapabilities: ["core", "product"],
+      },
+    );
+    const file = batch.files[0]!;
+    const [, frontmatter, markdown] = file.content.split("---\n");
+    const properties = parse(frontmatter!);
     const revision = "a".repeat(40);
     const context = {
       id: WORKSPACE_ID,
@@ -225,6 +299,7 @@ test.describe("Workspace Import", () => {
       status: "succeeded",
       stage: "completed",
       sourceConfig: { repository: "acme/direct" },
+      warnings: batch.warnings,
       summary: { publicationMode: "direct", commitSha: revision },
       contextIndexStatus: "pending",
     };
@@ -284,6 +359,39 @@ test.describe("Workspace Import", () => {
           ],
           [`${BASE}/repositories`]: [context],
           [`${BASE}/imports`]: { imports: [review, direct] },
+          [`${BASE}/drafts`]: { drafts: [] },
+          [`${BASE}/stories/drafts`]: { drafts: [] },
+          [`${BASE}/analysis-sessions`]: { sessions: [] },
+          [`${BASE}/pull-requests`]: { pullRequests: [] },
+          [`${BASE}/member-identities`]: [
+            { id: "reader", name: "Ada Jones", handle: "@ada@team.example" },
+            { id: WORKSPACE_ID, name: "Admin", handle: "@admin@team.example" },
+          ],
+          [`${BASE}/artifact`]: {
+            artifact: {
+              ...properties,
+              path: file.path,
+              properties,
+              authoritative: true,
+              markdown,
+              errors: [],
+              links: [],
+            },
+            delivery: properties.delivery,
+            deliveryHistory: [],
+            indexedRevision: revision,
+            sourceRevision: revision,
+            indexStatus: "current",
+            sourceStatus: "current",
+            historical: false,
+            backlinks: [],
+            incomingRelationships: [],
+            outgoingRelationships: [],
+          },
+          [`${BASE}/stories/${file.stableId}/browser-checks`]: {
+            criteria: [],
+            attempts: [],
+          },
           [`${BASE}/imports/code/preflight`]: {
             ready: false,
             state: "not_ready",
@@ -346,6 +454,10 @@ test.describe("Workspace Import", () => {
     await expect(
       reviewReceipt.getByRole("link", { name: "Review Pull Request #7" }),
     ).toHaveAttribute("href", reviewUrl);
+    await directReceipt.getByRole("button", { name: /1 warning/i }).click();
+    await expect(directReceipt).toContainText(
+      "No verified member match for unknown (18)",
+    );
     await expect(directReceipt).toContainText("context indexing failed");
     await directReceipt
       .getByRole("link", { name: "Open the context source" })
@@ -373,6 +485,12 @@ test.describe("Workspace Import", () => {
       "aria-selected",
       "true",
     );
+    await page.goto(`/acme-product/artifacts/${file.path}`);
+    await page.reload();
+    await expect(page.getByText("Ada Jones", { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("combobox", { name: "Delivery status" }),
+    ).toHaveValue("not-started");
   });
 
   test("opens indexed Code and recovers the primary source from a reloaded import receipt", async ({

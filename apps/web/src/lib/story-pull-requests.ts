@@ -109,6 +109,7 @@ export function useStoryPullRequests(
   workspaceId: string,
   stories: {
     path: string;
+    linkedSources?: { connectionId: string; sourceGeneration: number }[];
     threads: Pick<
       WorkbenchThreadSummary,
       | "applicationConnectionId"
@@ -139,6 +140,8 @@ export function useStoryPullRequests(
     groups.set(key, group);
   }
   for (const story of stories) {
+    for (const { connectionId, sourceGeneration } of story.linkedSources ?? [])
+      include(story.path, { connectionId, sourceGeneration });
     for (const thread of story.threads) {
       if (
         thread.applicationConnectionId &&

@@ -134,7 +134,7 @@ export async function registerDiscovery(
                 eq(handles.origin, settings.origin),
               ),
             );
-      if (!row) return null;
+      if (!row?.encrypted) return null;
       const id = ctx.getActorUri(identifier);
       const visible =
         row.enabled && (personal || (await workspaceIsPublic(db, uuid)));

@@ -1,4 +1,7 @@
-import type { WorkbenchThreadSummary } from "@werkli/contracts";
+import type {
+  ArtifactCollection,
+  WorkbenchThreadSummary,
+} from "@werkli/contracts";
 import { matchesStoryPullRequest } from "./story-pull-requests";
 
 type Thread = Pick<
@@ -15,7 +18,7 @@ type Thread = Pick<
 type Request = Parameters<typeof matchesStoryPullRequest>[0];
 
 export function storyImplementation(
-  story: { path: string },
+  story: Pick<ArtifactCollection["artifacts"][number], "path" | "openPr">,
   revision: string,
   threads: Thread[],
   requests: Request[],
@@ -32,7 +35,7 @@ export function storyImplementation(
   const linked = requests.filter((pr) =>
     matchesStoryPullRequest(pr, story, { revision, threadIds }),
   );
-  const open = linked.find((pr) => pr.state === "open");
+  const open = story.openPr ?? linked.find((pr) => pr.state === "open");
   if (open)
     return {
       state: "active",

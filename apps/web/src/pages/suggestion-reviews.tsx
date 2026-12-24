@@ -4,6 +4,7 @@ import { useReviewSuggestions } from "@/lib/use-review-suggestions";
 import type { GetApiWorkspacesWorkspaceIdSuggestions200Item as ReviewSuggestion } from "@/api/generated/models";
 import * as werkli from "@/api/generated/werkli";
 import { Button } from "@/components/ui/button";
+import { useDeliveryDecision } from "@/components/delivery-decision";
 import { Empty, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
@@ -213,6 +214,7 @@ function Review({
   const submit = werkli.usePostApiWorkspacesWorkspaceIdChangesSubmit(options);
   const { pin, change } = item;
   const check = preview.data;
+  const delivery = useDeliveryDecision(check);
   const busy = decide.isPending || submit.isPending || preview.isPending;
   const review = needsReview(item);
   const markdownHint = !markdown.includes(item.text)
@@ -432,7 +434,8 @@ function Review({
               </Button>
               {check ? (
                 <>
-                  <pre className="overflow-auto">{check.diff}</pre>
+                  {delivery.field}
+                  <pre className="overflow-auto">{delivery.diff}</pre>
                   {check.errors.length || !check.diff ? (
                     <p role="alert">
                       This change cannot be published. Check the story and its
@@ -441,13 +444,14 @@ function Review({
                   ) : (
                     <Button
                       className="self-start"
-                      disabled={busy || submit.isSuccess}
+                      disabled={busy || submit.isSuccess || delivery.missing}
                       onClick={() =>
                         submit.mutate({
                           workspaceId,
                           data: {
                             ...change,
                             contentHash: check.contentHash,
+                            ...delivery.data,
                             suggestionId: pin.id,
                             publicationMode: item.publicationMode,
                           },

@@ -86,6 +86,9 @@ export function followUpStoryPath(receipt: MergeReceipt) {
     : null;
 }
 
+export const reviewReadinessSchema = z.enum(["ready", "draft", "unknown"]);
+export type ReviewReadiness = z.infer<typeof reviewReadinessSchema>;
+
 export const deliveryPullRequestsSchema = z.object({
   repositoryKind: connectedRepositoryKindSchema.optional(),
   connectionId: z.string().uuid().optional(),
@@ -99,6 +102,7 @@ export const deliveryPullRequestsSchema = z.object({
       title: z.string(),
       body: z.string(),
       state: z.string(),
+      readiness: reviewReadinessSchema.optional(),
       headRef: z.string(),
       headSha: z.string().nullable(),
       baseRef: z.string(),

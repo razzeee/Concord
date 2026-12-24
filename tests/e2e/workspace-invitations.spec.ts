@@ -62,7 +62,11 @@ test("an invited Product owner reconciles concurrent Story edits until the assig
     (
       await page.request.post("/api/admin/users", {
         headers,
-        data: { ...credentials, name: "Sam" },
+        data: {
+          ...credentials,
+          name: "Sam",
+          handle: `sam_${crypto.randomUUID().slice(0, 8)}`,
+        },
       })
     ).ok(),
   ).toBeTruthy();

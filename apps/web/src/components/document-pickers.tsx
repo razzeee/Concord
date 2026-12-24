@@ -3,7 +3,6 @@ import { useMemo, useState } from "react";
 import {
   artifactRelationshipTypeSchema,
   idSchema,
-  sharedDisplayNameSchema,
   type ArtifactCollection,
   type ArtifactRelationshipType,
 } from "@werkli/contracts";
@@ -42,15 +41,19 @@ export function useWorkspaceMembersDirectory(workspaceId: string) {
       (membersQuery.data ?? []).map((member) => [member.id, member]),
     );
     const me = session.data?.user;
-    if (me && !byId.has(me.id))
-      byId.set(me.id, {
-        id: me.id,
-        name: sharedDisplayNameSchema.parse(me.name),
-      });
     const list = [...byId.values()].sort((a, b) =>
       a.name.localeCompare(b.name),
     );
+    const byHandle = new Map(
+      list
+        .filter((member) => member.handle)
+        .map((member) => [member.handle, member]),
+    );
     const resolveOwner = (owner: string) => {
+      if (/^@[^@\s]+@[^@\s]+$/.test(owner)) {
+        const member = byHandle.get(owner);
+        return { id: member?.id, label: owner, ref: owner, filter: owner };
+      }
       const email = owner.includes("@");
       const ref =
         me && owner.toLowerCase() === me.email.toLowerCase() ? me.id : owner;
@@ -66,10 +69,11 @@ export function useWorkspaceMembersDirectory(workspaceId: string) {
       list,
       resolveOwner,
       ownerLabel: (owner: string) => resolveOwner(owner).label,
-      currentUserId: me?.id ?? "",
+      currentUserHandle: me && byId.get(me.id)?.handle,
+      loadingMembers: membersQuery.isPending,
       currentUserEmail: me?.email ?? "",
     };
-  }, [membersQuery.data, session.data?.user]);
+  }, [membersQuery.data, membersQuery.isPending, session.data?.user]);
 }
 
 export function OwnerChips({
@@ -84,7 +88,7 @@ export function OwnerChips({
   const { resolveOwner } = useWorkspaceMembersDirectory(workspaceId);
   if (!owners.length) return null;
   return (
-    <span className="inline-flex flex-wrap items-center gap-1.5">
+    <span className="inline-flex max-w-full flex-wrap items-center gap-1.5">
       {owners.map((owner) => {
         const { label, filter } = resolveOwner(owner);
         return onSelectOwner && filter ? (
@@ -99,13 +103,14 @@ export function OwnerChips({
             className="inline-flex items-center gap-1 rounded-full border bg-muted/40 px-2 py-0.5 text-2xs font-medium text-foreground transition-colors hover:bg-muted"
           >
             <UserIcon className="size-2.5 text-muted-foreground" />
-            <span>{label}</span>
+            <span className="wrap-anywhere">{label}</span>
           </button>
         ) : (
           <Badge
             key={owner}
             variant="outline"
-            className="gap-1 font-normal text-2xs"
+            wrap
+            className="font-normal text-2xs"
           >
             <UserIcon className="size-2.5 text-muted-foreground" />
             {label}
@@ -130,8 +135,11 @@ export function OwnerPicker({
   const { list, resolveOwner, ownerLabel } =
     useWorkspaceMembersDirectory(workspaceId);
   const [customOwner, setCustomOwner] = useState("");
-  const ownerKey = (owner: string) => resolveOwner(owner).ref.toLowerCase();
+  const ownerKey = (owner: string) => resolveOwner(owner).ref;
   const normalizedSelected = new Set(value.map(ownerKey));
+  const available = list.filter(
+    ({ handle }) => handle && !normalizedSelected.has(handle),
+  );
 
   const toggle = (owner: string) => {
     const key = ownerKey(owner);
@@ -154,13 +162,15 @@ export function OwnerPicker({
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap gap-1.5">
-        {list.map((member) => {
-          const active = normalizedSelected.has(member.id);
+        {list.map(({ id, name, handle }) => {
+          if (!handle) return null;
+          const active = normalizedSelected.has(handle);
           return (
             <button
-              key={member.id}
+              key={id}
               type="button"
-              onClick={() => toggle(member.id)}
+              aria-pressed={active}
+              onClick={() => toggle(handle)}
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors ${
                 active
                   ? "border-primary bg-primary/10 font-medium text-foreground"
@@ -168,28 +178,51 @@ export function OwnerPicker({
               }`}
             >
               <UserIcon className="size-3" />
-              <span>{member.name}</span>
+              <span className="wrap-anywhere">
+                {name} {handle}
+              </span>
             </button>
           );
         })}
-        {value
-          .filter(
-            (owner) => !list.some((member) => member.id === ownerKey(owner)),
-          )
-          .map((owner) => (
-            <Badge key={owner} variant="secondary" className="gap-1">
-              <span>{ownerLabel(owner)}</span>
+      </div>
+      {value.map((owner, index) =>
+        list.some((member) => member.handle === owner) ? null : (
+          <div key={owner} className="flex flex-wrap items-center gap-2">
+            <Badge variant="secondary" wrap>
+              <span className="wrap-anywhere">{ownerLabel(owner)}</span>
               <button
                 type="button"
                 aria-label={`Remove ${ownerLabel(owner)}`}
                 onClick={() => toggle(owner)}
-                className="ml-0.5 rounded hover:text-destructive"
+                className="ms-0.5 rounded hover:text-destructive"
               >
                 <XIcon className="size-3" />
               </button>
             </Badge>
-          ))}
-      </div>
+            {available.length > 0 && (
+              <NativeSelect
+                size="sm"
+                className="max-w-full"
+                aria-label={`Map ${ownerLabel(owner)} to a personal Handle`}
+                value=""
+                onChange={(event) => {
+                  event.stopPropagation();
+                  onChange(value.with(index, event.target.value));
+                }}
+              >
+                <NativeSelectOption value="" disabled>
+                  Map to Handle
+                </NativeSelectOption>
+                {available.map(({ id, handle }) => (
+                  <NativeSelectOption key={id} value={handle!}>
+                    {handle}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+            )}
+          </div>
+        ),
+      )}
       <div className="flex gap-2">
         <Input
           id={id}
