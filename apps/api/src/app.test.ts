@@ -14041,9 +14041,9 @@ integration("walking-skeleton API", () => {
       enabled: false,
       signingKeyEncrypted: "",
     });
-    const read = async () => {
+    const read = async (storyPath = path) => {
       const response = await app.inject({
-        url: `${base}/artifact?path=${path}`,
+        url: `${base}/artifact?path=${storyPath}`,
         headers,
       });
       expect(response.statusCode, response.body).toBe(200);
@@ -18640,6 +18640,123 @@ Merged in 2024. Tracker: completed.
     60000,
   );
 
+  test.each(["owner edit", "assignment"])(
+    "first Board placement survives a later %s before indexing",
+    async (scenario) => {
+      const { index, read, headers, path, base } = await deliveryFixture(
+        "approved",
+        { alpha: "in-progress", beta: "in-progress" },
+      );
+      await index(pinnedRevision, "");
+      const list = async () =>
+        (
+          await app.inject({
+            headers,
+            url: `${base}/artifacts?type=story&storyWork=true`,
+          })
+        )
+          .json()
+          .artifacts.sort(
+            (
+              a: { priority: { position: number } },
+              b: { priority: { position: number } },
+            ) => a.priority.position - b.priority.position,
+          );
+      const [alpha, , story] = await list();
+      publishStory = async (input) => {
+        repositoryFiles = input.files;
+        head = head === pinnedRevision ? "e".repeat(40) : "f".repeat(40);
+        return { revision: head, branch: input.branch, filesWritten: 1 };
+      };
+      const move = await app.inject({
+        headers,
+        method: "POST",
+        url: `${base}/stories/delivery`,
+        payload: {
+          path,
+          baseRevision: pinnedRevision,
+          action: "in-progress",
+          assignIfUnassigned: scenario === "owner edit",
+          placement: {
+            version: story.priority.version,
+            anchor: "alpha",
+            anchorVersion: alpha.priority.version,
+            side: "after",
+          },
+        },
+      });
+      expect(move.statusCode, move.body).toBe(200);
+      const revision = head;
+      if (scenario === "assignment") {
+        const assign = await app.inject({
+          headers,
+          method: "POST",
+          url: `${base}/stories/delivery`,
+          payload: {
+            path,
+            baseRevision: pinnedRevision,
+            action: "assign",
+            assignees: ["@ada@team.example"],
+          },
+        });
+        expect(assign.statusCode, assign.body).toBe(200);
+        await index(head, "", true);
+      } else {
+        expect(repositoryFiles[0]!.content).toContain("@ada@team.example");
+        await index(
+          "c".repeat(40),
+          'delivery: {status: in-progress, assignees: ["@ada@team.example"]}',
+          false,
+          "Paid",
+          "approved",
+          "Design",
+        );
+      }
+      const version = move.json().placementVersion;
+      const moved = await list();
+      expect(moved.map((row: { id: string }) => row.id)).toEqual([
+        "alpha",
+        "internal-0",
+        "beta",
+      ]);
+      expect(moved[1].priority.version).toBe(version);
+      if (scenario === "assignment") {
+        expect((await read()).reviewedPlacement).toBeUndefined();
+        return;
+      }
+      expect(moved[1].priority).toMatchObject({
+        version,
+        reviewedPlacement: { version, revision, applied: true },
+      });
+      expect((await read()).reviewedPlacement).toEqual(
+        moved[1].priority.reviewedPlacement,
+      );
+      const undo = await app.inject({
+        headers,
+        method: "POST",
+        url: `${base}/stories/delivery`,
+        payload: {
+          path,
+          baseRevision: revision,
+          action: "undo",
+          placement: { version },
+        },
+      });
+      expect(undo.statusCode, undo.body).toBe(200);
+      await index(head, "", true);
+      expect((await list()).map((row: { id: string }) => row.id)).toEqual([
+        "alpha",
+        "beta",
+        "internal-0",
+      ]);
+      expect((await read()).delivery).toMatchObject({
+        status: "not-started",
+        assignees: [],
+      });
+    },
+    45000,
+  );
+
   test.each(["assign", "git", "move"])(
     "materializing implicit delivery preserves priority only for assignment: %s",
     async (action) => {
@@ -19347,6 +19464,8 @@ Merged in 2024. Tracker: completed.
     "unplaced",
     "unrelated",
     "changed before",
+    "rename",
+    "rename changed",
     "other source",
     "undo",
     "reset",
@@ -19412,14 +19531,17 @@ Merged in 2024. Tracker: completed.
           : mode === "reset"
             ? "not-started"
             : "done";
+      const renamed = mode.startsWith("rename")
+        ? "context/product/stories/renamed.md"
+        : undefined;
       await stage(
         current,
         `delivery: {status: ${status}}`,
         false,
-        mode === "unrelated" ? "Paid" : "Refunded",
+        mode === "unrelated" || mode === "rename" ? "Paid" : "Refunded",
         "approved",
         "Product",
-        undefined,
+        renamed,
         mode === "unrelated" || mode === "changed before" ? completed : current,
       );
       if (mode === "other source")
@@ -19428,15 +19550,20 @@ Merged in 2024. Tracker: completed.
           .set({ sourceGeneration: 2 })
           .where(eq(repositoryRevisions.revision, current));
       await processRevision(current);
-      const detail = await read();
+      const detail = await read(renamed);
+      if (renamed) expect((await read()).delivery.scopeChanged).toBeUndefined();
       const listed = (
         await app.inject({
           headers,
           url: `${base}/artifacts?type=story&storyWork=true`,
         })
-      ).json().artifacts[0];
+      )
+        .json()
+        .artifacts.find((row: { id: string }) => row.id === "internal-0");
       expect(detail.delivery.status).toBe(status);
-      const changed = ["placed", "unplaced", "undo"].includes(mode);
+      const changed = ["placed", "unplaced", "undo", "rename changed"].includes(
+        mode,
+      );
       expect(detail.delivery.scopeChanged).toBe(changed ? true : undefined);
       expect(listed.scopeChanged).toBe(detail.delivery.scopeChanged);
       if (mode === "placed" || mode === "unplaced") {

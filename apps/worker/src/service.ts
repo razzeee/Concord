@@ -6557,19 +6557,23 @@ async function recordExternalDelivery(
   const materialized: SQL[] = [];
   for (const story of stories) {
     if (story.run !== runId || !story.id) continue;
+    const old = prior.get(story.id);
     const recorded = manual.filter((row) => row.id === story.id);
     const latest = recorded[0]?.metadata;
+    const matchesStory = (metadata: Record<string, unknown>) =>
+      metadata.sourceGeneration === sourceGeneration &&
+      typeof metadata.storyPath === "string" &&
+      (metadata.storyPath === story.path || metadata.storyPath === old?.path);
     const skipped =
-      latest?.sourceGeneration === sourceGeneration &&
-      latest.storyPath === story.path &&
-      latest.revision !== data.revision
+      latest && matchesStory(latest) && latest.revision !== data.revision
         ? latest
         : undefined;
     const published =
       recorded.some((row) => row.metadata.revision === data.revision) ||
-      (!!skipped && skipped.revision === story.storyRevision);
+      (!!skipped &&
+        skipped.storyPath === story.path &&
+        skipped.revision === story.storyRevision);
 
-    const old = prior.get(story.id);
     const before = read(old?.properties.delivery);
     const after = read(story.properties.delivery);
     if (!before || !after) continue;
@@ -6578,16 +6582,13 @@ async function recordExternalDelivery(
       before.status = retained;
       if (story.properties.delivery === undefined) after.status = retained;
     }
+    const effectiveStatus = before.status;
     if (skipped) {
       const event = deliveryEventSchema.parse(skipped);
       before.status = event.to;
       let team = before.assignees;
       for (const { metadata } of recorded.toReversed()) {
-        if (
-          metadata.sourceGeneration !== sourceGeneration ||
-          metadata.storyPath !== story.path
-        )
-          continue;
+        if (!matchesStory(metadata)) continue;
         const change = deliveryEventSchema.parse(metadata);
         team = storyDeliverySchema.parse({
           status: change.to,
@@ -6610,6 +6611,10 @@ async function recordExternalDelivery(
       old.properties.delivery === undefined &&
       story.properties.delivery !== undefined &&
       after.status !== "not-started" &&
+      !recorded.some(
+        ({ metadata }) =>
+          matchesStory(metadata) && metadata.from !== metadata.to,
+      ) &&
       (published
         ? recorded.some(
             ({ metadata }) =>
@@ -6618,7 +6623,7 @@ async function recordExternalDelivery(
               metadata.from === after.status &&
               metadata.to === after.status,
           )
-        : before.status === after.status && after.assignees.length)
+        : effectiveStatus === after.status && after.assignees.length)
     )
       materialized.push(sql`(${story.id},${after.status})`);
     const original = new Set(before.assignees.map((ref) => ref.toLowerCase()));
