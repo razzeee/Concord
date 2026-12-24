@@ -360,6 +360,7 @@ import {
   storyScopeProperties,
   storyFingerprint,
   indexedReviewRevision,
+  indexedMergeRevision,
   sameReviewedHandles,
   acceptedStoryMerge,
   activeImplementationLink,
@@ -1643,7 +1644,13 @@ export function registerPlatformExtensionRoutes(
     connectionId: string,
     storyId: string,
     status: z.infer<typeof storyDeliverySchema>["status"] | undefined,
-    automaticOnly = false,
+    {
+      automaticOnly,
+      recover,
+    }: {
+      automaticOnly?: boolean;
+      recover?: (metadata: Record<string, unknown>) => Promise<void>;
+    } = {},
   ) {
     const [row] = await reader
       .select({ action: auditEvents.action, metadata: auditEvents.metadata })
@@ -1730,7 +1737,7 @@ export function registerPlatformExtensionRoutes(
       if (pull.mergeRevision) {
         const [indexed] = await reader
           .select({
-            revision: indexedReviewRevision(
+            revision: indexedMergeRevision(
               connectionId,
               sql`jsonb_build_object('mergeRevision',${pull.mergeRevision}::text,'sourceGeneration',${sourceGeneration}::integer)`,
             ),
@@ -1745,6 +1752,12 @@ export function registerPlatformExtensionRoutes(
       return { ...proposal, state: "closed" as const };
     if (pull.headSha !== revision || (status && status !== delivery.event.from))
       return { ...proposal, state: "conflict" as const };
+    if (!pullRequest && row.action === "story.delivery_review_failed")
+      await recover?.({
+        ...row.metadata,
+        pullRequest: pull.number,
+        pullRequestUrl: pull.url,
+      });
     const [review] = await reader
       .select({ metadata: auditEvents.metadata })
       .from(auditEvents)
@@ -2141,6 +2154,20 @@ export function registerPlatformExtensionRoutes(
           repo.id,
           delivery.storyId,
           delivery.event.from,
+          {
+            recover: async (metadata) => {
+              await recordAudit(tx, {
+                workspaceId: ctx.workspaceId,
+                actorId: ctx.user.id,
+                action: "story.review_requested",
+                targetType: "repository_connection",
+                targetId: repo.id,
+                requestId,
+                outcome: "succeeded",
+                metadata,
+              });
+            },
+          },
         );
         if (
           existing &&
@@ -9114,7 +9141,7 @@ export function registerPlatformExtensionRoutes(
         run.connectionId,
         storyId,
         before.status,
-        true,
+        { automaticOnly: true },
       );
       if (
         proposal &&
@@ -9223,6 +9250,7 @@ export function registerPlatformExtensionRoutes(
           indexedReview: sql<
             string | null
           >`case when ${auditEvents.action}='story.delivery_reviewed' then ${indexedReviewRevision(run.connectionId, sql`${auditEvents.metadata}`)} end`,
+          included: sql<boolean>`case when ${auditEvents.action}='story.delivery_reviewed' then ${indexedMergeRevision(run.connectionId, sql`${auditEvents.metadata}`)} is not null end`,
           action: auditEvents.action,
           actorId: auditEvents.actorId,
           metadata: auditEvents.metadata,
@@ -9352,6 +9380,7 @@ export function registerPlatformExtensionRoutes(
       action,
       metadata,
       indexedReview,
+      included,
       originalScope,
       actorId,
       legacyEvent,
@@ -9428,7 +9457,7 @@ export function registerPlatformExtensionRoutes(
         action === "story.delivery_reviewed" &&
         pending.get(id) === metadata.operationId &&
         typeof metadata.mergeRevision === "string" &&
-        indexedReview
+        included
       )
         pending.delete(id);
     }

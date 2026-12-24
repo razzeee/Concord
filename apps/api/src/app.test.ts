@@ -14067,6 +14067,8 @@ integration("walking-skeleton API", () => {
     const connectionId = context!.id;
     const snapshots = new Map<string, typeof repositoryFiles>();
     const firstParents: Record<string, string[]> = {};
+    const distantParents: Record<string, string[]> = {};
+    const decisionRevisions: Record<string, string> = {};
     const generations = new Map<string, number>();
     async function stage(
       revision: string,
@@ -14080,6 +14082,7 @@ integration("walking-skeleton API", () => {
       content?: string,
       storyDecisionRevision?: string,
       storyStatusRevision?: string,
+      storyReviewStatusRevision?: string,
     ) {
       head = revision;
       if (!accepted) {
@@ -14139,9 +14142,11 @@ Merged in 2024. Tracker: completed.
         structuredClone([
           ...repositoryFiles.map((file) => ({
             ...file,
-            storyRevision,
-            storyDecisionRevision,
+            storyRevision: storyRevision ?? decisionRevisions[revision],
+            storyDecisionRevision:
+              storyDecisionRevision ?? decisionRevisions[revision],
             storyStatusRevision,
+            storyReviewStatusRevision,
           })),
           ...Object.entries(neighbors).map(([id, column]) => ({
             path: `context/product/stories/${id}.md`,
@@ -14209,8 +14214,8 @@ Merged in 2024. Tracker: completed.
       import {createDatabase} from "@werkli/database";
       import {processContextIndex} from "./src/service.ts";
       const {db,pool}=createDatabase(process.env.TEST_DATABASE_URL);
-      const {job,snapshots,firstParents}=JSON.parse(process.argv[1]);
-      const read=async({revision})=>({revision,files:snapshots[revision],firstParents:firstParents[revision]});
+      const {job,snapshots,firstParents,distantParents}=JSON.parse(process.argv[1]);
+      const read=async({revision,firstParentCandidates})=>firstParentCandidates?({revision,files:[],firstParents:firstParentCandidates.filter(sha=>distantParents[revision]?.includes(sha))}):({revision,files:snapshots[revision],firstParents:firstParents[revision]});
       await processContextIndex(db,job,"external-edit",read,"unused");
       await pool.end();
     `,
@@ -14226,6 +14231,7 @@ Merged in 2024. Tracker: completed.
               [...snapshots].filter(([sha]) => sha !== missing),
             ),
             firstParents,
+            distantParents,
           }),
         ],
         { cwd: new URL("../../worker/", import.meta.url), timeout: 15000 },
@@ -14237,6 +14243,8 @@ Merged in 2024. Tracker: completed.
       stage,
       processRevision,
       firstParents,
+      distantParents,
+      decisionRevisions,
       headers,
       workspaceId,
       path,
@@ -16820,6 +16828,7 @@ Merged in 2024. Tracker: completed.
     reviewPayload: unknown,
     merged: boolean,
     action?: string,
+    distantParents: Record<string, string[]> = {},
   ) {
     const deliveryId = crypto.randomUUID();
     await database.db.insert(gitForgeWebhookDeliveries).values({
@@ -16828,7 +16837,7 @@ Merged in 2024. Tracker: completed.
       event: merged || action ? "pull_request" : "pull_request_rejected",
       checksum: "a".repeat(64),
       rawBody: JSON.stringify({
-        number: 1,
+        number: (reviewPayload as { number?: number }).number ?? 1,
         action: action ?? (merged ? "closed" : "reviewed"),
         repository: { id: 7 },
         review: { type: "reject", content: "Needs changes" },
@@ -16846,13 +16855,14 @@ Merged in 2024. Tracker: completed.
         import {createDatabase} from "@werkli/database";
         import {processForgejoWebhookDelivery} from "./src/service.ts";
         const {db,pool}=createDatabase(process.env.TEST_DATABASE_URL);
-        const job=JSON.parse(process.argv[1]);
+        const {job,distantParents}=JSON.parse(process.argv[1]);
+        const reader=async({revision,firstParentCandidates})=>({revision,files:[],firstParents:firstParentCandidates.filter(sha=>distantParents[revision]?.includes(sha))});
         for(const attempt of ["review", "redelivery"]){
-          await processForgejoWebhookDelivery(db,job,attempt,async()=>{throw new Error()},"unused");
+          await processForgejoWebhookDelivery(db,job,attempt,async()=>{throw new Error()},"unused",reader);
         }
         await pool.end();
       `,
-        JSON.stringify({ connectionId, deliveryId }),
+        JSON.stringify({ job: { connectionId, deliveryId }, distantParents }),
       ],
       { cwd: new URL("../../worker/", import.meta.url), timeout: 15000 },
     );
@@ -20564,6 +20574,7 @@ Merged in 2024. Tracker: completed.
     ["forge_review", "start", "scope skipped"],
     ["forge_review", "done", "scope"],
     ["forge_review", "done", "scope skipped"],
+    ["forge_review", "done", "skipped criteria edit"],
     ["forge_review", "done", "delayed"],
     ["forge_review", "done", "later index"],
     ["forge_review", "done", "later index placed"],
@@ -20574,6 +20585,17 @@ Merged in 2024. Tracker: completed.
     ["forge_review", "start", "premerge skipped"],
     ["forge_review", "start", "premerge unrelated"],
     ["forge_review", "start", "premerge replacement"],
+    ["forge_review", "start", "modified"],
+    ["forge_review", "start", "modified late"],
+    ["forge_review", "start", "modified recovered"],
+    ["forge_review", "start", "restored head"],
+    ["forge_review", "start", "skipped restored status"],
+    ["forge_review", "start", "skipped restored team"],
+    ["forge_review", "start", "skipped restored scope"],
+    ["forge_review", "start", "skipped administrative"],
+    ["forge_review", "start", "skipped 256"],
+    ["forge_review", "start", "skipped 257"],
+    ["forge_review", "start", "skipped 257 late"],
     ["forge_review", "done", "later skipped reordered"],
     ["forge_review", "done", "later skipped historical"],
     ["forge_review", "done", "later skipped historical exact"],
@@ -20615,7 +20637,11 @@ Merged in 2024. Tracker: completed.
       const renamed = timing.startsWith("rename")
         ? "context/product/stories/renamed.md"
         : undefined;
-      const delayed = timing === "delayed" || later || !!renamed;
+      const delayed =
+        timing === "delayed" ||
+        later ||
+        !!renamed ||
+        timing === "skipped 257 late";
       const placed =
         !implicit &&
         timing &&
@@ -20637,6 +20663,8 @@ Merged in 2024. Tracker: completed.
         stage,
         processRevision,
         firstParents,
+        distantParents,
+        decisionRevisions,
         workspaceId,
         headers,
         path,
@@ -20767,8 +20795,27 @@ Merged in 2024. Tracker: completed.
       const mergeSha = skippedMerge ? "f".repeat(40) : acceptedRevision;
       if (skippedMerge && timing !== "premerge unrelated")
         firstParents[acceptedRevision] = [mergeSha, pinnedRevision];
+      if (
+        skippedMerge &&
+        !timing.startsWith("skipped restored") &&
+        timing !== "skipped criteria edit"
+      )
+        decisionRevisions[acceptedRevision] = mergeSha;
+      if (timing.startsWith("skipped 25") || timing === "premerge unrelated") {
+        const recent = Array.from({ length: 256 }, (_, i) =>
+          (i + 1).toString(16).padStart(40, "0"),
+        );
+        if (timing === "skipped 256") recent[255] = mergeSha;
+        if (timing.startsWith("skipped 257"))
+          distantParents[acceptedRevision] = [mergeSha];
+        firstParents[acceptedRevision] = recent;
+      }
       let submissions = 0;
-      let lostLookup = mode === "forge_review";
+      const knownRequest =
+        timing === "modified" ||
+        timing === "modified late" ||
+        timing === "restored head";
+      let lostLookup = mode === "forge_review" && !knownRequest;
       let writes = 0;
       if (!completing)
         repositoryFiles[0]!.content += "\nIndependent Git edit\n";
@@ -20899,7 +20946,7 @@ Merged in 2024. Tracker: completed.
         expect(submissions).toBe(2);
         return;
       }
-      if (mode === "forge_review")
+      if (mode === "forge_review" && !knownRequest)
         expect((await change()).statusCode).toBe(503);
       const response = await change();
       expect(response.statusCode, response.body).toBe(200);
@@ -20970,7 +21017,7 @@ Merged in 2024. Tracker: completed.
         deliveryHistory: [],
       });
       const notify = (merged: boolean, action?: string) =>
-        notifyReview(forge!.id, reviewPayload, merged, action);
+        notifyReview(forge!.id, reviewPayload, merged, action, distantParents);
       if (mode === "direct") {
         await notify(false);
         expect((await read()).deliveryReview.state).toBe("changes-requested");
@@ -20979,7 +21026,34 @@ Merged in 2024. Tracker: completed.
       changedHead = true;
       expect((await read()).deliveryReview.state).toBe("conflict");
       expect((await change()).statusCode).toBe(409);
-      changedHead = false;
+      if (timing.startsWith("modified") || timing === "restored head") {
+        const pending = async () =>
+          (
+            await app.inject({
+              headers,
+              url: `${base}/artifacts?type=story&storyWork=true`,
+            })
+          )
+            .json()
+            .artifacts.find((row: { id: string }) => row.id === "internal-0")
+            .delivery.pending;
+        await notify(false);
+        expect(await pending()).toBe(true);
+        closed = true;
+        expect((await read()).deliveryReview.state).toBe("closed");
+        if (timing === "modified recovered") {
+          const other = { ...(reviewPayload as object), id: 2, number: 2 };
+          await notifyReview(forge!.id, other, false, "closed");
+          expect(await pending()).toBe(true);
+        }
+        await notify(false, "closed");
+        expect(await pending()).toBeFalsy();
+        closed = false;
+        expect((await read()).deliveryReview.state).toBe("conflict");
+        await notify(false, "reopened");
+        expect(await pending()).toBe(true);
+      }
+      changedHead = timing.startsWith("modified");
       closed = true;
       expect((await read()).deliveryReview.state).toBe("closed");
       expect((await other()).delivery.status).toBe(
@@ -21031,7 +21105,64 @@ Merged in 2024. Tracker: completed.
           expect(reordered.statusCode, reordered.body).toBe(200);
         }
         if (premerge) await processRevision(beforeMerge);
-        if (timing !== "late" && !delayed) await notify(true);
+        if (timing !== "late" && timing !== "modified late" && !delayed)
+          await notify(true);
+        if (
+          timing.startsWith("modified") ||
+          timing.startsWith("skipped restored")
+        ) {
+          await stage(
+            acceptedRevision,
+            'delivery: {status: in-progress, assignees: ["@ada@team.example"]}',
+            false,
+            timing.endsWith("scope") ? "Refunded" : "Paid",
+            "approved",
+            "Product",
+            undefined,
+            acceptedRevision,
+            undefined,
+            undefined,
+            timing.endsWith("team") ? mergeSha : undefined,
+          );
+          await processRevision(acceptedRevision);
+          if (timing === "modified late") await notify(true);
+          await notify(true);
+          const detail = await read();
+          expect(detail.deliveryReview).toBeUndefined();
+          const row = (
+            await app.inject({
+              headers,
+              url: `${base}/artifacts?type=story&storyWork=true`,
+            })
+          )
+            .json()
+            .artifacts.find((item: { id: string }) => item.id === "internal-0");
+          expect(row.delivery.pending).toBeFalsy();
+          expect(detail.deliveryHistory).toMatchObject([
+            { cause: "git", actor: null },
+          ]);
+          expect(detail.delivery.scopeChanged).toBeUndefined();
+          expect(row.scopeChanged).toBeFalsy();
+          expect(detail.reviewedUndoUntil).toBeUndefined();
+          expect(detail.reviewedPlacement).toBeUndefined();
+          expect(row.priority.reviewedPlacement).toBeUndefined();
+          expect(row.priority.version).not.toBe(
+            response.json().placementVersion,
+          );
+          const undo = await app.inject({
+            headers,
+            method: "POST",
+            url: `${base}/stories/delivery`,
+            payload: {
+              path,
+              action: "undo",
+              baseRevision: acceptedRevision,
+              placement: { version: response.json().placementVersion },
+            },
+          });
+          expect(undo.statusCode, undo.body).toBe(409);
+          return;
+        }
         if (premerge && !delayed) {
           const pending = async () => {
             expect((await read()).deliveryReview?.state).toBe("merged");
@@ -21133,7 +21264,23 @@ Merged in 2024. Tracker: completed.
           const delivery = added
             ? 'delivery: {status: done, assignees: ["@ada@team.example"]}'
             : "delivery: {status: done}";
-          if (timing.includes("historical")) {
+          if (timing === "skipped criteria edit") {
+            await stage(
+              acceptedRevision,
+              delivery,
+              false,
+              "Refunded",
+              "approved",
+              "Product",
+              undefined,
+              acceptedRevision,
+              undefined,
+              undefined,
+              undefined,
+              mergeSha,
+            );
+            await processRevision(acceptedRevision);
+          } else if (timing.includes("historical")) {
             const historical = (timing.endsWith("exact") ? "f" : "7").repeat(
               40,
             );
@@ -21293,7 +21440,9 @@ Merged in 2024. Tracker: completed.
                   to: "done",
                   [added ? "added" : "removed"]: ["@ada@team.example"],
                 }
-              : { cause: "done", actor: "Administrator", to: "done" },
+              : timing === "skipped criteria edit"
+                ? { cause: "git", actor: null, to: "done" }
+                : { cause: "done", actor: "Administrator", to: "done" },
           ]);
           const list = await app.inject({
             headers,
@@ -21348,7 +21497,9 @@ Merged in 2024. Tracker: completed.
           false,
           "Paid",
           "approved",
-          timing === "legacy owner edit" ? "Design" : "Product",
+          timing === "legacy owner edit" || timing === "skipped administrative"
+            ? "Design"
+            : "Product",
         );
         if (later)
           for (const rev of ["8", "9"])
@@ -21359,6 +21510,18 @@ Merged in 2024. Tracker: completed.
                 : 'delivery: {status: in-progress, assignees: ["@ada@team.example"]}',
             );
         if (timing === "late" || delayed) await notify(true);
+        if (timing.startsWith("skipped 25")) {
+          expect((await read()).deliveryReview).toBeUndefined();
+          const row = (
+            await app.inject({
+              headers,
+              url: `${base}/artifacts?type=story&storyWork=true`,
+            })
+          )
+            .json()
+            .artifacts.find((item: { id: string }) => item.id === "internal-0");
+          expect(row.delivery.pending).toBeFalsy();
+        }
         if (timing === "later skipped assignment") {
           const detail = await read();
           expect(detail.reviewedUndoUntil).toBeUndefined();

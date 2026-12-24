@@ -6,13 +6,22 @@ export function sameReviewedHandles(left: SQL, right: SQL) {
   return sql`${handles(left)}=${handles(right)}`;
 }
 
-export function indexedReviewRevision(
+export function indexedMergeRevision(
   connectionId: string | SQL,
   metadata: SQL,
 ) {
   return sql<
     string | null
   >`indexed_review_revision(${connectionId}, ${metadata})`;
+}
+
+export function indexedReviewRevision(
+  connectionId: string | SQL,
+  metadata: SQL,
+) {
+  return sql<
+    string | null
+  >`reviewed_story_revision(${connectionId}, ${metadata})`;
 }
 
 export function acceptedStoryMerge() {

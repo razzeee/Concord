@@ -21,6 +21,7 @@ import {
   commandSchema,
   commandTerminalStatusSchema,
   runnerResolveResponseSchema,
+  repositorySnapshotLimits,
   idSchema,
   type CommandJob,
 } from "@werkli/contracts";
@@ -183,7 +184,7 @@ import {
   workspaceImports,
   workspaces,
   storyScopeProperties,
-  indexedReviewRevision,
+  indexedMergeRevision,
   storyFingerprint,
   activeStoryObservation,
   storyObservationKey,
@@ -3365,6 +3366,127 @@ async function authorizeReviewWebhook(
   return request;
 }
 
+type ReviewSource = typeof repositoryConnections.$inferSelect;
+type ReviewIndex = Pick<
+  typeof contextIndexRuns.$inferSelect,
+  "id" | "revision"
+> & { firstParents: string[] | null | undefined };
+
+function reviewTransaction(
+  db: Database,
+  reader: RepositorySnapshotReader | undefined,
+  encryptionKey: string,
+) {
+  return async function transaction<T>(
+    work: (
+      tx: Transaction,
+      verify: (
+        repo: ReviewSource,
+        index: ReviewIndex,
+        merge?: string,
+      ) => Promise<void>,
+    ) => Promise<T>,
+  ) {
+    const checked = new Map<string, boolean>();
+    const retry = new Error("review_ancestry_changed");
+    for (let attempt = 0; ; attempt++) {
+      let read: (() => Promise<void>) | undefined;
+      try {
+        return await db.transaction(async (tx) =>
+          work(tx, async (repo, index, merge) => {
+            const { url, ref, sourceGeneration } = repo;
+            const recent = index.firstParents;
+            if (
+              !reader ||
+              !url ||
+              !ref ||
+              !recent ||
+              recent.length < repositorySnapshotLimits.maxFirstParents
+            )
+              return;
+            const candidates = merge
+              ? [merge]
+              : (
+                  await tx.execute<{ sha: string }>(sql`
+          select distinct pending.sha from indexed_context_artifacts s
+          cross join lateral (
+            select a.metadata->>'mergeRevision' as sha,a.metadata from audit_events a
+            where a.workspace_id=${repo.workspaceId} and a.target_id=${repo.id}
+              and a.action='story.delivery_reviewed' and a.metadata#>>'{delivery,storyId}'=s.stable_id
+              and a.metadata->>'sourceGeneration'=${String(sourceGeneration)}
+              and a.metadata->>'mergeRevision' is not null
+            order by a.id desc limit 1
+          ) pending
+          where s.run_id=${index.id} and s.authoritative and s.type='story'
+            and ${indexedMergeRevision(repo.id, sql`pending.metadata`)} is null
+          limit ${repositorySnapshotLimits.maxFiles}`)
+                ).rows.map((row) => row.sha);
+            const missing = candidates.filter(
+              (sha) => sha !== index.revision && !recent.includes(sha),
+            );
+            if (!missing.length) return;
+            const key = (sha: string) =>
+              JSON.stringify([
+                repo.id,
+                sourceGeneration,
+                url,
+                ref,
+                index.revision,
+                sha,
+              ]);
+            const unknown = missing.filter((sha) => !checked.has(key(sha)));
+            if (unknown.length) {
+              read = async () => {
+                const credential = repo.credentialEncrypted
+                  ? decryptRepositoryCredential(
+                      repo.credentialEncrypted,
+                      encryptionKey,
+                    )
+                  : undefined;
+                while (unknown.length) {
+                  const firstParentCandidates = unknown.splice(
+                    0,
+                    repositorySnapshotLimits.maxFirstParents,
+                  );
+                  const result = await reader(
+                    omitUndefined({
+                      url,
+                      revision: index.revision,
+                      credential,
+                      firstParentCandidates,
+                    }),
+                  );
+                  if (
+                    result.revision !== index.revision ||
+                    !result.firstParents ||
+                    result.firstParents.some(
+                      (sha) => !firstParentCandidates.includes(sha),
+                    )
+                  )
+                    throw new Error("revision_mismatch");
+                  for (const sha of firstParentCandidates)
+                    checked.set(key(sha), result.firstParents.includes(sha));
+                }
+              };
+              throw retry;
+            }
+            const found = missing.filter((sha) => checked.get(key(sha)));
+            if (found.length)
+              await tx.execute(sql`insert into context_review_ancestors(run_id,merge_revision)
+          values ${sql.join(
+            found.map((sha) => sql`(${index.id},${sha})`),
+            sql`, `,
+          )} on conflict do nothing`);
+          }),
+        );
+      } catch (error) {
+        if (error !== retry || !read || attempt >= 3) throw error;
+        await read();
+      }
+    }
+  };
+}
+
 async function processForgejoReviewWebhookDelivery(
   db: Database,
   data: GitForgeWebhookJob,
@@ -3373,7 +3495,8 @@ async function processForgejoReviewWebhookDelivery(
   encryptionKey: string,
   reader?: RepositorySnapshotReader,
 ): Promise<void> {
-  const prepared = await db.transaction(async (tx) => {
+  const transaction = reviewTransaction(db, reader, encryptionKey);
+  const prepared = await transaction(async (tx, verify) => {
     const pending = await beginWebhookDelivery(tx, data, jobId);
     if (!pending) return null;
     const { delivery, connection, attempt, finish, webhookAdapter } = pending;
@@ -3437,6 +3560,8 @@ async function processForgejoReviewWebhookDelivery(
     if (
       repository &&
       !review &&
+      repository.ref?.replace(/^refs\/heads\//, "") ===
+        event.pullRequest.base.ref &&
       event.pullRequest.head.ref.startsWith("werkli/stories-")
     ) {
       const { pullRequest } = event;
@@ -3456,24 +3581,59 @@ async function processForgejoReviewWebhookDelivery(
               "story.delivery_review_failed",
             ]),
             sql`${auditEvents.metadata}->>'operationId' = ${operationId}`,
-            sql`${auditEvents.metadata}->>'revision' = ${pullRequest.head.revision}`,
             sql`${auditEvents.metadata}->>'base' = ${pullRequest.base.ref}`,
             sql`${auditEvents.metadata}->>'sourceGeneration' = ${String(repository.sourceGeneration)}`,
-            sql`(${auditEvents.metadata}->>'pullRequest' is null or ${auditEvents.metadata}->>'pullRequest' = ${String(pullRequest.number)})`,
           ),
         )
+        .orderBy(desc(auditEvents.id))
         .limit(1);
-      if (request?.metadata.delivery) {
+      if (
+        request?.metadata.delivery &&
+        !request.metadata.rejected &&
+        (request.metadata.pullRequest == null
+          ? request.metadata.revision === pullRequest.head.revision
+          : request.metadata.pullRequest === pullRequest.number)
+      ) {
+        const modified =
+          request.metadata.revision !== pullRequest.head.revision;
         const proposal = deliveryProposalSchema.parse(
           request.metadata.delivery,
         );
         const mergeRevision = pullRequest.merged
           ? pullRequest.mergeRevision
           : null;
-        if ((proposal.placement || proposal.scopeRevision) && mergeRevision)
-          await tx.execute(
-            sql`select id from repository_connections where id=${repository.id} for update`,
-          );
+        if (mergeRevision) {
+          const [locked] = await tx
+            .select()
+            .from(repositoryConnections)
+            .where(eq(repositoryConnections.id, repository.id))
+            .for("update");
+          if (
+            !locked ||
+            locked.deletedAt ||
+            locked.sourceGeneration !== repository.sourceGeneration ||
+            locked.ref !== repository.ref ||
+            locked.gitForgeConnectionId !== connection.id ||
+            locked.externalRepositoryId !== event.repositoryId
+          )
+            throw new Error("repository_source_changed");
+          const [current] = await tx
+            .select({
+              id: contextIndexRuns.id,
+              revision: contextIndexRuns.revision,
+              firstParents: contextIndexRuns.firstParents,
+            })
+            .from(contextIndexRuns)
+            .where(
+              and(
+                eq(contextIndexRuns.connectionId, locked.id),
+                eq(contextIndexRuns.current, true),
+                sql`exists(select from context_promotions p where p.run_id=${contextIndexRuns.id} and p.source_generation=${locked.sourceGeneration})`,
+              ),
+            )
+            .limit(1);
+          if (current) await verify(locked, current, mergeRevision);
+        }
         await recordAudit(tx, {
           workspaceId: connection.workspaceId,
           actorId: null,
@@ -3489,14 +3649,17 @@ async function processForgejoReviewWebhookDelivery(
             requestedAt: request.createdAt.toISOString(),
             sourceGeneration: repository.sourceGeneration,
             mergeRevision,
-            delivery: request.metadata.delivery,
+            delivery: modified
+              ? { storyId: proposal.storyId }
+              : request.metadata.delivery,
+            ...(modified && { superseded: true }),
           },
         });
-        if (proposal.placement && mergeRevision) {
+        if (!modified && proposal.placement && mergeRevision) {
           await tx.execute(sql`select reconcile_story_placements(connection_id, workspace_id, revision)
             from context_index_runs where connection_id=${repository.id} and current for update`);
         }
-        if (proposal.scopeRevision && mergeRevision)
+        if (!modified && proposal.scopeRevision && mergeRevision)
           await recordReviewedScopeChanges(
             tx,
             repository.id,
@@ -6253,7 +6416,10 @@ async function recordReviewedScopeChanges(
       )}]::text[])
       and d.metadata->>'to' in ('done','in-progress','in-review')
       and (b.markdown<>s.markdown or ${storyScopeProperties(sql`b.properties`)}<>${storyScopeProperties(sql`s.properties`)})
-      and decision.revision=${indexedReviewRevision(connectionId, sql`a.metadata`)}
+      and decision.revision=${indexedMergeRevision(connectionId, sql`a.metadata`)}
+      and (decision.revision=a.metadata->>'mergeRevision' or
+        coalesce(accepted.story_review_status_revision,accepted.story_status_revision,
+          accepted.story_decision_revision,accepted.story_revision)=a.metadata->>'mergeRevision')
     order by s.stable_id,a.id desc`);
   for (const { id, revision, status } of rows)
     await recordAudit(tx, {
@@ -6815,7 +6981,11 @@ export async function processContextIndex(
       .limit(1);
     return Boolean(receipt);
   }
-  const prepare = async (tx: Transaction, failedSnapshot = false) => {
+  const prepare = async (
+    tx: Transaction,
+    verify: (repo: ReviewSource, index: ReviewIndex) => Promise<void>,
+    failedSnapshot = false,
+  ) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${runLock}))`);
     const [latestRun] = await tx
       .select()
@@ -6897,6 +7067,7 @@ export async function processContextIndex(
     }
     if (latestRun?.status === "completed" && !failedSnapshot) {
       if (current && revision && !latestRun.current) {
+        await verify(connection, latestRun);
         const transitions = await recordExternalDelivery(
           tx,
           data,
@@ -6990,7 +7161,8 @@ export async function processContextIndex(
     if (!run) throw new Error("Context index run was not prepared");
     return { run, workspace, connection, revision };
   };
-  let prepared = await db.transaction((tx) => prepare(tx));
+  const transaction = reviewTransaction(db, reader, encryptionKey);
+  let prepared = await transaction(prepare);
   let snapshotFailure: { error: unknown } | undefined;
   while (prepared?.missing) {
     const { connection, workspace, revision, missing } = prepared;
@@ -7027,7 +7199,9 @@ export async function processContextIndex(
     } catch (error) {
       snapshotFailure = { error };
     }
-    prepared = await db.transaction((tx) => prepare(tx, !!snapshotFailure));
+    prepared = await transaction((tx, verify) =>
+      prepare(tx, verify, !!snapshotFailure),
+    );
   }
   if (!prepared) return;
 
@@ -7062,12 +7236,14 @@ export async function processContextIndex(
           storyRevision,
           storyDecisionRevision,
           storyStatusRevision,
+          storyReviewStatusRevision,
         }) => [
           path,
           {
             storyRevision,
             storyDecisionRevision,
             storyStatusRevision,
+            storyReviewStatusRevision,
             ...(storyDates && {
               storyCreatedAt: new Date(storyDates.createdAt),
               storyUpdatedAt: new Date(storyDates.updatedAt),
@@ -7077,7 +7253,7 @@ export async function processContextIndex(
       ),
     );
 
-    await db.transaction(async (tx) => {
+    await transaction(async (tx, verify) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${runLock}))`);
       await authorizeIndex(tx, data, encryptionKey, prepared.revision.url);
       const [run] = await tx
@@ -7209,6 +7385,11 @@ export async function processContextIndex(
           })),
         );
       const completedAt = new Date();
+      if (current)
+        await verify(connection, {
+          ...run,
+          firstParents: snapshot.firstParents,
+        });
       const transitions = current
         ? await recordExternalDelivery(
             tx,
