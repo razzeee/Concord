@@ -447,6 +447,7 @@ export function createForgejoProvider(
     const headRepository = head && isRecord(head.repo) ? head.repo : null;
     const base = isRecord(raw.base) ? raw.base : null;
     const merged = raw.merged === true;
+    const mergedAt = requestTimestamp(raw.merged_at);
     const state = raw.state;
     if (
       (state !== "open" && state !== "closed") ||
@@ -475,7 +476,7 @@ export function createForgejoProvider(
           : `${baseOriginPath}/${fullName}/pulls/${raw.number}`,
       createdAt: requestTimestamp(raw.created_at),
       updatedAt: requestTimestamp(raw.updated_at),
-      ...(typeof raw.merged_at === "string" && { mergedAt: raw.merged_at }),
+      ...(mergedAt && { mergedAt }),
     };
   };
 

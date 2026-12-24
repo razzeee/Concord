@@ -14408,7 +14408,7 @@ Merged in 2024. Tracker: completed.
       expected = 202,
     ) {
       request.state =
-        action === "closed"
+        action === "closed" || action === "closed edit"
           ? request.merged && provider === "gitlab"
             ? "merged"
             : "closed"
@@ -17984,26 +17984,125 @@ Merged in 2024. Tracker: completed.
     expect(writes()).toBe(2);
   }, 60000);
 
-  test("a late first receipt cannot finish a manually reopened Story", async () => {
-    const { read, index, path, headers, base, send, pr, created, writes } =
-      await linkedReviewFixture("github");
-    for (const action of ["done", "reopen"]) {
-      const response = await app.inject({
-        method: "POST",
-        url: `${base}/stories/delivery`,
-        headers,
-        payload: { path, baseRevision: head, action, confirmOpenWork: true },
-      });
-      expect(response.statusCode, response.body).toBe(200);
-      await index(head, "", true);
-    }
-    pr.merged = true;
-    pr.merge_commit_sha = "b".repeat(40);
-    pr.merged_at = new Date(Date.parse(created) + 2000).toISOString();
-    await send("closed", 120);
-    expect((await read()).delivery.status).toBe("in-progress");
+  test("a closed GitLab edit cannot reverse a reset after a delayed close", async () => {
+    const { index, read, send, writes, pr, base, path, headers } =
+      await linkedReviewFixture("gitlab");
+    pr.state = "closed";
+    const reset = await app.inject({
+      method: "POST",
+      headers,
+      url: `${base}/stories/delivery`,
+      payload: { path, baseRevision: head, action: "not-started" },
+    });
+    expect(reset.statusCode, reset.body).toBe(200);
+    await index(head, "", true);
+    await send("closed", 2);
+    await send("closed edit", 130);
+    expect(writes()).toBe(3);
+    expect((await read()).delivery.status).toBe("not-started");
+    await send("reopened", 131);
     expect(writes()).toBe(4);
   }, 60000);
+
+  test.each(["gitlab", "forgejo"] as const)(
+    "legacy %s completion requires a dated merge before and after retry",
+    async (provider) => {
+      const { index, read, send, writes, pr, base, headers, workspaceId } =
+        await linkedReviewFixture(provider);
+      await index("d".repeat(40), "");
+      pr.merged = true;
+      pr.merge_commit_sha = "b".repeat(40);
+      pr.merged_at = "invalid";
+      const id = crypto.randomUUID();
+      const payload = { ...pr };
+      const list = async () =>
+        (
+          await app.inject({
+            headers,
+            url: `${base}/artifacts?type=story&storyWork=true`,
+          })
+        ).json().artifacts[0].delivery;
+      await send("closed", 130, pr, id, 503);
+      expect(writes()).toBe(2);
+      expect((await read()).delivery.status).not.toBe("done");
+      expect((await list()).status).not.toBe("done");
+      await send("closed", 130, pr, id, 503);
+      expect(writes()).toBe(2);
+      await database.db.execute(
+        sql`update audit_events set metadata=metadata || '{"storyOutcome":"unchanged","mergedAt":"invalid"}'::jsonb where workspace_id=${workspaceId} and action='pull_request.merged_in_tandem'`,
+      );
+      pr.merged_at = new Date().toISOString();
+      expect((await read()).delivery.status).not.toBe("done");
+      expect((await list()).status).not.toBe("done");
+      await send("closed", 130, payload, id);
+      expect(writes()).toBe(3);
+      await index(head, "", true);
+      expect((await read()).delivery.status).toBe("done");
+      expect((await list()).status).toBe("done");
+    },
+    60000,
+  );
+
+  test.each([
+    ["github", null, false],
+    ["forgejo", "2099", false],
+    ["gitlab", "2099", false],
+    ["forgejo", "invalid", true],
+    ["gitlab", "invalid", true],
+  ] as const)(
+    "a late %s merge after manual Reopen uses verified time instead of %s",
+    async (provider, malformed, later) => {
+      const {
+        read,
+        index,
+        path,
+        headers,
+        base,
+        send,
+        pr,
+        created,
+        writes,
+        mock,
+      } = await linkedReviewFixture(provider);
+      for (const action of ["done", "reopen"]) {
+        const response = await app.inject({
+          method: "POST",
+          url: `${base}/stories/delivery`,
+          headers,
+          payload: { path, baseRevision: head, action, confirmOpenWork: true },
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        await index(head, "", true);
+      }
+      pr.merged = true;
+      pr.merge_commit_sha = "b".repeat(40);
+      pr.merged_at = new Date(
+        later ? Date.now() + 1000 : Date.parse(created) + 2000,
+      ).toISOString();
+      const id = crypto.randomUUID();
+      if (malformed) {
+        mock.mockResolvedValueOnce(
+          Response.json({
+            ...pr,
+            state: provider === "gitlab" ? "merged" : "closed",
+            merged_at: malformed,
+          }),
+        );
+        await send("closed", 130, pr, id, 503);
+        expect(writes()).toBe(4);
+        expect((await read()).deliveryHistory[0].mergeOutcome).toBe(
+          "write-failed",
+        );
+      }
+      await send("closed", 130, pr, id);
+      if (later) await index(head, "", true);
+      expect((await read()).delivery.status).toBe(
+        later ? "done" : "in-progress",
+      );
+      expect(writes()).toBe(later ? 5 : 4);
+    },
+    60000,
+  );
 
   test.each(["github", "forgejo", "gitlab"] as const)(
     "linked %s review events publish Story delivery once",

@@ -85,6 +85,12 @@ describe("createGitLabProvider", () => {
   );
   it("uses the GitLab UTC event time for a closed edit", () => {
     expect(
+      gitLabWebhookAdapter.implementationEvent("Merge Request Hook", {
+        project: { id: 7 },
+        object_attributes: { ...mr, state: "closed" },
+      }),
+    ).toBeNull();
+    expect(
       gitLabWebhookAdapter.normalizePullRequestEvent({
         project: { id: 7 },
         object_attributes: { ...mr, state: "closed" },

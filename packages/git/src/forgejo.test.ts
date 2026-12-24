@@ -51,6 +51,48 @@ it.each(["forgejo", "gitlab"] as const)(
     ]);
   },
 );
+it.each(["forgejo", "gitlab"] as const)(
+  "keeps %s merge proof separate from malformed merge times",
+  async (type) => {
+    const row = {
+      number: 1,
+      iid: 1,
+      title: "story",
+      state: type === "gitlab" ? "merged" : "closed",
+      merged: true,
+      merge_commit_sha: "b".repeat(40),
+    };
+    const provider = createGitForgeProvider(
+      type,
+      "https://git.example",
+      "token",
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(Response.json({ ...row, merged_at: "2099" }))
+        .mockResolvedValueOnce(
+          Response.json(
+            [
+              "invalid",
+              "2026-02-30T12:00:00Z",
+              "2026-01-02T03:04:05+01:00",
+            ].map((merged_at) => ({ ...row, merged_at })),
+          ),
+        ),
+    );
+    const detail = await provider.getPullRequest("team/app", 1);
+    expect(detail).toMatchObject({
+      merged: true,
+      mergeRevision: row.merge_commit_sha,
+    });
+    expect(detail?.mergedAt).toBeUndefined();
+    const list = await provider.listPullRequests("team/app");
+    expect(list.map((request) => request.mergedAt)).toEqual([
+      undefined,
+      undefined,
+      "2026-01-02T02:04:05.000Z",
+    ]);
+  },
+);
 it.each(["forgejo", "github", "gitlab"] as const)(
   "reads %s branch protection and refuses incomplete responses",
   async (type) => {

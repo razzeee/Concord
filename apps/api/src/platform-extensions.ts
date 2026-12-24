@@ -527,6 +527,7 @@ import {
   GitForgePullRequestRejectedError,
   hasOperationMarker,
   formatOperationMarker,
+  requestTimestamp,
   GitForgePreflightError,
   type GitForgePullRequestDetail,
   type GitForgePullRequestEvent,
@@ -7423,12 +7424,14 @@ export function registerPlatformExtensionRoutes(
     const pathsById = selection?.pathByStoryId;
     const partialMerges = new Set<string>();
     const acceptedMerges = new Set<string>();
+    const undatedMerges = new Set<string>();
     const unverifiedReceipts = new Set<string>();
     if (!urls.length && !selection)
       return {
         stories,
         receipts,
         unverifiedReceipts,
+        undatedMerges,
         partialMerges,
         acceptedMerges,
       };
@@ -7526,12 +7529,16 @@ export function registerPlatformExtensionRoutes(
         else acceptedMerges.delete(metadata.pullRequestUrl);
         if (metadata.partial) partialMerges.add(metadata.pullRequestUrl);
         else partialMerges.delete(metadata.pullRequestUrl);
-        if (receipt.success)
+        if (receipt.success) {
+          if (requestTimestamp(metadata.mergedAt))
+            undatedMerges.delete(metadata.pullRequestUrl);
+          else undatedMerges.add(metadata.pullRequestUrl);
           latestMerges.set(metadata.pullRequestUrl, {
             receipt: receipt.data,
             createdAt,
             id: receiptId,
           });
+        }
       }
       const existing = stories.get(metadata.pullRequestUrl);
       if (existing && typeof metadata.deliveredStoryFingerprint === "string") {
@@ -7580,6 +7587,7 @@ export function registerPlatformExtensionRoutes(
       stories,
       receipts,
       unverifiedReceipts,
+      undatedMerges,
       partialMerges,
       acceptedMerges,
     };
@@ -7802,6 +7810,7 @@ export function registerPlatformExtensionRoutes(
         stories: implementationStories,
         receipts,
         acceptedMerges,
+        undatedMerges,
         unverifiedReceipts,
       } = await loadPullRequestStoriesAndReceipts(
         ctx.workspaceId,
@@ -7941,6 +7950,7 @@ export function registerPlatformExtensionRoutes(
               mergeReceipt: receipts.get(pr.url),
               ...(verifyMerges && {
                 mergeAccepted: acceptedMerges.has(pr.url),
+                undatedMerge: undatedMerges.has(pr.url),
               }),
               unverifiedMergeReceipt:
                 (!receipts.has(pr.url) && unverifiedReceipts.has(pr.url)) ||
@@ -10276,6 +10286,11 @@ export function registerPlatformExtensionRoutes(
           candidate?.pullRequestUrl === pr.url
             ? candidate
             : pr.mergeReceipt;
+        if (pr.undatedMerge && receipt !== candidate) {
+          incomplete = true;
+          uncertain = true;
+          continue;
+        }
         if (
           !receipt?.merged ||
           !pr.mergeSha ||
@@ -11891,6 +11906,7 @@ export function registerPlatformExtensionRoutes(
         receipt.storyOutcome === "requires_review";
       if (
         recorded?.storyOutcome === receipt.storyOutcome &&
+        !(prDetail.mergedAt && previous.undatedMerges.has(prDetail.url)) &&
         partial === openWork
       )
         return recorded;

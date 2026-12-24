@@ -315,6 +315,8 @@ export const gitLabWebhookAdapter: GitForgeWebhookAdapter = {
       !isRecord(payload.object_attributes)
     )
       return null;
+    const attrs = payload.object_attributes;
+    if (attrs.state === "closed" && attrs.action !== "close") return null;
     return this.normalizePullRequestEvent(payload);
   },
   normalizePullRequestEvent(payload): GitForgePullRequestEvent {
@@ -484,6 +486,7 @@ function parseMergeRequestDetail(value: unknown): GitForgePullRequestDetail {
   }
   const headRepositoryId = readPositiveInt(value.source_project_id);
   const reason = mergeBlockReason(value.detailed_merge_status);
+  const mergedAt = requestTimestamp(value.merged_at);
   return {
     number: fields.number,
     ...(reason ? { mergeBlockReason: reason } : {}),
@@ -506,7 +509,7 @@ function parseMergeRequestDetail(value: unknown): GitForgePullRequestDetail {
     url: fields.url,
     createdAt: fields.createdAt,
     updatedAt: fields.updatedAt,
-    ...(typeof value.merged_at === "string" && { mergedAt: value.merged_at }),
+    ...(mergedAt && { mergedAt }),
   };
 }
 
