@@ -5167,6 +5167,13 @@ function StoryDelivery({
           <span>
             Proposed Assignees: {review.assignees.join(", ") || "Unassigned"}
           </span>
+          {review.state === "unavailable" && (
+            <span>
+              {review.url
+                ? "Check the review on the Git host. If it merged, refresh after the merge commit appears on the target branch."
+                : "Check the Git connection and restore the original review description on the Git host, then refresh."}
+            </span>
+          )}
           {(review.state === "conflict" ||
             review.state === "changes-requested") && (
             <span>
