@@ -17695,6 +17695,11 @@ Merged in 2024. Tracker: completed.
         }
         if (gitHistory) {
           await gitHistory.indexHead();
+          const events = (await read()).deliveryHistory.filter(
+            (event: { cause: string; mergeOutcome?: string }) =>
+              !event.mergeOutcome &&
+              (event.cause === "git" || event.cause === "linked-review"),
+          );
           if (
             scenario === "Git addition beyond old boundary" ||
             scenario === "Git addition outside history"
@@ -17706,7 +17711,7 @@ Merged in 2024. Tracker: completed.
             );
           }
           if (scenario === "Git addition outside history") {
-            expect((await read()).deliveryHistory[0]).toMatchObject({
+            expect(events[0]).toMatchObject({
               cause: "git",
               added: [ada],
               to: "in-review",
@@ -17715,10 +17720,6 @@ Merged in 2024. Tracker: completed.
             expect(submissions).toBe(1);
             return;
           }
-          const events = (await read()).deliveryHistory.filter(
-            (event: { cause: string }) =>
-              event.cause === "git" || event.cause === "linked-review",
-          );
           expect.soft(events.slice(0, both ? 3 : 2)).toMatchObject([
             ...(both
               ? [
@@ -24535,7 +24536,7 @@ Merged in 2024. Tracker: completed.
           : replaceTeam
             ? ["@sam@team.example"]
             : [];
-      if (replaceTeam) {
+      if (replaceTeam || timing.startsWith("skipped assignment")) {
         await signIn("other@example.com");
         const [peer] = await database.db
           .select()
