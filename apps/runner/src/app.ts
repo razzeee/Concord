@@ -821,6 +821,7 @@ async function readStoryDates(
         const previous = blobs.get(version.object);
         if (previous === undefined || previous.includes("\0")) break;
         let added: string[] = [];
+        let removed: string[] | undefined;
         try {
           if (version.renamed) {
             if (previous !== content) break;
@@ -828,6 +829,7 @@ async function readStoryDates(
             const change = storyHistoryChange(previous, content);
             if (!change) break;
             added = change.added;
+            removed = change.removed;
             if (change.kind === "status") statusChanged = true;
             if (change.kind === "assignment") assignment = true;
             if (change.kind === "scope") scopeChanged = true;
@@ -835,7 +837,11 @@ async function readStoryDates(
         } catch {
           break;
         }
-        storyAssignmentHistory.push({ revision: version.revision, added });
+        storyAssignmentHistory.push({
+          revision: version.revision,
+          added,
+          ...(removed?.length && { removed }),
+        });
         content = previous;
         if (statusChanged) continue;
         if (scopeChanged) storyReviewStatusRevision = version.revision;

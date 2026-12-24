@@ -1193,6 +1193,7 @@ export const repositorySnapshotFileSchema = z
         z.strictObject({
           revision: runnerCheckoutSchema.shape.revision,
           added: z.array(z.string()),
+          removed: z.array(z.string()).optional(),
         }),
       )
       .max(repositorySnapshotLimits.maxPriorStoryVersions)

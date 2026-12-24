@@ -375,19 +375,35 @@ describe("repository runner", () => {
       if (revision === reinstated)
         expect(file.storyAssignmentHistory?.slice(0, 2)).toEqual([
           { revision: absent, added: ["@sam@team.example"] },
-          { revision: restored, added: [] },
+          { revision: restored, added: [], removed: ["@ada@team.example"] },
         ]);
       if (revision === restored)
         expect(file.storyAssignmentHistory.slice(0, 2)).toEqual([
-          { revision: changed, added: ["@ada@team.example"] },
-          { revision: admin, added: ["@lee@team.example"] },
+          {
+            revision: changed,
+            added: ["@ada@team.example"],
+            removed: ["@lee@team.example"],
+          },
+          {
+            revision: admin,
+            added: ["@lee@team.example"],
+            removed: ["@ada@team.example"],
+          },
         ]);
       if (revision === admin)
         expect(file.storyAssignmentHistory).toEqual([
           { revision: restoredTeam, added: [] },
-          { revision: moved, added: ["@ada@team.example"] },
+          {
+            revision: moved,
+            added: ["@ada@team.example"],
+            removed: ["@sam@team.example"],
+          },
           { revision: team, added: [] },
-          { revision: original, added: ["@sam@team.example"] },
+          {
+            revision: original,
+            added: ["@sam@team.example"],
+            removed: ["@ada@team.example"],
+          },
         ]);
       expect(file.storyDecisionRevision ?? file.storyRevision).toBe(assignment);
       expect(
@@ -476,7 +492,11 @@ describe("repository runner", () => {
         expect(file.storyStatusRevision).toBe(original);
         expect(file.storyAssignmentHistory.slice(0, 2)).toEqual([
           { revision: restored, added: [] },
-          { revision: removed, added: ["@Sam@team.example"] },
+          {
+            revision: removed,
+            added: ["@Sam@team.example"],
+            removed: ["@Ada@team.example"],
+          },
         ]);
       }
       if (

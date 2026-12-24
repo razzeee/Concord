@@ -179,6 +179,9 @@ export function storyHistoryChange(previous: string, current: string) {
       const previousHandles = new Set(
         oldTeam.assignees.map((handle) => handle.toLowerCase()),
       );
+      const currentHandles = new Set(
+        newTeam.assignees.map((handle) => handle.toLowerCase()),
+      );
       return {
         kind:
           oldTeam.status !== newTeam.status
@@ -188,6 +191,9 @@ export function storyHistoryChange(previous: string, current: string) {
               : "assignment",
         added: newTeam.assignees.filter(
           (handle) => !previousHandles.has(handle.toLowerCase()),
+        ),
+        removed: oldTeam.assignees.filter(
+          (handle) => !currentHandles.has(handle.toLowerCase()),
         ),
       };
     }
