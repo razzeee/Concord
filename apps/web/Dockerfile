@@ -1,7 +1,7 @@
 ARG NODE_IMAGE=node:26-bookworm-slim
 ARG NGINX_IMAGE=nginx:1.30-alpine
 ARG PNPM_VERSION=10.33.2
-FROM docker.io/oven/bun:1.4.5 AS acp-compiler
+FROM docker.io/oven/bun:1.5.0 AS acp-compiler
 FROM ${NODE_IMAGE} AS build
 ARG PNPM_VERSION=10.33.2
 WORKDIR /app
