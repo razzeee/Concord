@@ -162,12 +162,12 @@ export function storyHistoryChange(previous: string, current: string) {
   if (
     !isDeepStrictEqual(before.properties.delivery, after.properties.delivery)
   ) {
-    const oldTeam = storyDeliverySchema.safeParse(
-      before.properties.delivery,
-    ).data;
-    const newTeam = storyDeliverySchema.safeParse(
-      after.properties.delivery,
-    ).data;
+    const team = (value: unknown) =>
+      value === undefined
+        ? { status: undefined, assignees: [] }
+        : storyDeliverySchema.safeParse(value).data;
+    const oldTeam = team(before.properties.delivery);
+    const newTeam = team(after.properties.delivery);
     if (oldTeam && newTeam && !isDeepStrictEqual(oldTeam, newTeam)) {
       const previousHandles = new Set(
         oldTeam.assignees.map((handle) => handle.toLowerCase()),

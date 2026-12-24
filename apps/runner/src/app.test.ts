@@ -326,6 +326,21 @@ describe("repository runner", () => {
     const changed = await commit();
     await writeFile(join(directory, renamed), story);
     const restored = await commit();
+    await writeFile(
+      join(directory, renamed),
+      story.replace(/^delivery:.*\n/m, ""),
+    );
+    const absent = await commit();
+    const sam = story.replace("@ada", "@sam");
+    await writeFile(join(directory, renamed), sam);
+    const reinstated = await commit();
+    await writeFile(
+      join(directory, renamed),
+      story.replace(/^delivery:.*$/m, "delivery: null"),
+    );
+    await commit();
+    await writeFile(join(directory, renamed), sam);
+    const invalid = await commit();
     app = await createRunnerApp({
       token,
       checkoutRoot: await mkdtemp(join(testRoot, "werkli-runner-")),
@@ -339,6 +354,8 @@ describe("repository runner", () => {
       [admin, restoredTeam, original],
       [changed, changed, changed],
       [restored, restored, restored],
+      [invalid, invalid, invalid],
+      [reinstated, reinstated, reinstated],
     ]) {
       const response = await app.inject({
         method: "POST",
@@ -353,6 +370,13 @@ describe("repository runner", () => {
             item.path === path || item.path === renamed,
         );
       expect(file.storyRevision).toBe(revision);
+      if (revision === invalid)
+        expect(file.storyAssignmentHistory).toBeUndefined();
+      if (revision === reinstated)
+        expect(file.storyAssignmentHistory?.slice(0, 2)).toEqual([
+          { revision: absent, added: ["@sam@team.example"] },
+          { revision: restored, added: [] },
+        ]);
       if (revision === restored)
         expect(file.storyAssignmentHistory.slice(0, 2)).toEqual([
           { revision: changed, added: ["@ada@team.example"] },

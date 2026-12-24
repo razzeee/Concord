@@ -117,7 +117,7 @@ import {
 } from "@werkli/git";
 import { createApp } from "./app.js";
 import { sameHandles } from "./delivery-review.js";
-import { updateStoryMarkdown } from "@werkli/context";
+import { storyHistoryChange, updateStoryMarkdown } from "@werkli/context";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
@@ -19981,9 +19981,10 @@ Merged in 2024. Tracker: completed.
     { restored: "sam", remove: true, scope: true },
     { restored: "ada", add: true, scope: true },
     { restored: "sam", add: true, status: true, scope: true },
+    { restored: "sam", omitted: true },
   ])(
     "a Git restoration only reassigns verified Handles after Sam rejoins: %j",
-    async ({ restored, add, remove, scope, status }) => {
+    async ({ restored, add, remove, scope, status, omitted }) => {
       const { stage, processRevision, workspaceId, headers, path, base, read } =
         await deliveryFixture();
       const ada = "@ada@team.example",
@@ -20037,6 +20038,11 @@ Merged in 2024. Tracker: completed.
       const handle = restored === "ada" ? ada : sam;
       const extra = "@lee@team.example";
       const team = [...(remove ? [] : [ada]), sam, ...(add ? [extra] : [])];
+      const story = (delivery: string) =>
+        `---\nid: internal-0\ntype: story\n${delivery}\n---\nPaid\n`;
+      const restoredHandles = omitted
+        ? (storyHistoryChange(story(""), story(content))?.added ?? [])
+        : [handle, ...(add ? [extra] : [])];
       await stage(
         current,
         `delivery: {status: ${status ? "in-progress" : "in-review"}, assignees: ${JSON.stringify(team)}}`,
@@ -20048,12 +20054,12 @@ Merged in 2024. Tracker: completed.
         current,
         undefined,
         undefined,
-        status || scope ? undefined : pinnedRevision,
+        status || scope || omitted ? undefined : pinnedRevision,
         scope && !status ? pinnedRevision : undefined,
         [
           {
             revision: "b".repeat(40),
-            added: [handle, ...(add ? [extra] : [])],
+            added: restoredHandles,
           },
           { revision: pinnedRevision, added: [] },
         ],
@@ -20068,7 +20074,7 @@ Merged in 2024. Tracker: completed.
       );
       expect(detail.deliveryHistory[0]).toMatchObject({
         cause: "git",
-        added: [handle, ...(add ? [extra] : [])],
+        added: omitted ? [ada, sam] : [handle, ...(add ? [extra] : [])],
         removed: remove ? [ada] : [],
       });
       expect(
