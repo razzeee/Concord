@@ -24697,12 +24697,8 @@ Merged in 2024. Tracker: completed.
       const revision = "d".repeat(40);
       let proposal: { head: string; body: string } | undefined;
       let reviewPayload: unknown;
-      vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
-        if (offline) return new Response(null, { status: 401 });
-        const endpoint = new URL(url).pathname;
-        if (endpoint.endsWith("/branches/main"))
-          return Response.json({ name: "main", protected: protectedBranch });
-        const pull = proposal && {
+      const currentPull = () =>
+        proposal && {
           id: 1,
           number: 1,
           title: "Delivery",
@@ -24720,6 +24716,12 @@ Merged in 2024. Tracker: completed.
             premerge ? closedAt - (closed ? 0 : 1000) : Date.now(),
           ).toISOString(),
         };
+      vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+        if (offline) return new Response(null, { status: 401 });
+        const endpoint = new URL(url).pathname;
+        if (endpoint.endsWith("/branches/main"))
+          return Response.json({ name: "main", protected: protectedBranch });
+        const pull = currentPull();
         if (endpoint.endsWith("/pulls/1")) {
           reviewPayload = pull;
           return Response.json(pull);
@@ -25140,7 +25142,8 @@ Merged in 2024. Tracker: completed.
         if (premerge)
           await stage(beforeMerge, "delivery: {status: not-started}");
         merged = true;
-        expect((await read()).deliveryReview.state).toBe("merged");
+        if (delayed) reviewPayload = currentPull();
+        else expect((await read()).deliveryReview.state).toBe("merged");
         if (placed)
           expect((await positions()).map((row) => row.priority)).toEqual(
             initial.map((row) => row.priority),
@@ -25723,13 +25726,17 @@ Merged in 2024. Tracker: completed.
             : "Product",
         );
         if (later)
-          for (const rev of ["8", "9"])
+          for (const rev of ["8", "9"]) {
+            const revision = rev.repeat(40);
+            if (!timing.endsWith("assignment"))
+              decisionRevisions[revision] = mergeSha;
             await index(
-              rev.repeat(40),
+              revision,
               timing.endsWith("assignment")
                 ? 'delivery: {status: in-progress, assignees: ["@ada@team.example","@sam@team.example"]}'
                 : 'delivery: {status: in-progress, assignees: ["@ada@team.example"]}',
             );
+          }
         if (timing === "late" || delayed) await notify(true);
         if (timing.startsWith("skipped 25")) {
           expect((await read()).deliveryReview).toBeUndefined();
