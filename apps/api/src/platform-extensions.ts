@@ -9322,11 +9322,7 @@ export function registerPlatformExtensionRoutes(
               Date.parse(event.snapshot.createdAt),
             )
           : event.linkedAt.getTime();
-    else if (
-      recheck &&
-      "sourceTimestamp" in event &&
-      (action === "opened" || action === "reopened")
-    )
+    else if (recheck && "sourceTimestamp" in event)
       decisionTime = Date.parse(event.sourceTimestamp);
     const transition = reviewTransition({
       at: decisionTime,

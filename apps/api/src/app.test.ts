@@ -17984,6 +17984,63 @@ Merged in 2024. Tracker: completed.
     expect(writes()).toBe(2);
   }, 60000);
 
+  test.each(["old close", "new close", "old readiness"])(
+    "Retry compares a manual reset with the signed event: %s",
+    async (mode) => {
+      const {
+        index,
+        read,
+        send,
+        writes,
+        pr,
+        base,
+        path,
+        headers,
+        mock,
+        created,
+        ready,
+      } = await linkedReviewFixture("gitlab");
+      const readiness = mode === "old readiness";
+      pr.state = readiness ? "opened" : "closed";
+      const reset = await app.inject({
+        method: "POST",
+        headers,
+        url: `${base}/stories/delivery`,
+        payload: { path, baseRevision: head, action: "not-started" },
+      });
+      expect(reset.statusCode, reset.body).toBe(200);
+      await index(head, "", true);
+      pr.draft = readiness;
+      const live = {
+        ...pr,
+        updated_at: new Date(Date.parse(created) + 140000).toISOString(),
+      };
+      mock.mockImplementation(async (input) =>
+        Response.json(String(input).endsWith("/3") ? live : [live]),
+      );
+      if (!readiness) await send("closed edit", 140);
+      const newer = mode === "new close";
+      await send(readiness ? ready : "closed", newer ? 130 : 2);
+      expect((await read()).delivery.canRetry).toBe(true);
+      for (let i = 0; i < 2; i++) {
+        const retry = await app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/retry-review`,
+          payload: { path },
+        });
+        expect(retry.statusCode, retry.body).toBe(204);
+        expect(writes()).toBe(newer ? 4 : 3);
+        if (newer && i === 0) await index(head, "", true);
+        expect((await read()).delivery).toEqual({
+          status: newer ? "in-progress" : "not-started",
+          assignees: [],
+        });
+      }
+    },
+    60000,
+  );
+
   test("a closed GitLab edit cannot reverse a reset after a delayed close", async () => {
     const { index, read, send, writes, pr, base, path, headers } =
       await linkedReviewFixture("gitlab");
