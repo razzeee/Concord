@@ -222,6 +222,7 @@ export type RepositorySnapshotReader = (input: {
   credential?: RepositoryCredential;
 }) => Promise<{
   revision: string;
+  firstParents?: string[] | undefined;
   files: RepositorySnapshotFile[];
   attachments?: SnapshotAttachment[] | undefined;
 }>;

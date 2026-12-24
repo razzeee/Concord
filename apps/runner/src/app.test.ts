@@ -233,7 +233,7 @@ describe("repository runner", () => {
   });
 
   test("story dates follow the pinned Git history, not the latest repository commit", async () => {
-    const { directory } = await fixtureRepository();
+    const { directory, revision: base } = await fixtureRepository();
     const path = "context/product/stories";
     await mkdir(join(directory, path), { recursive: true });
     const commit = async (date: string) => {
@@ -270,6 +270,7 @@ describe("repository runner", () => {
       headers: { authorization: `Bearer ${token}` },
       payload: { url: directory, revision, includeStoryDates: true },
     });
+    expect(response.json().firstParents).toEqual([first, base]);
     expect(response.json().files).toEqual(
       expect.arrayContaining([
         {
@@ -286,6 +287,67 @@ describe("repository runner", () => {
         },
       ]),
     );
+  });
+
+  test("Story decision history separates status and team changes across a rename", async () => {
+    const { directory } = await fixtureRepository();
+    const cwd = { cwd: directory };
+    const path = "context/product/stories/item.md";
+    const renamed = "context/product/stories/moved.md";
+    await mkdir(join(directory, "context/product/stories"), {
+      recursive: true,
+    });
+    const commit = async () => {
+      await exec("git", ["add", "."], cwd);
+      await exec("git", ["commit", "-m", "Change Story"], cwd);
+      return (await exec("git", ["rev-parse", "HEAD"], cwd)).stdout.trim();
+    };
+    const story = `---\nid: item\ntype: story\nowners: [Product]\ndelivery: {status: done, assignees: ["@ada@team.example"]}\n---\nPaid\n`;
+    await writeFile(join(directory, path), story);
+    const original = await commit();
+    await writeFile(join(directory, path), story.replace("@ada", "@sam"));
+    const team = await commit();
+    await exec("git", ["mv", path, renamed], cwd);
+    const moved = await commit();
+    await writeFile(
+      join(directory, renamed),
+      story.replace("done", "in-progress"),
+    );
+    const changed = await commit();
+    await writeFile(join(directory, renamed), story);
+    const restored = await commit();
+    app = await createRunnerApp({
+      token,
+      checkoutRoot: await mkdtemp(join(testRoot, "werkli-runner-")),
+      allowLocalRepositories: true,
+      logger: false,
+    });
+    for (const [revision, assignment, status] of [
+      [team, team, original],
+      [moved, team, original],
+      [changed, changed, changed],
+      [restored, restored, restored],
+    ]) {
+      const response = await app.inject({
+        method: "POST",
+        url: "/repositories/snapshot",
+        headers: { authorization: `Bearer ${token}` },
+        payload: { url: directory, revision, includeStoryDates: true },
+      });
+      const file = response
+        .json()
+        .files.find(
+          (item: { path: string }) =>
+            item.path === path || item.path === renamed,
+        );
+      expect(file.storyRevision).toBe(revision);
+      expect(file.storyDecisionRevision ?? file.storyRevision).toBe(assignment);
+      expect(
+        file.storyStatusRevision ??
+          file.storyDecisionRevision ??
+          file.storyRevision,
+      ).toBe(status);
+    }
   });
 
   test("Story decision history crosses only administrative edits", async () => {
@@ -316,7 +378,7 @@ describe("repository runner", () => {
     await commit("Design", "Sam", "x".repeat(513 * 1024));
     const afterLargeFile = await commit("Design", "Sam");
     const owners = [];
-    for (let i = 0; i < 9; i++) owners.push(await commit(`Team${i}`, "Sam"));
+    for (let i = 0; i < 33; i++) owners.push(await commit(`Team${i}`, "Sam"));
     app = await createRunnerApp({
       token,
       checkoutRoot: await mkdtemp(join(testRoot, "werkli-runner-")),
@@ -332,7 +394,9 @@ describe("repository runner", () => {
       [restoredCriteria, restoredCriteria],
       [afterLargeFile, afterLargeFile],
       [owners[7], afterLargeFile],
-      [owners[8], owners[0]],
+      [owners[8], afterLargeFile],
+      [owners[31], afterLargeFile],
+      [owners[32], owners[0]],
     ]) {
       const response = await app.inject({
         method: "POST",
@@ -367,7 +431,10 @@ describe("repository runner", () => {
         Array.from({ length: 100 }, (_, i) =>
           commit(1700000001 + i, versions[i % 2]!),
         ).join("") +
-        commit(1700000101, `deleteall\nM 100644 :1 ${path}\n`),
+        commit(1700000101, `deleteall\nM 100644 :1 ${path}\n`) +
+        Array.from({ length: 156 }, (_, i) => commit(1700000102 + i, "")).join(
+          "",
+        ),
     );
     await history;
     const revision = (
@@ -385,6 +452,12 @@ describe("repository runner", () => {
       headers: { authorization: `Bearer ${token}` },
       payload: { url: directory, revision, includeStoryDates: true },
     });
+    expect(response.json().firstParents).toHaveLength(256);
+    expect(response.json().firstParents.at(-1)).toBe(
+      (
+        await exec("git", ["rev-parse", "history~256"], { cwd: directory })
+      ).stdout.trim(),
+    );
     expect(response.json().files).toEqual([
       {
         path,

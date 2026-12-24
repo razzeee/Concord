@@ -146,18 +146,40 @@ export function storyScopeChanged(
   );
 }
 
-export function administrativeStoryEdit(previous: string, current: string) {
+export function storyHistoryChange(previous: string, current: string) {
   const errors: ArtifactValidationError[] = [];
   const before = frontMatter(previous, errors);
   const after = frontMatter(current, errors);
-  return (
-    !errors.length &&
-    before.properties.type === "story" &&
-    !storyScopeChanged(before, after) &&
-    isDeepStrictEqual(before.properties.delivery, after.properties.delivery) &&
-    (!isDeepStrictEqual(before.properties.owners, after.properties.owners) ||
-      before.properties.status !== after.properties.status)
-  );
+  if (
+    errors.length ||
+    before.properties.type !== "story" ||
+    storyScopeChanged(before, after)
+  )
+    return;
+  if (
+    !isDeepStrictEqual(before.properties.delivery, after.properties.delivery)
+  ) {
+    const oldTeam = storyDeliverySchema.safeParse(
+      before.properties.delivery,
+    ).data;
+    const newTeam = storyDeliverySchema.safeParse(
+      after.properties.delivery,
+    ).data;
+    if (
+      oldTeam &&
+      newTeam &&
+      oldTeam.status === newTeam.status &&
+      !isDeepStrictEqual(oldTeam.assignees, newTeam.assignees)
+    )
+      return "assignment";
+    return;
+  }
+  if (
+    !isDeepStrictEqual(before.properties.owners, after.properties.owners) ||
+    before.properties.status !== after.properties.status
+  )
+    return "administrative";
+  return;
 }
 
 export function hasAssignee(team: readonly string[], handle: string) {

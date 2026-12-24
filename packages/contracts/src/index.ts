@@ -1184,6 +1184,7 @@ const storyDatesSchema = z
 export const repositorySnapshotFileSchema = z
   .object({
     storyDecisionRevision: runnerCheckoutSchema.shape.revision.optional(),
+    storyStatusRevision: runnerCheckoutSchema.shape.revision.optional(),
     storyRevision: runnerCheckoutSchema.shape.revision.optional(),
     storyDates: storyDatesSchema.optional(),
     path: z.string().regex(/^context\/(?:product|design|delivery)\/.+\.md$/),
@@ -1192,6 +1193,10 @@ export const repositorySnapshotFileSchema = z
   .strict();
 export const runnerSnapshotResponseSchema = z
   .object({
+    firstParents: z
+      .array(runnerCheckoutSchema.shape.revision)
+      .max(repositorySnapshotLimits.maxFirstParents)
+      .optional(),
     attachments: z
       .array(snapshotAttachmentSchema)
       .max(attachmentLimits.count)

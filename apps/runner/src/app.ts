@@ -1,6 +1,6 @@
 import { reportException } from "@werkli/reporting/node";
 import { isDraftReviewBranch } from "@werkli/git";
-import { administrativeStoryEdit } from "@werkli/context";
+import { storyHistoryChange } from "@werkli/context";
 import { registerPreview } from "./preview.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
@@ -647,8 +647,8 @@ async function ensureRevision(
   }
 }
 
-type StoryVersion = { revision: string; object: string };
-const maxPriorStoryVersions = 8;
+type StoryVersion = { revision: string; object: string; renamed: boolean };
+const maxPriorStoryVersions = 32;
 
 async function readStoryHistory(
   mirror: string,
@@ -715,12 +715,12 @@ async function readStoryDates(
       mirror,
       "log",
       "--first-parent",
-      "--no-renames",
+      "--find-renames=100%",
       "--format=%ct:%H",
       "--raw",
       "--no-abbrev",
       "-z",
-      "--diff-filter=AMT",
+      "--diff-filter=AMTR",
       revision,
       "--",
       "context/product/stories/",
@@ -737,7 +737,10 @@ async function readStoryDates(
     { updatedAt: string; storyRevision: string }
   >();
   const versions = new Map<string, StoryVersion[]>();
+  const tracked = new Map([...paths].map((path) => [path, path]));
   const typeChanges = new Set<string>();
+  const renamed = new Set<string>();
+  let oldPath: string | undefined;
   let timestamp = "";
   let storyRevision = "";
   let status = "";
@@ -756,24 +759,39 @@ async function readStoryDates(
           } else status = value;
           continue;
         }
-        if (paths.has(field) && !dates.has(field)) {
-          const [, , , object, change] = status.split(" ");
-          if (!updated.has(field)) {
-            updated.set(field, { updatedAt: timestamp, storyRevision });
-            versions.set(field, []);
-          } else if (
-            !typeChanges.has(field) &&
-            object &&
-            versions.get(field)!.length < maxPriorStoryVersions
-          )
-            versions.get(field)!.push({ revision: storyRevision, object });
-          if (change === "T") typeChanges.add(field);
-          if (change === "A")
-            dates.set(field, {
-              createdAt: timestamp,
-              ...updated.get(field)!,
-            });
+        const [, , , object, change] = status.split(" ");
+        if (change === "R100" && !oldPath) {
+          oldPath = field;
+          continue;
         }
+        const path = tracked.get(field);
+        if (path) {
+          if (!updated.has(path)) {
+            updated.set(path, { updatedAt: timestamp, storyRevision });
+            versions.set(path, []);
+          } else if (
+            !typeChanges.has(path) &&
+            object &&
+            versions.get(path)!.length < maxPriorStoryVersions
+          )
+            versions.get(path)!.push({
+              revision: storyRevision,
+              object,
+              renamed: renamed.delete(path),
+            });
+          if ((change === "A" || oldPath) && !dates.has(path))
+            dates.set(path, {
+              createdAt: timestamp,
+              ...updated.get(path)!,
+            });
+          if (change === "A" || oldPath) tracked.delete(field);
+          if (oldPath) {
+            tracked.set(oldPath, path);
+            renamed.add(path);
+          }
+          if (change === "T") typeChanges.add(path);
+        }
+        oldPath = undefined;
         status = "";
       }
     }
@@ -787,20 +805,29 @@ async function readStoryDates(
   );
   return {
     dates,
-    decisionRevision(path: string, content: string) {
-      let revision: string | undefined;
+    decisions(path: string, content: string) {
+      let storyDecisionRevision: string | undefined;
+      let storyStatusRevision: string | undefined;
+      let assignment = false;
       for (const version of versions.get(path) ?? []) {
         const previous = blobs.get(version.object);
         if (previous === undefined || previous.includes("\0")) break;
         try {
-          if (!administrativeStoryEdit(previous, content)) break;
+          if (version.renamed) {
+            if (previous !== content) break;
+          } else {
+            const change = storyHistoryChange(previous, content);
+            if (!change) break;
+            if (change === "assignment") assignment = true;
+          }
         } catch {
           break;
         }
-        revision = version.revision;
+        if (assignment) storyStatusRevision = version.revision;
+        else storyDecisionRevision = version.revision;
         content = previous;
       }
-      return revision;
+      return { storyDecisionRevision, storyStatusRevision };
     },
   };
 }
@@ -924,11 +951,27 @@ async function readContextSnapshot(
           updatedAt: storyDates.updatedAt,
         },
         storyRevision: storyDates.storyRevision,
-        storyDecisionRevision: dates?.decisionRevision(entry.path, content),
+        ...dates?.decisions(entry.path, content),
       }),
     });
   }
-  return { revision, files };
+  const firstParents =
+    includeStoryDates && !guidanceRepositoryId
+      ? (
+          await git([
+            "--git-dir",
+            mirror,
+            "rev-list",
+            "--first-parent",
+            `--max-count=${repositorySnapshotLimits.maxFirstParents + 1}`,
+            revision,
+          ])
+        ).stdout
+          .trim()
+          .split("\n")
+          .slice(1)
+      : undefined;
+  return { revision, files, firstParents };
 }
 
 const languageByExtension: Record<string, string> = {
