@@ -102,6 +102,7 @@ export interface GitForgePullRequest {
   state: "open" | "closed";
   head: { ref: string; revision: string };
   base: { ref: string; revision: string };
+  fastForwardCandidate?: string;
   merged: boolean;
   mergeRevision: string | null;
 }
@@ -111,6 +112,7 @@ export function reviewReadiness(draft: unknown): ReviewReadiness {
 }
 
 export interface GitForgePullRequestDetail {
+  fastForwardCandidate?: string;
   mergedAt?: string;
   readiness?: ReviewReadiness;
   number: number;

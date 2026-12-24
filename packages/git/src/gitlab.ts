@@ -131,6 +131,17 @@ function extractMergeRequestFields(value: Record<string, unknown>) {
   };
 }
 
+function fastForwardCandidate(
+  merged: boolean,
+  mergeRevision: string | null,
+  head: unknown,
+) {
+  const sha = readValidSha(head);
+  return merged && !mergeRevision && sha && !ZERO_SHA.test(sha)
+    ? { fastForwardCandidate: sha }
+    : {};
+}
+
 function parseWebhookMergeRequest(payload: Record<string, unknown>): {
   repositoryId: number;
   action: string;
@@ -198,6 +209,7 @@ function parseWebhookMergeRequest(payload: Record<string, unknown>): {
       base: { ref: targetBranch, revision: baseRevision },
       merged,
       mergeRevision: merged ? mergeRevision : null,
+      ...fastForwardCandidate(merged, mergeRevision, headRevision),
     },
   };
 }
@@ -490,6 +502,11 @@ function parseMergeRequestDetail(value: unknown): GitForgePullRequestDetail {
     headRef: fields.headRef,
     ...(headRepositoryId ? { headRepositoryId } : {}),
     headSha: fields.headSha,
+    ...fastForwardCandidate(
+      fields.merged,
+      fields.mergeRevision,
+      fields.headSha,
+    ),
     baseRef: fields.baseRef,
     baseSha: fields.baseSha,
     url: fields.url,

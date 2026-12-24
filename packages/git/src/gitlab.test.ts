@@ -609,7 +609,11 @@ describe("gitLabWebhookAdapter", () => {
       }),
     ).toMatchObject({
       action: "closed",
-      pullRequest: { merged: true, mergeRevision: null },
+      pullRequest: {
+        merged: true,
+        mergeRevision: null,
+        fastForwardCandidate: "c".repeat(40),
+      },
     });
     expect(
       gitLabWebhookAdapter.normalizePullRequestEvent(squashMergedPayload),
