@@ -166,8 +166,13 @@ export function storyHistoryChange(previous: string, current: string) {
   const oldTeam = team(before.properties.delivery);
   const newTeam = team(after.properties.delivery);
   if (!oldTeam || !newTeam) return;
+  const withDefaults = (value: unknown) =>
+    value && typeof value === "object" ? { assignees: [], ...value } : value;
   if (
-    !isDeepStrictEqual(before.properties.delivery, after.properties.delivery)
+    !isDeepStrictEqual(
+      withDefaults(before.properties.delivery),
+      withDefaults(after.properties.delivery),
+    )
   ) {
     if (!isDeepStrictEqual(oldTeam, newTeam)) {
       const previousHandles = new Set(

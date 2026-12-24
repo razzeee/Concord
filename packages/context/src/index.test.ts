@@ -18,6 +18,26 @@ test("Story history crosses equivalent YAML only with valid delivery evidence", 
   const story = (fields: string) =>
     `---\nid: checkout\ntype: story\ndelivery: {${fields}}\n---\nPaid\n`;
   const before = story("status: done, milestone: winter");
+  const empty = story("status: done, assignees: [], milestone: winter");
+  for (const [from, to] of [
+    [before, empty],
+    [empty, before],
+  ] as const) {
+    expect(storyHistoryChange(from, to)).toEqual({
+      kind: "administrative",
+      added: [],
+    });
+    expect(storyHistoryChange(from, to.replace("Paid", "Refunded"))).toEqual({
+      kind: "scope",
+      added: [],
+    });
+    expect(
+      storyHistoryChange(from, to.replace("winter", "summer")),
+    ).toBeUndefined();
+  }
+  expect(
+    storyHistoryChange(before, empty.replace("[]", "null")),
+  ).toBeUndefined();
   expect(
     storyHistoryChange(before, story('milestone: winter, status: "done"')),
   ).toEqual({ kind: "administrative", added: [] });

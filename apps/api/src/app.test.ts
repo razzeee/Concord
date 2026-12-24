@@ -21349,11 +21349,14 @@ Merged in 2024. Tracker: completed.
   }
 
   async function storyHistory(
-    fixture: Awaited<ReturnType<typeof deliveryFixture>>,
+    fixture: Pick<
+      Awaited<ReturnType<typeof deliveryFixture>>,
+      "path" | "stage" | "processRevision"
+    >,
     delivery: string,
   ) {
     const { path, stage, processRevision } = fixture;
-    const initial = `---\nid: internal-0\ntype: story\ntitle: Checkout\nstatus: approved\nowners: [Product]\ncapabilities: [product]\n${delivery}\n---\n## Description\nCheckout\n\n## Acceptance criteria\n- Paid\n`;
+    const initial = `---\nid: internal-0\ntype: story\ntitle: Checkout\nstatus: approved\nowners: [Product]\ncapabilities: [product]\n${delivery}\n---\n## Description\nCheckout\n\n## Acceptance criteria\n- Paid\n\n## Delivery\nMerged in 2024. Tracker: completed.\n`;
     const { root, git } = await storyRepository(path, initial);
     const checkoutRoot = await mkdtemp(join(tmpdir(), "checkouts-"));
     onTestFinished(() => rm(checkoutRoot, { recursive: true, force: true }));
@@ -21409,6 +21412,87 @@ Merged in 2024. Tracker: completed.
     }
     return { initial, commit, indexHead };
   }
+
+  test.each(["add", "remove", "assignment only"])(
+    "a delayed signed opening respects a Git reset with an Assignee edit: %s",
+    async (mode) => {
+      const fixture = await linkedReviewFixture("github", "unobserved");
+      fixture.pr.draft = true;
+      const { send, read, boardDelivery, writes } = fixture;
+      const ada = "@ada@team.example";
+      const remove = mode === "remove";
+      const delivery = (assigned: boolean) =>
+        `delivery: {status: not-started, assignees: ${JSON.stringify(assigned ? [ada] : [])}}`;
+      const { initial, commit, indexHead } = await storyHistory(
+        fixture,
+        delivery(remove),
+      );
+      await indexHead();
+      const reset = mode !== "assignment only";
+      if (reset) await commit(initial.replace("not-started", "in-progress"));
+      await commit(initial.replace(delivery(remove), delivery(!remove)));
+      await indexHead();
+      const event = (await read()).deliveryHistory[0];
+      expect(event).toMatchObject({
+        cause: "git",
+        added: remove ? [] : [ada],
+        removed: remove ? [ada] : [],
+      });
+      await send("opened", 0);
+      expect(writes()).toBe(reset ? 0 : 1);
+      if (!reset) return;
+      expect(event.scopeChanged).toBe(false);
+      const expected = {
+        status: "not-started",
+        assignees: remove ? [] : [ada],
+      };
+      expect((await read()).delivery).toMatchObject(expected);
+      expect(await boardDelivery()).toMatchObject(expected);
+      await send("opened", 0);
+      expect(writes()).toBe(0);
+    },
+    60000,
+  );
+
+  test.each(["add", "remove", "new scope", "invalid"])(
+    "Done scope after a Git restoration with an Assignee edit: %s",
+    async (mode) => {
+      const fixture = await deliveryFixture();
+      const ada = "@ada@team.example";
+      const remove = mode === "remove";
+      const team = JSON.stringify(remove ? [ada] : []);
+      const { initial, commit, indexHead } = await storyHistory(
+        fixture,
+        `delivery: {status: done, assignees: ${team}}`,
+      );
+      await indexHead();
+      const edited = initial.replace("Paid", "Refunded");
+      await commit(edited);
+      await indexHead();
+      expect((await fixture.read()).delivery.scopeChanged).toBe(true);
+      await commit(
+        edited.replace("done", mode === "invalid" ? "unknown" : "in-progress"),
+      );
+      const assignees = remove ? [] : [ada];
+      const restored = edited.replace(team, JSON.stringify(assignees));
+      await commit(
+        mode === "new scope"
+          ? restored.replace("Refunded", "Cancelled")
+          : restored,
+      );
+      await indexHead();
+      const detail = await fixture.read();
+      const warning = mode === "new scope" || mode === "invalid";
+      expect(detail.delivery).toMatchObject({ status: "done", assignees });
+      expect(!!detail.delivery.scopeChanged).toBe(warning);
+      const board = await app.inject({
+        headers: fixture.headers,
+        url: `${fixture.base}/artifacts?type=story&storyWork=true`,
+      });
+      expect(!!board.json().artifacts[0].scopeChanged).toBe(warning);
+    },
+    60000,
+  );
 
   test.each(["format", "invalid", "restored", "restored then formatted"])(
     "Done scope after Git history: %s",
@@ -21788,6 +21872,156 @@ Merged in 2024. Tracker: completed.
     ).toEqual({ status: "done", assignees: ["@ada@team.example"] });
   }, 30000);
 
+  async function addSam({
+    workspaceId,
+    headers,
+    base,
+    read,
+  }: Awaited<ReturnType<typeof deliveryFixture>>) {
+    const cookie = await signIn("other@example.com");
+    const [account] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.email, "other@example.com"));
+    const userId = account!.id;
+    const join = (role: "viewer" | "engineer" = "viewer") =>
+      database.db
+        .insert(workspaceMemberships)
+        .values({ workspaceId, userId, roles: [role] });
+    await join();
+    await database.db.insert(federationHandles).values({
+      handle: "sam",
+      userId,
+      personalActorId: crypto.randomUUID(),
+      origin: "https://team.example",
+      enabled: false,
+      signingKeyEncrypted: "",
+    });
+    return async (role: "viewer" | "engineer" = "viewer") => {
+      publishStory = async () => {
+        throw new Error("Offline");
+      };
+      expect(
+        (
+          await app.inject({
+            method: "DELETE",
+            headers,
+            url: `${base}/members/${userId}`,
+          })
+        ).statusCode,
+      ).toBe(204);
+      await join(role);
+      expect((await read()).deliveryCleanup).toEqual(["@sam@team.example"]);
+      return { origin, cookie };
+    };
+  }
+
+  test.each(["in-progress", "reopen", "active"])(
+    "Board moves use effective Assignees after Sam rejoins: %s",
+    async (mode) => {
+      const fixture = await deliveryFixture();
+      const { headers, base, path, index, read } = fixture;
+      const rejoin = await addSam(fixture);
+      const ada = "@ada@team.example";
+      const sam = "@sam@team.example";
+      const active = mode === "active";
+      const status = mode === "reopen" ? "done" : "not-started";
+      await index(
+        pinnedRevision,
+        `delivery: {status: ${status}, assignees: ${JSON.stringify(active ? [ada, sam] : [sam])}}`,
+      );
+      const samHeaders = await rejoin("engineer");
+      const board = async () =>
+        (
+          await app.inject({
+            headers,
+            url: `${base}/artifacts?type=story&storyWork=true`,
+          })
+        ).json().artifacts[0];
+      const card = await board();
+      expect(card.delivery.assignees).toEqual(active ? [ada] : []);
+      let writes = 0;
+      publishStory = async (input) => {
+        repositoryFiles = input.files;
+        head = String(++writes).repeat(40);
+        return { revision: head, branch: input.branch, filesWritten: 1 };
+      };
+      const move = async () =>
+        app.inject({
+          method: "POST",
+          headers: active ? samHeaders : headers,
+          url: `${base}/stories/delivery`,
+          payload: {
+            path,
+            baseRevision: head,
+            action: mode === "reopen" ? "reopen" : "in-progress",
+            assignIfUnassigned: true,
+            placement: { version: (await board()).priority.version },
+          },
+        });
+      if (!active) {
+        const blocked = await move();
+        expect(blocked.statusCode, blocked.body).toBe(409);
+        expect(blocked.json().error.code).toBe("departure_pending");
+        expect(writes).toBe(0);
+        expect(await board()).toMatchObject({
+          delivery: card.delivery,
+          priority: card.priority,
+        });
+        const cleanup = await app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/delivery`,
+          payload: { path, baseRevision: head, action: "reconcile" },
+        });
+        expect(cleanup.statusCode, cleanup.body).toBe(200);
+        await index(head, "", true);
+        expect((await read()).deliveryCleanup).toBeUndefined();
+      }
+      const moved = await move();
+      expect(moved.statusCode, moved.body).toBe(200);
+      await index(head, "", true);
+      expect(writes).toBe(active ? 1 : 2);
+      expect((await board()).delivery).toMatchObject({
+        status: "in-progress",
+        assignees: [ada],
+      });
+      expect((await read()).deliveryHistory[0].added).toEqual(
+        active ? [] : [ada],
+      );
+    },
+    60000,
+  );
+
+  test.each(["omitted first", "empty first"])(
+    "Git reassignment crosses equivalent empty Assignees: %s",
+    async (mode) => {
+      const fixture = await deliveryFixture();
+      const rejoin = await addSam(fixture);
+      const sam = "@sam@team.example";
+      const { initial, commit, indexHead } = await storyHistory(
+        fixture,
+        `delivery: {status: in-review, assignees: ["${sam}"]}`,
+      );
+      await indexHead();
+      await rejoin();
+      const omitted = initial.replace(`, assignees: ["${sam}"]`, "");
+      const empty = initial.replace(`["${sam}"]`, "[]");
+      await commit(mode === "omitted first" ? omitted : empty);
+      await commit(mode === "omitted first" ? empty : omitted);
+      await commit(initial);
+      await indexHead();
+      const detail = await fixture.read();
+      expect(detail.delivery.assignees).toEqual([sam]);
+      expect(detail.deliveryCleanup).toBeUndefined();
+      expect(detail.deliveryHistory[0]).toMatchObject({
+        cause: "git",
+        added: [sam],
+      });
+    },
+    60000,
+  );
+
   test.each([
     { restored: "ada" },
     { restored: "sam" },
@@ -21802,29 +22036,10 @@ Merged in 2024. Tracker: completed.
     "a Git restoration only reassigns verified Handles after Sam rejoins: %j",
     async ({ restored, add, remove, scope, status, omitted, formatted }) => {
       const fixture = await deliveryFixture();
-      const { stage, processRevision, workspaceId, headers, path, base, read } =
-        fixture;
+      const { stage, processRevision, headers, path, base, read } = fixture;
       const ada = "@ada@team.example",
         sam = "@sam@team.example";
-      await signIn("other@example.com");
-      const [account] = await database.db
-        .select()
-        .from(users)
-        .where(eq(users.email, "other@example.com"));
-      const userId = account!.id;
-      const join = () =>
-        database.db
-          .insert(workspaceMemberships)
-          .values({ workspaceId, userId, roles: ["viewer"] });
-      await join();
-      await database.db.insert(federationHandles).values({
-        handle: "sam",
-        userId,
-        personalActorId: crypto.randomUUID(),
-        origin: "https://team.example",
-        enabled: false,
-        signingKeyEncrypted: "",
-      });
+      const rejoin = await addSam(fixture);
       const content = `delivery: {status: in-review, assignees: ["${ada}","${sam}"]}`;
       const history = formatted
         ? await storyHistory(fixture, content)
@@ -21843,20 +22058,7 @@ Merged in 2024. Tracker: completed.
         );
         await processRevision(pinnedRevision);
       }
-      publishStory = async () => {
-        throw new Error("Offline");
-      };
-      expect(
-        (
-          await app.inject({
-            method: "DELETE",
-            headers,
-            url: `${base}/members/${userId}`,
-          })
-        ).statusCode,
-      ).toBe(204);
-      await join();
-      expect((await read()).deliveryCleanup).toEqual([sam]);
+      await rejoin();
       const current = "c".repeat(40);
       const handle = restored === "ada" ? ada : sam;
       const extra = "@lee@team.example";

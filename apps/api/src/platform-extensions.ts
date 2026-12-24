@@ -6682,12 +6682,20 @@ export function registerPlatformExtensionRoutes(
           "There may still be open work. Mark this Story as Done anyway?",
         );
     }
+    const ended = await endedAssignments(
+      db,
+      ctx.workspaceId,
+      repo.id,
+      base.stableId,
+    );
     let starter: string | undefined;
     if (
       action === "start" ||
       (assignIfUnassigned &&
         (action === "in-progress" || action === "reopen") &&
-        !(await activeAssignees(db, ctx.workspaceId, before.assignees)).length)
+        !(await activeAssignees(db, ctx.workspaceId, before.assignees)).some(
+          (handle) => !ended.has(handle),
+        ))
     ) {
       starter = await personalHandle(db, ctx.user.id);
       if (!starter)
@@ -6701,12 +6709,6 @@ export function registerPlatformExtensionRoutes(
       starter && !hasAssignee(before.assignees, starter) ? [starter] : [];
     let removed: string[] = [];
     let team: string[] | undefined;
-    const ended = await endedAssignments(
-      db,
-      ctx.workspaceId,
-      repo.id,
-      base.stableId,
-    );
     if (action === "reconcile") {
       removed = [
         ...new Set(

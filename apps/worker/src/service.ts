@@ -6822,8 +6822,6 @@ async function recordExternalDelivery(
       !!(skipped?.revision ?? old?.storyRevision) &&
       story.storyRevision !== (skipped?.revision ?? old?.storyRevision) &&
       before.status === after.status &&
-      added.every((ref) => original.has(ref.toLowerCase())) &&
-      !removed.length &&
       story.properties.delivery !== undefined;
     const restoredStatus =
       restored &&
