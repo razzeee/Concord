@@ -90,7 +90,7 @@ services:
       werkli-postgres:
         condition: service_healthy
   callback:
-    image: nginx:1.30-alpine
+    image: nginx:1.31-alpine
     depends_on: [receiver]
     environment:
       AGENTSVIEW_AUTH_TOKEN: ""
