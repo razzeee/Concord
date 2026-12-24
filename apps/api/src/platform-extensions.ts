@@ -3,6 +3,7 @@ import {
   sameHandles,
   reviewReachedIndex,
   placementFeedback,
+  type PlacementDecision,
   undoUntil,
 } from "./delivery-review.js";
 import { withReviewLease } from "./review-lease.js";
@@ -6267,8 +6268,7 @@ export function registerPlatformExtensionRoutes(
             (a.target_id=${repo.id} and a.action='story.delivery_reviewed'
               and a.metadata#>>'{delivery,storyId}'=${base.stableId}
               and a.metadata->>'mergeRevision' is not null
-              and (${indexedReviewRevision(repo.id, sql`a.metadata`, sql`a.created_at`)}=${baseRevision} or
-                (a.metadata->>'mergeRevision'=r.accepted_revision and a.metadata#>>'{delivery,placement,acceptedVersion}'=r.requested_version::text)))
+              and ${indexedReviewRevision(repo.id, sql`a.metadata`, sql`a.created_at`)}=${baseRevision})
             or (a.target_id=${base.stableId} and a.action='story.delivery'
               and a.metadata->>'connectionId'=${repo.id} and a.metadata->>'revision'=r.accepted_revision
               and a.metadata#>>'{placement,acceptedVersion}'=r.requested_version::text))
@@ -9265,6 +9265,9 @@ export function registerPlatformExtensionRoutes(
             sql`${auditEvents.metadata}`,
           ),
           indexedAfter: sql<boolean>`case when ${auditEvents.action}='story.delivery_reviewed' then ${reviewMergedAt(sql`${auditEvents.metadata}`, sql`${auditEvents.createdAt}`)} <= ${run.createdAt.toISOString()}::timestamptz end`,
+          indexedReview: sql<
+            string | null
+          >`case when ${auditEvents.action}='story.delivery_reviewed' then ${indexedReviewRevision(run.connectionId, sql`${auditEvents.metadata}`, sql`${auditEvents.createdAt}`)} end`,
           action: auditEvents.action,
           actorId: auditEvents.actorId,
           metadata: auditEvents.metadata,
@@ -9411,15 +9414,13 @@ export function registerPlatformExtensionRoutes(
     );
     const retained = new Map<string, Record<string, unknown>>();
     const changes = new Map<string, Record<string, unknown>>();
-    const reviewed = new Map<
-      string,
-      Pick<z.infer<typeof deliveryProposalSchema>, "actorId" | "event">
-    >();
+    const reviewed = new Map<string, PlacementDecision>();
     for (const {
       id,
       action,
       metadata,
       indexedAfter,
+      indexedReview,
       originalScope,
       actorId,
       legacyEvent,
@@ -9433,8 +9434,11 @@ export function registerPlatformExtensionRoutes(
         const proposal = deliveryProposalSchema.safeParse(
           metadata.delivery,
         ).data;
-        if (proposal?.placement && originalScope)
-          reviewed.set(proposal.placement.acceptedVersion, proposal);
+        if (proposal?.placement && originalScope && indexedReview)
+          reviewed.set(proposal.placement.acceptedVersion, {
+            ...proposal,
+            decisionRevision: indexedReview,
+          });
       }
       updateUncertain(uncertain, id, action, metadata);
       if (

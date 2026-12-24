@@ -184,7 +184,6 @@ import {
   workspaces,
   storyScopeProperties,
   indexedReviewRevision,
-  sameReviewedHandles,
   storyFingerprint,
   activeStoryObservation,
   storyObservationKey,
@@ -6244,10 +6243,6 @@ async function recordReviewedScopeChanges(
       and a.metadata#>>'{delivery,storyId}'=s.stable_id
       and a.metadata#>>'{delivery,event,from}'=d.metadata->>'from'
       and a.metadata#>>'{delivery,event,to}'=d.metadata->>'to'
-      and ((d.metadata->>'to'='done' and a.metadata#>'{delivery,event,added}'='[]'::jsonb
-          and a.metadata#>'{delivery,event,removed}'='[]'::jsonb)
-        or (${sameReviewedHandles(sql`a.metadata#>'{delivery,event,added}'`, sql`d.metadata->'added'`)}
-          and ${sameReviewedHandles(sql`a.metadata#>'{delivery,event,removed}'`, sql`d.metadata->'removed'`)}))
     join context_index_runs original on original.connection_id=r.connection_id and original.status='completed'
       and original.revision=a.metadata#>>'{delivery,scopeRevision}'
     join indexed_context_artifacts b on b.run_id=original.id and b.authoritative and b.type='story' and b.stable_id=s.stable_id
@@ -6258,10 +6253,7 @@ async function recordReviewedScopeChanges(
       )}]::text[])
       and d.metadata->>'to' in ('done','in-progress','in-review')
       and (b.markdown<>s.markdown or ${storyScopeProperties(sql`b.properties`)}<>${storyScopeProperties(sql`s.properties`)})
-      and (decision.revision=${indexedReviewRevision(connectionId, sql`a.metadata`, sql`a.created_at`)} or exists (
-        select from story_placement_results p where p.connection_id=r.connection_id and p.story_id=s.stable_id
-          and p.indexed_revision=decision.revision and p.accepted_revision=a.metadata->>'mergeRevision'
-          and p.requested_version::text=a.metadata#>>'{delivery,placement,acceptedVersion}'))
+      and decision.revision=${indexedReviewRevision(connectionId, sql`a.metadata`, sql`a.created_at`)}
     order by s.stable_id,a.id desc`);
   for (const { id, revision, status } of rows)
     await recordAudit(tx, {

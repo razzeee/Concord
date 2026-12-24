@@ -72,6 +72,11 @@ export function undoUntil(at: unknown) {
   return until > Date.now() ? new Date(until).toISOString() : undefined;
 }
 
+export type PlacementDecision = Pick<
+  z.infer<typeof deliveryProposalSchema>,
+  "actorId" | "event"
+> & { decisionRevision?: string };
+
 export function placementFeedback(
   userId: string | undefined,
   result: {
@@ -80,14 +85,12 @@ export function placementFeedback(
     indexed_revision: string | null;
     accepted_revision: string | null;
   },
-  proposal:
-    | Pick<z.infer<typeof deliveryProposalSchema>, "actorId" | "event">
-    | undefined,
+  proposal: PlacementDecision | undefined,
   change: Record<string, unknown> | undefined,
 ) {
   const revision =
     change?.cause === "git"
-      ? result.indexed_revision
+      ? proposal?.decisionRevision
       : result.accepted_revision;
   const version = result.failed ?? result.version;
   if (

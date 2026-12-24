@@ -20415,6 +20415,14 @@ Merged in 2024. Tracker: completed.
     ["forge_review", "done", "delayed"],
     ["forge_review", "done", "later index"],
     ["forge_review", "done", "later index placed"],
+    ["forge_review", "done", "later skipped placed"],
+    ["forge_review", "done", "later skipped unplaced"],
+    ["forge_review", "done", "later skipped override"],
+    ["forge_review", "start", "later exact undo"],
+    ["forge_review", "start", "later skipped undo"],
+    ["forge_review", "start", "later skipped assignment"],
+    ["forge_review", "start", "scope team"],
+    ["forge_review", "in-review", "later scope team"],
     ["forge_review", "done", "rename changed"],
     ["forge_review", "done", "rename unchanged"],
     ["forge_review", "done", "added"],
@@ -20450,6 +20458,7 @@ Merged in 2024. Tracker: completed.
         timing &&
         ![
           "later index",
+          "later skipped unplaced",
           "removed",
           "later source",
           "later override",
@@ -20467,9 +20476,11 @@ Merged in 2024. Tracker: completed.
             ? {
                 alpha: completing
                   ? "done"
-                  : reset
-                    ? "not-started"
-                    : "in-progress",
+                  : action === "in-review"
+                    ? "in-review"
+                    : reset
+                      ? "not-started"
+                      : "in-progress",
                 beta: reset ? "not-started" : "in-progress",
               }
             : {},
@@ -20503,9 +20514,11 @@ Merged in 2024. Tracker: completed.
       const departing = action === "reconcile";
       const nextStatus = completing
         ? "done"
-        : action === "start" || implicit
-          ? "in-progress"
-          : "not-started";
+        : action === "in-review"
+          ? "in-review"
+          : action === "start" || implicit
+            ? "in-progress"
+            : "not-started";
       await index(
         pinnedRevision,
         reset || implicit || timing === "legacy owner edit"
@@ -20594,9 +20607,8 @@ Merged in 2024. Tracker: completed.
           state: closed ? "closed" : "open",
           merged,
           merge_commit_sha: merged
-            ? [
-                "skipped",
-                "scope skipped",
+            ? timing.includes("skipped") ||
+              [
                 "rename changed",
                 "rename unchanged",
                 "unplaced",
@@ -20772,7 +20784,7 @@ Merged in 2024. Tracker: completed.
           state: "pending",
           status: nextStatus,
           assignees:
-            assigning || reset || completing
+            assigning || reset || completing || action === "in-review"
               ? proposedTeam
               : ["@ada@team.example"],
           url: reviewUrl,
@@ -20838,6 +20850,40 @@ Merged in 2024. Tracker: completed.
           expect(reordered.statusCode, reordered.body).toBe(200);
         }
         if (timing !== "late" && !delayed) await notify(true);
+        if (timing.endsWith("scope team")) {
+          const team =
+            action === "start"
+              ? ["@ada@team.example", "@sam@team.example"]
+              : ["@sam@team.example"];
+          const delivery = `delivery: {status: ${nextStatus}, assignees: ${JSON.stringify(team)}}`;
+          await index(acceptedRevision, delivery, false, "Refunded");
+          if (delayed) {
+            await index("8".repeat(40), delivery, false, "Refunded");
+            await notify(true);
+          }
+          const detail = await read();
+          expect(detail.delivery).toMatchObject({
+            status: nextStatus,
+            scopeChanged: true,
+          });
+          expect(detail.reviewedUndoUntil).toBeUndefined();
+          expect(detail.reviewedPlacement).toBeUndefined();
+          expect(detail.deliveryHistory).toMatchObject([
+            { cause: "git", scopeChanged: true },
+            { cause: "git", added: team, actor: null },
+          ]);
+          const listed = (
+            await app.inject({
+              headers,
+              url: `${base}/artifacts?type=story&storyWork=true`,
+            })
+          )
+            .json()
+            .artifacts.find((row: { id: string }) => row.id === "internal-0");
+          expect(listed.scopeChanged).toBe(true);
+          expect(listed.priority.reviewedPlacement).toBeUndefined();
+          return;
+        }
         if (completing) {
           const added = timing.endsWith("added");
           const delivery = added
@@ -20852,10 +20898,12 @@ Merged in 2024. Tracker: completed.
             "Product",
             renamed,
           );
+          if (timing.includes("later skipped"))
+            await index("8".repeat(40), delivery, false, "Refunded");
           if (later)
             await index(
               "e".repeat(40),
-              timing === "later override"
+              timing.endsWith("override")
                 ? "delivery: {status: in-progress}"
                 : delivery,
               false,
@@ -20871,9 +20919,12 @@ Merged in 2024. Tracker: completed.
           if (renamed)
             expect((await read()).delivery.scopeChanged).toBeUndefined();
           if (
-            ["rename unchanged", "later source", "later override"].includes(
-              timing,
-            )
+            [
+              "rename unchanged",
+              "later source",
+              "later override",
+              "later skipped override",
+            ].includes(timing)
           ) {
             expect(detail.delivery.scopeChanged).toBeUndefined();
             return;
@@ -20950,7 +21001,37 @@ Merged in 2024. Tracker: completed.
           "approved",
           timing === "legacy owner edit" ? "Design" : "Product",
         );
-        if (timing === "late" || timing === "delayed") await notify(true);
+        if (later)
+          for (const rev of ["8", "9"])
+            await index(
+              rev.repeat(40),
+              timing.endsWith("assignment")
+                ? 'delivery: {status: in-progress, assignees: ["@ada@team.example","@sam@team.example"]}'
+                : 'delivery: {status: in-progress, assignees: ["@ada@team.example"]}',
+            );
+        if (timing === "late" || delayed) await notify(true);
+        if (timing === "later skipped assignment") {
+          const detail = await read();
+          expect(detail.reviewedUndoUntil).toBeUndefined();
+          expect(detail.reviewedPlacement).toBeUndefined();
+          expect(
+            (await positions()).find((row) => row.id === "internal-0")
+              ?.priority,
+          ).not.toHaveProperty("reviewedPlacement");
+          const undo = await app.inject({
+            headers,
+            method: "POST",
+            url: `${base}/stories/delivery`,
+            payload: {
+              path,
+              action: "undo",
+              baseRevision: acceptedRevision,
+              placement: { version: response.json().placementVersion },
+            },
+          });
+          expect(undo.statusCode, undo.body).toBe(409);
+          return;
+        }
         if (!placed && timing) {
           const detail = await read();
           expect(detail.deliveryReview).toBeUndefined();
@@ -21026,6 +21107,13 @@ Merged in 2024. Tracker: completed.
             expect((await read()).reviewedUndoRevision).toBe(acceptedRevision);
           }
           const ordered = await positions();
+          if (later) {
+            const detail = await read();
+            expect(detail.reviewedUndoRevision).toBe(acceptedRevision);
+            expect(ordered[1]!.priority).toMatchObject({
+              reviewedPlacement: detail.reviewedPlacement,
+            });
+          }
           expect((await read()).reviewedUndoUntil).toEqual(
             timing === "stale" ? undefined : expect.any(String),
           );

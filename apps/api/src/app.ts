@@ -11644,13 +11644,6 @@ export async function createApp(options: AppOptions) {
                 indexedReview: sql<
                   string | null
                 >`case when ${auditEvents.action}='story.delivery_reviewed' then ${indexedReviewRevision(context.run.connectionId, sql`${auditEvents.metadata}`, sql`${auditEvents.createdAt}`)} end`,
-                indexedPlacement: sql<
-                  string | null
-                >`case when ${auditEvents.action}='story.delivery_reviewed' then (
-                  select indexed_revision from story_placement_results
-                  where connection_id=${context.run.connectionId} and story_id=${artifact.stableId}
-                    and requested_version::text=${auditEvents.metadata}#>>'{delivery,placement,acceptedVersion}'
-                ) end`,
               })
               .from(auditEvents)
               .where(
@@ -11680,12 +11673,10 @@ export async function createApp(options: AppOptions) {
       const merged = new Map(
         history
           ?.filter((row) => row.action === "story.delivery_reviewed")
-          .map(
-            ({ metadata, indexedPlacement, indexedReview, originalScope }) => [
-              indexedReview ?? indexedPlacement ?? metadata.mergeRevision,
-              { delivery: metadata.delivery, originalScope },
-            ],
-          ),
+          .map(({ metadata, indexedReview, originalScope }) => [
+            indexedReview ?? metadata.mergeRevision,
+            { delivery: metadata.delivery, originalScope, indexedReview },
+          ]),
       );
       const decision = history?.find(
         ({ action, metadata }) =>
@@ -11701,9 +11692,8 @@ export async function createApp(options: AppOptions) {
         typeof lastChange?.metadata.revision === "string"
           ? lastChange.metadata.revision
           : undefined;
-      const proposal = deliveryProposalSchema.safeParse(
-        merged.get(reviewedUndoRevision)?.delivery,
-      ).data;
+      const review = merged.get(reviewedUndoRevision);
+      const proposal = deliveryProposalSchema.safeParse(review?.delivery).data;
       const direct =
         priority &&
         history?.find(
@@ -11713,7 +11703,7 @@ export async function createApp(options: AppOptions) {
             acceptedPlacementSchema.safeParse(row.metadata.placement).data
               ?.acceptedVersion === (priority.failed ?? priority.version),
         );
-      const originalScope = merged.get(reviewedUndoRevision)?.originalScope;
+      const originalScope = review?.originalScope;
       const reviewedPlacement =
         priority && platformExtensions.deliveryAction(context.access)
           ? placementFeedback(
@@ -11725,9 +11715,10 @@ export async function createApp(options: AppOptions) {
                     event: deliveryEventSchema.parse(direct.metadata),
                   }
                 : originalScope &&
+                    review?.indexedReview &&
                     proposal?.placement?.acceptedVersion ===
                       (priority.failed ?? priority.version)
-                  ? proposal
+                  ? { ...proposal, decisionRevision: review.indexedReview }
                   : undefined,
               lastChange?.metadata,
             )
