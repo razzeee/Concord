@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type {
   CommitStatus,
   GitForgeErrorCode as ContractGitForgeErrorCode,
@@ -6,6 +7,14 @@ import type {
 } from "@werkli/contracts";
 
 export type { GitForgeProviderType };
+
+const requestDate = z.iso.datetime({ offset: true });
+
+export function requestTimestamp(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const iso = value.replace(/^(\d{4}-\d\d-\d\d) ([\d:.]+) UTC$/, "$1T$2Z");
+  return requestDate.safeParse(iso).success ? new Date(iso).toISOString() : "";
+}
 
 export function parseNextLink(header: string | null): string | null {
   if (!header) return null;
@@ -112,7 +121,6 @@ export function reviewReadiness(draft: unknown): ReviewReadiness {
 }
 
 export interface GitForgePullRequestDetail {
-  updatedAtInferred?: true;
   fastForwardCandidate?: string;
   mergedAt?: string;
   readiness?: ReviewReadiness;

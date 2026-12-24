@@ -287,6 +287,19 @@ test("rotates the matching webhook and authenticates the exact request bytes", a
     action: "synchronized",
     pullRequest: { merged: false, mergeRevision: null },
   });
+  for (const updated_at of [undefined, "invalid", now]) {
+    const closed = {
+      ...payload,
+      action: "edited",
+      pull_request: { ...pull, state: "closed", updated_at },
+    };
+    expect(adapter.implementationEvent("pull_request", closed)).toBeNull();
+    expect(() => adapter.normalizePullRequestEvent(closed)).toThrow();
+    if (updated_at !== now)
+      expect(() =>
+        adapter.normalizePullRequestEvent({ ...closed, action: "closed" }),
+      ).toThrow();
+  }
   const review = {
     ...payload,
     action: "submitted",

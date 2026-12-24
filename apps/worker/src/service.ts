@@ -3558,6 +3558,18 @@ async function processForgejoReviewWebhookDelivery(
         )
         .limit(1);
     }
+    const timestamp = new Date(event.sourceTimestamp);
+    if (
+      !Number.isFinite(timestamp.getTime()) &&
+      (review || !event.pullRequest.merged)
+    ) {
+      await finish(
+        "failed",
+        "invalid_payload",
+        "git_forge_invalid_webhook_payload",
+      );
+      return null;
+    }
     if (
       repository &&
       !review &&
@@ -3686,7 +3698,6 @@ async function processForgejoReviewWebhookDelivery(
       return null;
     }
 
-    const timestamp = new Date(event.sourceTimestamp);
     if (
       (review.sourceUpdatedAt && timestamp < review.sourceUpdatedAt) ||
       review.state === "merged"

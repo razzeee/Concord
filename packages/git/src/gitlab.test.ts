@@ -33,6 +33,67 @@ describe("GitLab provider registry and HTTP auth helpers", () => {
 });
 
 describe("createGitLabProvider", () => {
+  const mr = {
+    id: 21,
+    iid: 7,
+    url: "https://git.example/team/app/-/merge_requests/7",
+    source_branch: "topic",
+    target_branch: "main",
+    action: "update",
+    updated_at: "2026-03-01 10:00:00 UTC",
+  };
+  it.each(["locked", "transient", undefined])(
+    "rejects %s lifecycle evidence",
+    async (state) => {
+      const row = { ...mr, state };
+      const provider = createGitLabProvider(
+        "https://git.example",
+        "token",
+        vi
+          .fn<typeof fetch>()
+          .mockResolvedValueOnce(jsonResponse(row))
+          .mockResolvedValueOnce(jsonResponse([row])),
+      );
+      await expect(provider.getPullRequest("team/app", 7)).rejects.toThrow();
+      await expect(provider.listPullRequests("team/app")).rejects.toThrow();
+      expect(() =>
+        gitLabWebhookAdapter.normalizePullRequestEvent({
+          project: { id: 7 },
+          object_attributes: row,
+        }),
+      ).toThrow();
+    },
+  );
+  it.each([undefined, "invalid", "2026-02-30T12:00:00Z"])(
+    "keeps closed edits closed without inferring %s event times",
+    (updated_at) => {
+      const event = gitLabWebhookAdapter.normalizePullRequestEvent({
+        project: { id: 7 },
+        object_attributes: {
+          ...mr,
+          state: "closed",
+          created_at: mr.updated_at,
+          updated_at,
+        },
+      });
+      expect(event).toMatchObject({
+        action: "closed",
+        sourceTimestamp: "",
+        pullRequest: { state: "closed", merged: false },
+      });
+    },
+  );
+  it("uses the GitLab UTC event time for a closed edit", () => {
+    expect(
+      gitLabWebhookAdapter.normalizePullRequestEvent({
+        project: { id: 7 },
+        object_attributes: { ...mr, state: "closed" },
+      }),
+    ).toMatchObject({
+      action: "closed",
+      sourceTimestamp: "2026-03-01T10:00:00.000Z",
+    });
+  });
   it("uses the current merge request approval list", async () => {
     const request = vi
       .fn<typeof fetch>()

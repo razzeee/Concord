@@ -15,6 +15,7 @@ import {
   type GitForgePullRequest,
   type GitForgePullRequestDetail,
   reviewReadiness,
+  requestTimestamp,
   type GitForgePullRequestEvent,
   type GitForgePullRequestFile,
   type GitForgePullRequestIdentity,
@@ -97,6 +98,12 @@ function readValidSha(value: unknown): string | null {
   return typeof value === "string" && SHA_PATTERN.test(value) ? value : null;
 }
 
+function mergeRequestState(state: unknown): "open" | "closed" {
+  if (state === "opened") return "open";
+  if (state === "closed" || state === "merged") return "closed";
+  throw new GitForgeError("git_forge_unavailable");
+}
+
 function extractMergeRequestFields(value: Record<string, unknown>) {
   const diffRefs = isRecord(value.diff_refs) ? value.diff_refs : null;
   const headSha =
@@ -119,15 +126,15 @@ function extractMergeRequestFields(value: Record<string, unknown>) {
     title: typeof value.title === "string" ? value.title : "",
     body: typeof value.description === "string" ? value.description : "",
     url: typeof value.web_url === "string" ? value.web_url : "",
-    state: (state === "opened" ? "open" : "closed") as "open" | "closed",
+    state: mergeRequestState(state),
     merged,
     mergeRevision: merged ? mergeRevision : null,
     headRef: typeof value.source_branch === "string" ? value.source_branch : "",
     headSha,
     baseRef: typeof value.target_branch === "string" ? value.target_branch : "",
     baseSha,
-    createdAt: normalizeTimestamp(value.created_at),
-    updatedAt: normalizeTimestamp(value.updated_at),
+    createdAt: requestTimestamp(value.created_at),
+    updatedAt: requestTimestamp(value.updated_at),
   };
 }
 
@@ -186,9 +193,15 @@ function parseWebhookMergeRequest(payload: Record<string, unknown>): {
     throw new Error("Invalid GitLab merge request webhook payload");
   }
 
-  const merged = state === "merged" || action === "merge";
-  const normalizedState: "open" | "closed" =
-    state === "opened" && !merged && action !== "close" ? "open" : "closed";
+  const merged = state === "merged";
+  const normalizedState = mergeRequestState(state);
+  if (
+    (action === "merge" && !merged) ||
+    (action === "close" && state !== "closed") ||
+    (["open", "reopen", "approved", "unapproved"].includes(action) &&
+      normalizedState !== "open")
+  )
+    throw new Error("Invalid GitLab merge request lifecycle");
   const user = isRecord(payload.user) ? payload.user : null;
   const reviewer =
     user && typeof user.username === "string" && user.username.trim()
@@ -199,7 +212,7 @@ function parseWebhookMergeRequest(payload: Record<string, unknown>): {
     repositoryId,
     action,
     reviewer,
-    sourceTimestamp: normalizeTimestamp(attrs.updated_at ?? attrs.created_at),
+    sourceTimestamp: requestTimestamp(attrs.updated_at),
     pullRequest: {
       id,
       number,
@@ -302,40 +315,21 @@ export const gitLabWebhookAdapter: GitForgeWebhookAdapter = {
       !isRecord(payload.object_attributes)
     )
       return null;
-    const event = this.normalizePullRequestEvent(payload);
-    const timestamp = payload.object_attributes.updated_at;
-    if (
-      typeof timestamp !== "string" ||
-      !Number.isFinite(Date.parse(timestamp))
-    )
-      event.sourceTimestamp = "";
-    return event;
+    return this.normalizePullRequestEvent(payload);
   },
   normalizePullRequestEvent(payload): GitForgePullRequestEvent {
     if (!isRecord(payload)) {
       throw new Error("Invalid GitLab merge request webhook payload");
     }
     const parsed = parseWebhookMergeRequest(payload);
-    let action: GitForgePullRequestEvent["action"];
-    switch (parsed.action) {
-      case "open":
-        action = "opened";
-        break;
-      case "reopen":
-        action = "reopened";
-        break;
-      case "update":
-        action = "synchronized";
-        break;
-      case "close":
-      case "merge":
-        action = "closed";
-        break;
-      default:
-        action =
-          parsed.pullRequest.state === "open" ? "synchronized" : "closed";
-        break;
-    }
+    const action =
+      parsed.pullRequest.state === "closed"
+        ? "closed"
+        : parsed.action === "open"
+          ? "opened"
+          : parsed.action === "reopen"
+            ? "reopened"
+            : "synchronized";
     return {
       repositoryId: parsed.repositoryId,
       action,
@@ -512,10 +506,6 @@ function parseMergeRequestDetail(value: unknown): GitForgePullRequestDetail {
     url: fields.url,
     createdAt: fields.createdAt,
     updatedAt: fields.updatedAt,
-    ...((typeof value.updated_at !== "string" ||
-      !Number.isFinite(Date.parse(value.updated_at))) && {
-      updatedAtInferred: true,
-    }),
     ...(typeof value.merged_at === "string" && { mergedAt: value.merged_at }),
   };
 }
@@ -902,7 +892,8 @@ export function createGitLabProvider(
       );
       await assertOk(res);
       const body: unknown = await res.json();
-      if (!Array.isArray(body)) return [];
+      if (!Array.isArray(body))
+        throw new GitForgeError("git_forge_unavailable");
       return body.map(parseMergeRequestDetail);
     },
 

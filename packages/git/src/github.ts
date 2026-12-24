@@ -49,7 +49,7 @@ const pull = identity.extend({
 });
 const detail = pull.extend({
   title: z.string(),
-  created_at: z.string(),
+  created_at: z.iso.datetime({ offset: true }),
   draft: z.unknown().optional(),
 });
 function normalize(row: z.infer<typeof pull>): GitForgePullRequest {

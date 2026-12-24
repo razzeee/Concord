@@ -1778,8 +1778,7 @@ export function registerPlatformExtensionRoutes(
     })().catch(() => null);
     if (
       !pull ||
-      !Number.isFinite(Date.parse(pull.updatedAt)) ||
-      (!pull.merged && pull.updatedAtInferred) ||
+      (!pull.merged && !Number.isFinite(Date.parse(pull.updatedAt))) ||
       (pullRequest && pull.number !== pullRequest) ||
       pull.headRef !== head ||
       pull.baseRef !== base ||
@@ -10263,6 +10262,13 @@ export function registerPlatformExtensionRoutes(
         started = true;
         if (!pr.storyRevision) uncertain = true;
         else requests.push({ ...pr, connectionId: source.connectionId });
+        if (
+          pr.state === "closed" &&
+          !Number.isFinite(Date.parse(pr.updatedAt))
+        ) {
+          incomplete = true;
+          uncertain = true;
+        }
         if (pr.state === "open") open = true;
         if (pr.state !== "merged") continue;
         const receipt =

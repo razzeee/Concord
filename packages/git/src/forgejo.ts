@@ -5,6 +5,7 @@ import {
   GitForgeError,
   GitForgePullRequestRejectedError,
   reviewReadiness,
+  requestTimestamp,
   GitForgeRequestError,
   parseRetryAt,
   parseNextLink,
@@ -446,13 +447,12 @@ export function createForgejoProvider(
     const headRepository = head && isRecord(head.repo) ? head.repo : null;
     const base = isRecord(raw.base) ? raw.base : null;
     const merged = raw.merged === true;
-    const state = typeof raw.state === "string" ? raw.state : "open";
-    const createdAt =
-      typeof raw.created_at === "string"
-        ? raw.created_at
-        : new Date().toISOString();
-    const updatedAt =
-      typeof raw.updated_at === "string" ? raw.updated_at : createdAt;
+    const state = raw.state;
+    if (
+      (state !== "open" && state !== "closed") ||
+      (merged && state !== "closed")
+    )
+      throw new ForgejoError("git_forge_unavailable");
     return {
       number: raw.number,
       readiness: reviewReadiness(raw.draft),
@@ -473,9 +473,8 @@ export function createForgejoProvider(
         typeof raw.html_url === "string" && raw.html_url
           ? raw.html_url
           : `${baseOriginPath}/${fullName}/pulls/${raw.number}`,
-      createdAt,
-      updatedAt,
-      ...(typeof raw.updated_at !== "string" && { updatedAtInferred: true }),
+      createdAt: requestTimestamp(raw.created_at),
+      updatedAt: requestTimestamp(raw.updated_at),
       ...(typeof raw.merged_at === "string" && { mergedAt: raw.merged_at }),
     };
   };
@@ -1239,8 +1238,8 @@ const pullRequestSchema = z
     base: branchSchema,
     merged: z.boolean(),
     merge_commit_sha: z.string().refine(validRevision).nullable(),
-    updated_at: z
-      .string()
+    updated_at: z.iso
+      .datetime({ offset: true })
       .transform((value) => Date.parse(value))
       .pipe(z.number()),
   })

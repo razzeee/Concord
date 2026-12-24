@@ -14970,9 +14970,13 @@ Merged in 2024. Tracker: completed.
     expect(result.statusCode, result.body).toBe(200);
   }, 60000);
 
-  async function externalFixture(number = 3, designStory?: string) {
+  async function externalFixture(
+    number = 3,
+    designStory?: string,
+    provider: "github" | "forgejo" | "gitlab" = "github",
+  ) {
     const fixture = await linkedReviewFixture(
-      "github",
+      provider,
       false,
       false,
       number === 3,
@@ -15014,9 +15018,22 @@ Merged in 2024. Tracker: completed.
     expect(writes()).toBe(0);
   }, 60000);
 
-  test.each(["start", "retry", "later decision", "done"])(
-    "an old ready request uses the original link time after %s",
-    async (mode) => {
+  test.each([
+    ...["start", "retry", "later decision", "done"].map((mode) => ({
+      mode,
+      provider: "github" as const,
+      created: "valid",
+    })),
+    ...(["forgejo", "gitlab"] as const).flatMap((provider) =>
+      ["missing", "invalid"].map((created) => ({
+        mode: "done",
+        provider,
+        created,
+      })),
+    ),
+  ])(
+    "an old ready request uses the original link time after $mode on $provider with $created creation time",
+    async ({ mode, provider, created }) => {
       const {
         update,
         retry,
@@ -15029,7 +15046,7 @@ Merged in 2024. Tracker: completed.
         base,
         headers,
         path,
-      } = await externalFixture();
+      } = await externalFixture(3, undefined, provider);
       const change = async (action: string) => {
         const response = await app.inject({
           method: "POST",
@@ -15043,6 +15060,8 @@ Merged in 2024. Tracker: completed.
       await change("in-progress");
       if (mode === "done") {
         await change("done");
+        if (created === "missing") Reflect.deleteProperty(pr, "created_at");
+        if (created === "invalid") pr.created_at = "invalid";
         pr.updated_at = new Date(Date.now() + 5000).toISOString();
       }
       const before = writes();
@@ -15068,6 +15087,10 @@ Merged in 2024. Tracker: completed.
       if (mode === "done") {
         expect(writes()).toBe(before);
         expect((await read()).delivery.status).toBe("done");
+        if (provider !== "github") {
+          await send("reopened", 130);
+          expect(writes()).toBe(before + 1);
+        }
         return;
       }
       expect(writes()).toBe(before + 1);
@@ -15627,31 +15650,43 @@ Merged in 2024. Tracker: completed.
       sourceTimestamp: "2026-03-04T10:02:00.000Z",
     };
     const merged = { ...closed, merged: true };
-    const observations: Record<string, unknown>[] = [
-      closed,
-      reopened,
-      { ...closed, sourceTimestamp: "2026-03-04T11:02:00.000123+01:00" },
-      { ...closed, sourceTimestamp: "2026-03-04T10:03:00Z" },
-      merged,
-      reopened,
-      { ...merged, sourceTimestamp: reopened.sourceTimestamp },
-      { ...merged, mergeRevision: "a".repeat(40) },
-      {
-        ...merged,
-        sourceTimestamp: reopened.sourceTimestamp,
-        mergeRevision: "b".repeat(40),
-      },
-    ];
+    const edited = { ...closed, sourceTimestamp: "2026-03-04T10:03:00Z" };
+    const confirmed = { ...merged, mergeRevision: "a".repeat(40) };
+    const observations = [
+      [closed, closed],
+      [reopened, reopened],
+      [{ ...closed, sourceTimestamp: "" }, reopened],
+      [
+        { ...closed, sourceTimestamp: "2026-03-04T11:02:00.000123+01:00" },
+        reopened,
+      ],
+      [edited, edited],
+      [merged, merged],
+      [reopened, merged],
+      [{ ...merged, sourceTimestamp: reopened.sourceTimestamp }, merged],
+      [confirmed, confirmed],
+      [
+        {
+          ...merged,
+          sourceTimestamp: reopened.sourceTimestamp,
+          mergeRevision: "b".repeat(40),
+        },
+        confirmed,
+      ],
+    ] as const;
     let prior: Record<string, unknown> | undefined;
-    for (const [i, next] of observations.entries()) {
+    const receipts = [];
+    for (const [next, expected] of observations) {
+      receipts.push(next);
       prior = effectiveDeliveryReview(prior, next);
       const { rows } = await database.db.execute<{
         metadata: Record<string, unknown>;
       }>(sql`
-        select metadata from jsonb_array_elements(${JSON.stringify(observations.slice(0, i + 1))}::jsonb)
+        select metadata from jsonb_array_elements(${JSON.stringify(receipts)}::jsonb)
         with ordinality as receipts(metadata,id)
         order by ${deliveryReviewOrder(sql`metadata`, sql`id`)} limit 1`);
-      expect(rows[0]?.metadata).toEqual(prior);
+      expect(rows[0]?.metadata).toEqual(expected);
+      expect(prior).toEqual(expected);
     }
   });
 
@@ -15892,6 +15927,54 @@ Merged in 2024. Tracker: completed.
       },
     });
   }
+  test.each(["locked", "undated"])(
+    "a second GitLab request blocks completion while %s",
+    async (mode) => {
+      const {
+        pr,
+        send,
+        mock,
+        workspaceId,
+        adminId,
+        repo,
+        path,
+        writes,
+        read,
+        index,
+      } = await linkedReviewFixture("gitlab");
+      const url = pr.url.replace("/3", "/4");
+      const other = {
+        ...pr,
+        id: 44,
+        iid: 4,
+        number: 4,
+        url,
+        web_url: url,
+        state: mode === "locked" ? "locked" : "closed",
+        updated_at: mode === "locked" ? pr.updated_at : "",
+      };
+      await linkSecondRequest(workspaceId, adminId, repo.id, path, url);
+      mock.mockImplementation(async (input) =>
+        Response.json(String(input).endsWith("/3") ? pr : [pr, other]),
+      );
+      pr.merged = true;
+      pr.merge_commit_sha = "b".repeat(40);
+      pr.merged_at = new Date(Date.parse(pr.created_at) + 2000).toISOString();
+      const id = crypto.randomUUID();
+      await send("closed", 2, pr, id, 503);
+      expect(writes()).toBe(2);
+      const detail = await read();
+      expect(detail.delivery.status).toBe("in-review");
+      expect(detail.deliveryHistory[0].mergeOutcome).toBe("write-failed");
+      other.state = "closed";
+      other.updated_at = pr.updated_at;
+      await send("closed", 2, pr, id);
+      expect(writes()).toBe(3);
+      await index(head, "", true);
+      expect((await read()).delivery.status).toBe("done");
+    },
+    60000,
+  );
   test.each(["initial", "retry"])(
     "closing an external request completes a partial merge once during %s verification",
     async (mode) => {
@@ -18573,6 +18656,10 @@ Merged in 2024. Tracker: completed.
   test.each([
     "lookup",
     "undated",
+    "locked",
+    "closed edit",
+    "missing close",
+    "invalid close",
     "closed",
     "absent",
     "fast forward",
@@ -18662,11 +18749,55 @@ Merged in 2024. Tracker: completed.
       }
       const response = await change("start", pinnedRevision);
       expect(response.statusCode, response.body).toBe(200);
-      if (mode === "undated") {
+      if (mode === "locked") mr.state = "locked";
+      if (mode === "undated" || mode === "locked") {
         expect((await read()).deliveryReview.state).toBe("unavailable");
         expect((await change("start", pinnedRevision)).statusCode).toBe(503);
         expect(await pending()).toBe(true);
         expect(requests).toBe(1);
+        expect(writes).toBe(1);
+        return;
+      }
+      if (mode.endsWith("close") || mode === "closed edit") {
+        const notify = (action: string, updated_at?: string) =>
+          notifyReview(
+            forge.id,
+            {
+              ...mr,
+              action,
+              updated_at,
+              url: mr.web_url,
+              last_commit: { id: mr.sha },
+            },
+            false,
+            undefined,
+            {},
+            true,
+          );
+        mr.state = "closed";
+        mr.updated_at = "2025-02-01T10:00:00Z";
+        await notify("close", mr.updated_at);
+        mr.updated_at = "2025-02-01T10:01:00Z";
+        const edit = mode === "closed edit";
+        if (edit) await notify("update", mr.updated_at);
+        else {
+          mr.state = "opened";
+          await notify("reopen", mr.updated_at);
+          mr.state = "closed";
+          mr.updated_at = "2025-02-01T10:00:00Z";
+          await notify(
+            "close",
+            mode === "invalid close" ? "invalid" : undefined,
+          );
+        }
+        expect(!!(await pending())).toBe(!edit);
+        for (let i = 0; i < 2; i++)
+          expect((await read()).deliveryReview.state).toBe(
+            edit ? "closed" : "pending",
+          );
+        expect((await change("start", pinnedRevision)).statusCode).toBe(200);
+        expect(requests).toBe(edit ? 2 : 1);
+        expect(writes).toBe(edit ? 2 : 1);
         return;
       }
       if (mode === "lookup") {
@@ -18683,6 +18814,7 @@ Merged in 2024. Tracker: completed.
         {
           ...mr,
           action: merged ? "merge" : "close",
+          ...(mode === "squash" && { updated_at: undefined }),
           url: mr.web_url,
           last_commit: { id: mr.sha },
         },
@@ -18691,6 +18823,22 @@ Merged in 2024. Tracker: completed.
         {},
         true,
       );
+      if (mode === "squash") {
+        const [receipt] = await database.db
+          .select()
+          .from(auditEvents)
+          .where(
+            and(
+              eq(auditEvents.workspaceId, workspaceId),
+              eq(auditEvents.action, "story.delivery_reviewed"),
+            ),
+          );
+        expect(receipt?.metadata).toMatchObject({
+          merged: true,
+          mergeRevision: accepted,
+          sourceTimestamp: "",
+        });
+      }
       if (!merged) {
         expect(await pending()).toBeFalsy();
         expect((await read()).deliveryReview.state).toBe("closed");
