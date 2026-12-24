@@ -5,6 +5,7 @@ import { registerPreview } from "./preview.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
+import { createInterface } from "node:readline";
 import { pipeline } from "node:stream/promises";
 import {
   chmod,
@@ -808,6 +809,8 @@ async function readStoryDates(
     decisions(path: string, content: string) {
       let storyDecisionRevision: string | undefined;
       let storyStatusRevision: string | undefined;
+      let storyReviewStatusRevision: string | undefined;
+      let scopeChanged = false;
       let assignment = false;
       for (const version of versions.get(path) ?? []) {
         const previous = blobs.get(version.object);
@@ -818,18 +821,50 @@ async function readStoryDates(
           } else {
             const change = storyHistoryChange(previous, content);
             if (!change) break;
+            if (change === "scope") scopeChanged = true;
             if (change === "assignment") assignment = true;
           }
         } catch {
           break;
         }
-        if (assignment) storyStatusRevision = version.revision;
+        if (scopeChanged) storyReviewStatusRevision = version.revision;
+        else if (assignment) storyStatusRevision = version.revision;
         else storyDecisionRevision = version.revision;
         content = previous;
       }
-      return { storyDecisionRevision, storyStatusRevision };
+      return {
+        storyDecisionRevision,
+        storyStatusRevision,
+        storyReviewStatusRevision,
+      };
     },
   };
+}
+
+async function matchingFirstParents(
+  mirror: string,
+  revision: string,
+  candidates: string[],
+) {
+  const wanted = new Set(candidates);
+  const found: string[] = [];
+  const child = spawn(
+    "git",
+    ["--git-dir", mirror, "rev-list", "--first-parent", "--skip=1", revision],
+    { env: gitEnvironment(), stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const closed = once(child, "close");
+  for await (const sha of createInterface({ input: child.stdout })) {
+    if (wanted.delete(sha)) found.push(sha);
+    if (!wanted.size) {
+      child.kill();
+      break;
+    }
+  }
+  const [code] = await closed;
+  if (code !== 0 && wanted.size)
+    throw new RepositoryError("repository_unavailable");
+  return found;
 }
 
 async function readContextSnapshot(
@@ -840,11 +875,25 @@ async function readContextSnapshot(
   guidanceRepositoryId?: string,
   attachmentPaths?: string[],
   includeStoryDates?: boolean,
+  firstParentCandidates?: string[],
 ) {
   const mirror = guidanceRepositoryId
     ? await ensureApplicationMirror(root, guidanceRepositoryId, url)
     : await ensureMirror(root, url);
   await ensureRevision(mirror, url, revision, credential);
+  if (firstParentCandidates) {
+    if (guidanceRepositoryId || attachmentPaths || includeStoryDates)
+      throw new RepositoryError("invalid_snapshot");
+    return {
+      revision,
+      files: [],
+      firstParents: await matchingFirstParents(
+        mirror,
+        revision,
+        firstParentCandidates,
+      ),
+    };
+  }
   if (attachmentPaths) {
     if (guidanceRepositoryId) throw new RepositoryError("invalid_snapshot");
     const { stdout } = await git([
@@ -1282,6 +1331,7 @@ export async function createRunnerApp(options: RunnerAppOptions) {
         input.guidanceRepositoryId,
         input.attachmentPaths,
         input.includeStoryDates,
+        input.firstParentCandidates,
       ),
     );
   });

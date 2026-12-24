@@ -1159,6 +1159,11 @@ export const attachmentPathSchema = z
     /^context\/product\/(?:[a-z0-9_-][a-z0-9_.-]*\/)+[a-z0-9_-][a-z0-9_.-]*\.(?:png|jpe?g|webp)$/i,
   );
 export const runnerSnapshotSchema = runnerCheckoutSchema.extend({
+  firstParentCandidates: z
+    .array(runnerCheckoutSchema.shape.revision)
+    .min(1)
+    .max(repositorySnapshotLimits.maxFirstParents)
+    .optional(),
   includeStoryDates: z.boolean().optional(),
   guidanceRepositoryId: idSchema.optional(),
   attachmentPaths: z
@@ -1185,6 +1190,7 @@ export const repositorySnapshotFileSchema = z
   .object({
     storyDecisionRevision: runnerCheckoutSchema.shape.revision.optional(),
     storyStatusRevision: runnerCheckoutSchema.shape.revision.optional(),
+    storyReviewStatusRevision: runnerCheckoutSchema.shape.revision.optional(),
     storyRevision: runnerCheckoutSchema.shape.revision.optional(),
     storyDates: storyDatesSchema.optional(),
     path: z.string().regex(/^context\/(?:product|design|delivery)\/.+\.md$/),

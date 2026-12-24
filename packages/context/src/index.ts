@@ -153,9 +153,12 @@ export function storyHistoryChange(previous: string, current: string) {
   if (
     errors.length ||
     before.properties.type !== "story" ||
-    storyScopeChanged(before, after)
+    after.properties.type !== "story" ||
+    typeof before.properties.id !== "string" ||
+    before.properties.id !== after.properties.id
   )
     return;
+  const scopeChanged = storyScopeChanged(before, after);
   if (
     !isDeepStrictEqual(before.properties.delivery, after.properties.delivery)
   ) {
@@ -171,9 +174,10 @@ export function storyHistoryChange(previous: string, current: string) {
       oldTeam.status === newTeam.status &&
       !isDeepStrictEqual(oldTeam.assignees, newTeam.assignees)
     )
-      return "assignment";
+      return scopeChanged ? "scope" : "assignment";
     return;
   }
+  if (scopeChanged) return "scope";
   if (
     !isDeepStrictEqual(before.properties.owners, after.properties.owners) ||
     before.properties.status !== after.properties.status

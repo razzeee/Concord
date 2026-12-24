@@ -309,6 +309,13 @@ describe("repository runner", () => {
     const team = await commit();
     await exec("git", ["mv", path, renamed], cwd);
     const moved = await commit();
+    await writeFile(join(directory, renamed), story);
+    const restoredTeam = await commit();
+    await writeFile(
+      join(directory, renamed),
+      story.replace("Product", "Design"),
+    );
+    const admin = await commit();
     await writeFile(
       join(directory, renamed),
       story.replace("done", "in-progress"),
@@ -325,6 +332,8 @@ describe("repository runner", () => {
     for (const [revision, assignment, status] of [
       [team, team, original],
       [moved, team, original],
+      [restoredTeam, restoredTeam, original],
+      [admin, restoredTeam, original],
       [changed, changed, changed],
       [restored, restored, restored],
     ]) {
@@ -343,6 +352,12 @@ describe("repository runner", () => {
       expect(file.storyRevision).toBe(revision);
       expect(file.storyDecisionRevision ?? file.storyRevision).toBe(assignment);
       expect(
+        file.storyReviewStatusRevision ??
+          file.storyStatusRevision ??
+          file.storyDecisionRevision ??
+          file.storyRevision,
+      ).toBe(status);
+      expect(
         file.storyStatusRevision ??
           file.storyDecisionRevision ??
           file.storyRevision,
@@ -359,7 +374,7 @@ describe("repository runner", () => {
     const commit = async (owner: string, team: string, criterion = "Paid") => {
       await writeFile(
         join(directory, path),
-        `---\nid: receipt\ntype: story\nowners: [${owner}]\ndelivery: {status: done, assignees: [${team}]}\n---\n${criterion}\n`,
+        `---\nid: receipt\ntype: story\nowners: [${owner}]\ndelivery: {status: done, assignees: ["@${team}@team.example"]}\n---\n${criterion}\n`,
       );
       await exec("git", ["add", "."], { cwd: directory });
       await exec("git", ["commit", "-m", "Update Story"], { cwd: directory });
@@ -409,6 +424,8 @@ describe("repository runner", () => {
         .files.find((item: { path: string }) => item.path === path);
       expect(file.storyRevision).toBe(revision);
       expect(file.storyDecisionRevision ?? file.storyRevision).toBe(decision);
+      if (revision === edited || revision === restoredCriteria)
+        expect(file.storyReviewStatusRevision).toBe(original);
     }
   });
 
@@ -453,6 +470,32 @@ describe("repository runner", () => {
       payload: { url: directory, revision, includeStoryDates: true },
     });
     expect(response.json().firstParents).toHaveLength(256);
+    const ancestor = async (distance: number) =>
+      (
+        await exec("git", ["rev-parse", `history~${distance}`], {
+          cwd: directory,
+        })
+      ).stdout.trim();
+    const inside = await ancestor(256);
+    const beyond = await ancestor(257);
+    const unrelated = (
+      await exec("git", ["rev-parse", "HEAD"], { cwd: directory })
+    ).stdout.trim();
+    const check = await app.inject({
+      method: "POST",
+      url: "/repositories/snapshot",
+      headers: { authorization: `Bearer ${token}` },
+      payload: {
+        url: directory,
+        revision,
+        firstParentCandidates: [inside, beyond, unrelated],
+      },
+    });
+    expect(check.json()).toEqual({
+      revision,
+      files: [],
+      firstParents: [inside, beyond],
+    });
     expect(response.json().firstParents.at(-1)).toBe(
       (
         await exec("git", ["rev-parse", "history~256"], { cwd: directory })
