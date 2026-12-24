@@ -363,6 +363,7 @@ describe.skipIf(!url)(
       let ready = false;
       const head = "c".repeat(40);
       const merge = "d".repeat(40);
+      const mergedAt = "2026-03-01T10:00:00Z";
       const makePr = (number: number) => ({
         number,
         title: `PR ${number}`,
@@ -375,6 +376,8 @@ describe.skipIf(!url)(
         html_url: `https://forge.test/team/app/pulls/${number}`,
         state: merged ? "closed" : "open",
         merged: merged && number === 1,
+        merged_at: merged && number === 1 ? mergedAt : null,
+        updated_at: mergedAt,
         merge_commit_sha: merged && number === 1 ? merge : null,
         head: {
           sha: head,
@@ -462,12 +465,13 @@ describe.skipIf(!url)(
             ...overrides,
           },
         });
+        const mismatched = record(3, {
+          pullRequestUrl: "https://forge.test/another/app/pulls/3",
+        });
         await database.db.insert(auditEvents).values([
           record(1),
           record(2, { storyRevision: oldRevision }),
-          record(3, {
-            pullRequestUrl: "https://forge.test/another/app/pulls/3",
-          }),
+          mismatched,
           record(4, { storyPath: otherPath }),
           record(5, {}, randomUUID()),
           ...[11, 12, 13, 14, 15, 16, 99].map((number) => ({
@@ -635,6 +639,9 @@ describe.skipIf(!url)(
           status: "in-progress",
           uncertain: true,
         });
+        await database.db
+          .delete(auditEvents)
+          .where(eq(auditEvents.requestId, mismatched.requestId));
         const receipt = {
           ...record(1),
           action: "pull_request.merged_in_tandem",
@@ -646,12 +653,13 @@ describe.skipIf(!url)(
             pullRequestNumber: 1,
             reviewedHead: head,
             merged: true,
+            mergedAt,
             mergeCommitSha: merge,
             contextUpdated: false,
             updatedStoryPath: null,
             linkedStoryPath: storyPath,
             linkedStoryId: "checkout",
-            storyOutcome: "requires_review",
+            storyOutcome: "unchanged",
           },
         };
         await database.db.insert(auditEvents).values({
@@ -661,6 +669,22 @@ describe.skipIf(!url)(
         expect(await delivery()).toMatchObject({
           status: "in-progress",
           uncertain: true,
+        });
+        await database.db.insert(auditEvents).values({
+          ...receipt,
+          metadata: { ...receipt.metadata, mergedAt: null },
+        });
+        expect(await delivery()).toMatchObject({
+          status: "in-progress",
+          uncertain: true,
+        });
+        await database.db.insert(auditEvents).values({
+          ...receipt,
+          metadata: { ...receipt.metadata, storyOutcome: "requires_review" },
+        });
+        expect(await delivery()).toEqual({
+          status: "in-review",
+          assignees: [],
         });
         await database.db.insert(auditEvents).values(receipt);
         expect(await delivery()).toEqual({ status: "done", assignees: [] });

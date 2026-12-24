@@ -5443,7 +5443,7 @@ function ImplementationRequests({
           disabled={change.isPending}
           onClick={() => setSelected(choices[0]!.connectionId)}
         >
-          <GitPullRequestIcon />
+          <GitPullRequestIcon data-icon="inline-start" />
           Link pull request
         </Button>
       ) : null}
@@ -12879,7 +12879,7 @@ function ProductStories({
                   <li
                     key={story.path}
                     {...drag}
-                    className="grid min-w-0 gap-2 rounded-lg border bg-card p-3 text-card-foreground [overflow-wrap:anywhere] focus-within:border-primary data-[drop=before]:shadow-[0_-3px_var(--primary)] data-[drop=after]:shadow-[0_3px_var(--primary)] [&[draggable=true]]:cursor-grab motion-safe:animate-in motion-safe:fade-in"
+                    className="grid min-w-0 gap-2 rounded-lg border bg-card p-3 text-card-foreground [overflow-wrap:anywhere] focus-within:border-primary data-[drop=before]:shadow-drop-before data-[drop=after]:shadow-drop-after [&[draggable=true]]:cursor-grab motion-safe:animate-in motion-safe:fade-in"
                   >
                     <div className="flex items-start justify-between gap-1">
                       <h3 className="text-sm font-semibold">
@@ -13057,11 +13057,7 @@ function ProductStories({
                             <Badge
                               variant={justCompleted ? "success" : "secondary"}
                               role="status"
-                              className={
-                                justCompleted
-                                  ? "motion-safe:animate-in motion-safe:fade-in"
-                                  : undefined
-                              }
+                              fadeIn={justCompleted}
                             >
                               <span className="sr-only">Delivery status: </span>
                               {deliveryLabels[delivery.status]}

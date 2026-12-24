@@ -17,8 +17,8 @@ export function useDeliveryDecision(
     data: value ? { deliveryDecision: value } : {},
     diff: value === "reopen" ? preview!.reopenDiff! : (preview?.diff ?? ""),
     field: required && (
-      <fieldset className="space-y-2 text-sm">
-        <legend className="font-medium">
+      <fieldset className="grid gap-2 text-sm">
+        <legend className="mb-2 font-medium">
           Does this change require more implementation?
         </legend>
         <p className="text-muted-foreground">
