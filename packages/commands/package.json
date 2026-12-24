@@ -42,7 +42,7 @@
     "@werkli/contracts": "workspace:*",
     "@werkli/database": "workspace:*",
     "@werkli/policy": "workspace:*",
-    "drizzle-orm": "^0.44.5",
+    "drizzle-orm": "^0.45.4",
     "sharp": "^0.35.6"
   },
   "devDependencies": {
