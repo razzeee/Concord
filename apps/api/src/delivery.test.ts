@@ -2,8 +2,38 @@ import { afterEach, expect, test, vi } from "vitest";
 import {
   forgeDelivery,
   forgejoDelivery,
+  keepPendingReview,
   reviewTransition,
 } from "./delivery.js";
+
+test.each([
+  ["ready", 130, "draft", 120, true],
+  ["draft", 120, "ready", 130, false],
+  ["ready", 130, "draft", 130, true],
+  ["draft", 130, "ready", 130, false],
+  ["ready", 130, "ready", 130, false],
+  ["ready", 130, "synchronized", 140, true],
+  ["ready", 130, "draft", "invalid", true],
+  ["ready", 130, "draft", "", true],
+  ["ready", "invalid", "draft", 120, false],
+  ["ready", 130, "closed", 140, false],
+  ["closed", 130, "ready", 130, false],
+  ["ready", 130, "closed", 130, true],
+] as const)(
+  "pending %s at %s against %s at %s",
+  (prior, at, next, time, keep) => {
+    const timestamp = (value: string | number) =>
+      typeof value === "string" ? value : new Date(value * 1000).toISOString();
+    expect(
+      keepPendingReview(
+        { signedAction: prior, sourceTimestamp: timestamp(at) },
+        next,
+        timestamp(time),
+        "ready",
+      ),
+    ).toBe(keep);
+  },
+);
 
 test.each([
   ["opened", "done", null, 10, 5, "apply"],

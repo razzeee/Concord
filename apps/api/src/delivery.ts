@@ -7,8 +7,29 @@ import {
   createGitForgeProvider,
   GitForgeRequestError,
   parseGitForgeType,
+  requestTimestamp,
   type GitForgePullRequestEvent,
 } from "@werkli/git";
+
+export function keepPendingReview(
+  pending: Record<string, unknown>,
+  action: string,
+  timestamp: string,
+  live: string,
+) {
+  const prior = pending.signedAction;
+  if (prior === "synchronized") return false;
+  if (action === "synchronized") return true;
+  const previous = requestTimestamp(
+    pending.signedTimestamp ?? pending.sourceTimestamp,
+  );
+  const incoming = requestTimestamp(timestamp);
+  if (previous !== incoming) return previous > incoming;
+  const matches = (value: unknown) =>
+    value === live ||
+    (live !== "closed" && (value === "opened" || value === "reopened"));
+  return matches(prior) && !matches(action);
+}
 
 export function reviewTransition({
   action,

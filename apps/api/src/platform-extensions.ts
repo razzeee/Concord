@@ -574,7 +574,12 @@ import {
   storePendingWorkbenchAttachment,
   WorkbenchAttachmentError,
 } from "./workbench-attachments.js";
-import { DeliveryError, forgeDelivery, reviewTransition } from "./delivery.js";
+import {
+  DeliveryError,
+  forgeDelivery,
+  keepPendingReview,
+  reviewTransition,
+} from "./delivery.js";
 import {
   createWorkspaceContextLookup,
   loadThreadSystemContext,
@@ -9195,6 +9200,8 @@ export function registerPlatformExtensionRoutes(
       return "write_failed";
     if (!current && evidence.incomplete) return "write_failed";
     if ("receipt" in event || !current) return "unchanged";
+    const signedAction =
+      "action" in event ? (event.readinessChange ?? event.action) : undefined;
     const observe = (
       sourceTimestamp: string,
       uncertain: boolean,
@@ -9219,7 +9226,7 @@ export function registerPlatformExtensionRoutes(
           readiness: current.readiness,
           ...(legacy && hold && { legacyStatus: before.status }),
           uncertain,
-          ...(uncertain && { receiptId }),
+          ...(uncertain && { receiptId, signedAction }),
           ...(recheck &&
             "sourceTimestamp" in event && {
               rechecked: true,
@@ -9272,232 +9279,278 @@ export function registerPlatformExtensionRoutes(
         return "write_failed";
       sourceTimestamp = live.updatedAt;
     }
-    const [prior] = await db
-      .select()
-      .from(auditEvents)
-      .where(
-        and(
-          scope,
-          eq(auditEvents.action, "story.review_observed"),
-          activeStoryObservation(),
-          sql`${auditEvents.metadata}->>'linkId' is not distinct from ${linkId ?? null}`,
-          sql`${auditEvents.metadata}->>'uncertain' = 'false'`,
-          sql`${auditEvents.metadata}->>'pullRequestUrl'=${pullRequest.url}`,
-          sql`${auditEvents.metadata}->>'repositoryId'=${source.connectionId}`,
-          sql`${auditEvents.metadata}->>'sourceGeneration'=${String(source.sourceGeneration)}`,
-        ),
-      )
-      .orderBy(desc(auditEvents.id))
-      .limit(1);
-    const at = Date.parse(sourceTimestamp);
-    const last = prior?.metadata;
-    if (legacy && !retained) {
-      const others = evidence.requests.filter((pr) => pr !== current);
-      before.status =
-        others.some((pr) => pr.state === "open" && pr.readiness === "ready") ||
-        (last?.state === "open" && last.readiness === "ready")
-          ? "in-review"
-          : last || others.length || evidence.activeThreads
-            ? "in-progress"
-            : "not-started";
-    }
-    const manual =
-      decision?.createdAt.getTime() ??
-      (before.status === "done" ? run.createdAt.getTime() : null);
-    const listedAt = Date.parse(current.updatedAt);
-    const lastAt = Date.parse(String(last?.sourceTimestamp));
-    const signedAt =
-      "sourceTimestamp" in event ? Date.parse(event.sourceTimestamp) : at;
-    const readinessChange =
-      "action" in event && event.action === "synchronized"
-        ? event.readinessChange
-        : undefined;
-    if (
-      (manual !== null || !last) &&
-      action === "synchronized" &&
-      !readinessChange &&
-      !recheck
-    )
-      return "unchanged";
-    const hasSettledState = last && "settledState" in last;
-    const previousState = hasSettledState ? last.settledState : last?.state;
-    const lastSignedAt = last?.signedTimestamp
-      ? Date.parse(String(last.signedTimestamp))
-      : lastAt;
-    const signedReadiness =
-      readinessChange !== undefined && readinessChange === current.readiness;
-    const matchesAction =
-      !("pullRequest" in event) ||
-      (event.pullRequest.state === current.state &&
-        (!readinessChange || signedReadiness));
-    const newerAction =
-      "pullRequest" in event &&
-      matchesAction &&
-      (signedReadiness || action === "closed" || action === "reopened") &&
-      (manual === null || signedAt > manual) &&
-      (!last || signedAt > lastSignedAt);
-    const reviewChanged =
-      newerAction ||
-      previousState !== current.state ||
-      (action !== "closed" &&
-        !hasSettledState &&
-        last?.readiness !== current.readiness);
-    const laterAction =
-      last?.rechecked &&
-      newerAction &&
-      last.state === current.state &&
-      listedAt >= lastAt;
-    if (at < lastAt && !laterAction) return "unchanged";
-    if (recheck && !matchesAction) {
-      await observe(sourceTimestamp, false, !!retained, previousState ?? null);
-      return "unchanged";
-    }
-    const tied = at === lastAt && !laterAction;
-    if (tied && !reviewChanged && !recheck) return "unchanged";
-    if (
-      !recheck &&
-      !("snapshot" in event) &&
-      manual !== null &&
-      at < manual &&
-      listedAt < manual
-    )
-      return "unchanged";
-    let decisionTime = signedAt;
-    if ("snapshot" in event && action === "opened")
-      decisionTime =
-        before.status === "done"
-          ? Math.min(
-              event.linkedAt.getTime(),
-              Date.parse(event.snapshot.createdAt),
-            )
-          : event.linkedAt.getTime();
-    const transition = reviewTransition({
-      at: decisionTime,
-      action,
-      status: before.status,
-      previous: previousState ? String(previousState) : null,
-      manual,
-      reviewChanged,
-      signedReadiness,
-      verified: recheck,
-    });
-    const mismatch =
-      (evidence.status !== "in-review" && evidence.incomplete) ||
-      (!recheck &&
-        "pullRequest" in event &&
-        (current.headSha !== event.pullRequest.head.revision ||
-          !matchesAction)) ||
-      listedAt !== at;
-    const uncertain =
-      transition === "verify" || (!!tied && !recheck) || mismatch;
-    let completion: MergeReceipt["storyOutcome"] | undefined;
-    if (
-      !uncertain &&
-      transition === "apply" &&
-      action === "closed" &&
-      evidence.completionVerified
-    ) {
-      const merged = evidence.requests.find(
-        (pr) =>
-          pr.state === "merged" &&
-          pr.mergedAt &&
-          Date.parse(pr.mergedAt) <= at &&
-          (manual === null || Date.parse(pr.mergedAt) > manual),
-      );
-      if (merged?.mergeReceipt?.sourceGeneration) {
-        const origin = await deliveryRepository(workspaceId, {
-          connectionId: merged.connectionId,
-          sourceGeneration: merged.mergeReceipt.sourceGeneration,
-        });
-        if (!origin) return "unchanged";
-        const detail = await forgeProviderFor(
-          origin.forge,
-          options.encryptionKey,
-        )
-          .getPullRequest(origin.fullName, merged.number)
-          .catch(() => null);
+    return withReviewLease(
+      db,
+      `observation:${source.connectionId}:${source.sourceGeneration}:${pullRequest.number}`,
+      async () => {
+        const uncertainKey = sql`case when action='story.review_observed' then metadata->>'uncertain' end`;
+        const observations = await db
+          .selectDistinctOn([uncertainKey], {
+            id: auditEvents.id,
+            metadata: auditEvents.metadata,
+          })
+          .from(auditEvents)
+          .where(
+            and(
+              scope,
+              or(
+                reviewReset(),
+                and(
+                  eq(auditEvents.action, "story.review_observed"),
+                  activeStoryObservation(),
+                  sql`${auditEvents.metadata}->>'linkId' is not distinct from ${linkId ?? null}`,
+                  sql`metadata->>'uncertain' in ('true','false')`,
+                  sql`${auditEvents.metadata}->>'pullRequestUrl'=${pullRequest.url}`,
+                  sql`${auditEvents.metadata}->>'repositoryId'=${source.connectionId}`,
+                  sql`${auditEvents.metadata}->>'sourceGeneration'=${String(source.sourceGeneration)}`,
+                ),
+              ),
+            ),
+          )
+          .orderBy(uncertainKey, desc(auditEvents.id))
+          .limit(3);
+        const prior = observations.find(
+          (row) => row.metadata.uncertain === false,
+        );
+        const latest = observations.sort((a, b) => b.id - a.id)[0]?.metadata;
+        const pending =
+          latest?.uncertain === true && typeof latest.receiptId === "string"
+            ? latest
+            : undefined;
+        if (recheck && pending?.receiptId !== receiptId) return "unchanged";
         if (
-          !detail?.merged ||
-          detail.number !== merged.number ||
-          detail.url !== merged.url ||
-          detail.headSha !== merged.headSha ||
-          !detail.mergedAt ||
-          Date.parse(detail.mergedAt) !== Date.parse(merged.mergedAt!) ||
-          detail.mergeRevision !== merged.mergeSha
+          pending &&
+          !recheck &&
+          (!signedAction ||
+            keepPendingReview(
+              pending,
+              signedAction,
+              sourceTimestamp,
+              current.state === "closed" ? "closed" : current.readiness,
+            ))
+        )
+          return "unchanged";
+        const at = Date.parse(sourceTimestamp);
+        const last = prior?.metadata;
+        if (legacy && !retained) {
+          const others = evidence.requests.filter((pr) => pr !== current);
+          before.status =
+            others.some(
+              (pr) => pr.state === "open" && pr.readiness === "ready",
+            ) ||
+            (last?.state === "open" && last.readiness === "ready")
+              ? "in-review"
+              : last || others.length || evidence.activeThreads
+                ? "in-progress"
+                : "not-started";
+        }
+        const manual =
+          decision?.createdAt.getTime() ??
+          (before.status === "done" ? run.createdAt.getTime() : null);
+        const listedAt = Date.parse(current.updatedAt);
+        const lastAt = Date.parse(String(last?.sourceTimestamp));
+        const signedAt =
+          "sourceTimestamp" in event ? Date.parse(event.sourceTimestamp) : at;
+        const readinessChange =
+          "action" in event && event.action === "synchronized"
+            ? event.readinessChange
+            : undefined;
+        if (before.status === "done" && action === "synchronized" && !recheck)
+          return "unchanged";
+        if (
+          (manual !== null || !last) &&
+          action === "synchronized" &&
+          !readinessChange &&
+          !recheck
+        )
+          return "unchanged";
+        const hasSettledState = last && "settledState" in last;
+        const previousState = hasSettledState ? last.settledState : last?.state;
+        const lastSignedAt = last?.signedTimestamp
+          ? Date.parse(String(last.signedTimestamp))
+          : lastAt;
+        const signedReadiness =
+          readinessChange !== undefined &&
+          readinessChange === current.readiness;
+        const matchesAction =
+          !("pullRequest" in event) ||
+          (event.pullRequest.state === current.state &&
+            (!readinessChange || signedReadiness));
+        const newerAction =
+          "pullRequest" in event &&
+          matchesAction &&
+          (signedReadiness || action === "closed" || action === "reopened") &&
+          (manual === null || signedAt > manual) &&
+          (!last || signedAt > lastSignedAt);
+        const reviewChanged =
+          newerAction ||
+          previousState !== current.state ||
+          (action !== "closed" &&
+            !hasSettledState &&
+            last?.readiness !== current.readiness);
+        const laterAction =
+          last?.rechecked &&
+          newerAction &&
+          last.state === current.state &&
+          listedAt >= lastAt;
+        if (at < lastAt && !laterAction) return "unchanged";
+        if (recheck && !matchesAction) {
+          await observe(
+            sourceTimestamp,
+            false,
+            !!retained,
+            previousState ?? null,
+          );
+          return "unchanged";
+        }
+        const tied = at === lastAt && !laterAction;
+        if (tied && !reviewChanged && !recheck) return "unchanged";
+        if (
+          !recheck &&
+          !("snapshot" in event) &&
+          manual !== null &&
+          at < manual &&
+          listedAt < manual
+        )
+          return "unchanged";
+        let decisionTime = signedAt;
+        if ("snapshot" in event && action === "opened")
+          decisionTime =
+            before.status === "done"
+              ? Math.min(
+                  event.linkedAt.getTime(),
+                  Date.parse(event.snapshot.createdAt),
+                )
+              : event.linkedAt.getTime();
+        const transition = reviewTransition({
+          at: decisionTime,
+          action,
+          status: before.status,
+          previous: previousState ? String(previousState) : null,
+          manual,
+          reviewChanged,
+          signedReadiness,
+          verified: recheck,
+        });
+        const mismatch =
+          (evidence.status !== "in-review" && evidence.incomplete) ||
+          (!recheck &&
+            "pullRequest" in event &&
+            (current.headSha !== event.pullRequest.head.revision ||
+              !matchesAction)) ||
+          listedAt !== at;
+        const uncertain =
+          transition === "verify" || (!!tied && !recheck) || mismatch;
+        let completion: MergeReceipt["storyOutcome"] | undefined;
+        if (
+          !uncertain &&
+          transition === "apply" &&
+          action === "closed" &&
+          evidence.completionVerified
+        ) {
+          const merged = evidence.requests.find(
+            (pr) =>
+              pr.state === "merged" &&
+              pr.mergedAt &&
+              Date.parse(pr.mergedAt) <= at &&
+              (manual === null || Date.parse(pr.mergedAt) > manual),
+          );
+          if (merged?.mergeReceipt?.sourceGeneration) {
+            const origin = await deliveryRepository(workspaceId, {
+              connectionId: merged.connectionId,
+              sourceGeneration: merged.mergeReceipt.sourceGeneration,
+            });
+            if (!origin) return "unchanged";
+            const detail = await forgeProviderFor(
+              origin.forge,
+              options.encryptionKey,
+            )
+              .getPullRequest(origin.fullName, merged.number)
+              .catch(() => null);
+            if (
+              !detail?.merged ||
+              detail.number !== merged.number ||
+              detail.url !== merged.url ||
+              detail.headSha !== merged.headSha ||
+              !detail.mergedAt ||
+              Date.parse(detail.mergedAt) !== Date.parse(merged.mergedAt!) ||
+              detail.mergeRevision !== merged.mergeSha
+            )
+              return "write_failed";
+            completion = (
+              await recordMerge(ctx, requestId, origin, detail, "host", {
+                mergeLease,
+              })
+            ).storyOutcome;
+            if (completion === "write_failed" || completion === "story_changed")
+              return completion;
+          }
+        }
+        const target =
+          evidence.status === "in-review" ? "in-review" : "in-progress";
+        if (
+          !completion &&
+          !uncertain &&
+          transition === "apply" &&
+          target === before.status &&
+          row.repo.gitForgeConnectionId
+        ) {
+          const proposal = await deliveryReview(
+            db,
+            workspaceId,
+            run.connectionId,
+            storyId,
+            before.status,
+            { automaticOnly: true },
+          );
+          if (
+            proposal &&
+            proposal.status !== target &&
+            proposal.state !== "closed" &&
+            proposal.state !== "rejected"
+          )
+            return proposal.state === "unavailable"
+              ? "write_failed"
+              : "awaiting_review";
+        }
+        if (
+          !completion &&
+          !uncertain &&
+          transition === "apply" &&
+          target !== before.status
+        ) {
+          const result = await publish(
+            target,
+            action,
+            sourceTimestamp,
+            "Linked review",
+          ).catch(async (error) => {
+            if (legacy) await observe(sourceTimestamp, true, true);
+            throw error;
+          });
+          if (result === "write_failed") {
+            if (legacy) await observe(sourceTimestamp, true, true);
+            return "write_failed";
+          }
+        }
+        await observe(
+          sourceTimestamp,
+          uncertain,
+          !completion && (target !== before.status || !!retained),
+          recheck && manual !== null && signedAt < manual
+            ? (previousState ?? null)
+            : undefined,
+        );
+        if (
+          mismatch &&
+          !tied &&
+          (manual === null || at > manual) &&
+          !(listedAt > at)
         )
           return "write_failed";
-        completion = (
-          await recordMerge(ctx, requestId, origin, detail, "host", {
-            mergeLease,
-          })
-        ).storyOutcome;
-        if (completion === "write_failed" || completion === "story_changed")
-          return completion;
-      }
-    }
-    const target =
-      evidence.status === "in-review" ? "in-review" : "in-progress";
-    if (
-      !completion &&
-      !uncertain &&
-      transition === "apply" &&
-      target === before.status &&
-      row.repo.gitForgeConnectionId
-    ) {
-      const proposal = await deliveryReview(
-        db,
-        workspaceId,
-        run.connectionId,
-        storyId,
-        before.status,
-        { automaticOnly: true },
-      );
-      if (
-        proposal &&
-        proposal.status !== target &&
-        proposal.state !== "closed" &&
-        proposal.state !== "rejected"
-      )
-        return proposal.state === "unavailable"
-          ? "write_failed"
-          : "awaiting_review";
-    }
-    if (
-      !completion &&
-      !uncertain &&
-      transition === "apply" &&
-      target !== before.status
-    ) {
-      const result = await publish(
-        target,
-        action,
-        sourceTimestamp,
-        "Linked review",
-      ).catch(async (error) => {
-        if (legacy) await observe(sourceTimestamp, true, true);
-        throw error;
-      });
-      if (result === "write_failed") {
-        if (legacy) await observe(sourceTimestamp, true, true);
-        return "write_failed";
-      }
-    }
-    await observe(
-      sourceTimestamp,
-      uncertain,
-      !completion && (target !== before.status || !!retained),
-      recheck && manual !== null && signedAt < manual
-        ? (previousState ?? null)
-        : undefined,
+        return completion ?? "unchanged";
+      },
     );
-    if (
-      mismatch &&
-      !tied &&
-      (manual === null || at > manual) &&
-      !(listedAt > at)
-    )
-      return "write_failed";
-    return completion ?? "unchanged";
   }
 
   async function storyListWork(
@@ -9950,6 +10003,14 @@ export function registerPlatformExtensionRoutes(
     else pending.delete(id);
   }
 
+  function reviewReset() {
+    return and(
+      eq(auditEvents.action, "story.delivery"),
+      sql`metadata->>'cause' is distinct from 'linked-review'`,
+      sql`(metadata ? 'scopeChanged' or metadata->>'from' <> metadata->>'to')`,
+    );
+  }
+
   async function uncertainStoryObservations(
     workspaceId: string,
     storyId: string,
@@ -9968,14 +10029,7 @@ export function registerPlatformExtensionRoutes(
           eq(auditEvents.workspaceId, workspaceId),
           eq(auditEvents.targetId, storyId),
           activeStoryObservation(),
-          or(
-            eq(auditEvents.action, "story.review_observed"),
-            and(
-              eq(auditEvents.action, "story.delivery"),
-              sql`metadata->>'cause' is distinct from 'linked-review'`,
-              sql`(metadata ? 'scopeChanged' or metadata->>'from' <> metadata->>'to')`,
-            ),
-          ),
+          or(eq(auditEvents.action, "story.review_observed"), reviewReset()),
           sql`${auditEvents.metadata}->>'connectionId'=${connectionId}`,
         ),
       )

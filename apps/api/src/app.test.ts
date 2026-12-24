@@ -14402,7 +14402,7 @@ Merged in 2024. Tracker: completed.
     });
     async function send(
       action: string,
-      seconds: number,
+      seconds: number | string,
       request = pr,
       deliveryId = crypto.randomUUID(),
       expected = 202,
@@ -14415,9 +14415,10 @@ Merged in 2024. Tracker: completed.
           : provider === "gitlab"
             ? "opened"
             : "open";
-      request.updated_at = new Date(
-        Date.parse(created) + 1000 * seconds,
-      ).toISOString();
+      request.updated_at =
+        typeof seconds === "string"
+          ? seconds
+          : new Date(Date.parse(created) + 1000 * seconds).toISOString();
       const payload = JSON.stringify(
         provider === "gitlab"
           ? {
@@ -14515,7 +14516,15 @@ Merged in 2024. Tracker: completed.
       if (startWork) await index(head, "", true);
       else await accepted("in-review");
     }
+    const boardDelivery = async () =>
+      (
+        await app.inject({
+          headers,
+          url: `${base}/artifacts?type=story&storyWork=true`,
+        })
+      ).json().artifacts[0].delivery;
     return {
+      boardDelivery,
       read,
       index,
       stage,
@@ -18124,6 +18133,232 @@ Merged in 2024. Tracker: completed.
     });
     expect(writes()).toBe(2);
   }, 60000);
+
+  test.each([
+    "ready first",
+    "reopened first",
+    "opened",
+    "edit",
+    "closed",
+    "manual",
+    "manual during retry",
+  ])(
+    "a signed opening or reopening after Done survives readiness: %s",
+    async (mode) => {
+      const {
+        boardDelivery,
+        index,
+        read,
+        send,
+        writes,
+        pr,
+        base,
+        path,
+        headers,
+        ready,
+        created,
+        mock,
+      } = await linkedReviewFixture(
+        "gitlab",
+        true,
+        mode === "opened" ? "missed opening" : false,
+      );
+      pr.draft = true;
+      if (mode === "opened") pr.state = "closed";
+      else await send("closed", 1);
+      const manual = async (action: string) => {
+        const response = await app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/delivery`,
+          payload: { path, baseRevision: head, action },
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        await index(head, "", true);
+      };
+      await manual("done");
+      const live = {
+        ...pr,
+        state: "opened",
+        draft: false,
+        updated_at: new Date(
+          Date.parse(created) + (mode === "edit" ? 135000 : 130000),
+        ).toISOString(),
+      };
+      mock.mockImplementation(async (input) =>
+        Response.json(String(input).endsWith("/3") ? live : [live]),
+      );
+      const readiness = () => send(ready, 130, { ...pr, draft: false });
+      if (mode === "ready first") await readiness();
+      await send(mode === "opened" ? "opened" : "reopened", 120, { ...pr });
+      if (mode !== "ready first") await readiness();
+      if (mode === "edit")
+        await send("description", 135, { ...pr, draft: false });
+      expect((await read()).delivery).toMatchObject({
+        status: "done",
+        uncertain: true,
+        canRetry: true,
+      });
+      expect(await boardDelivery()).toMatchObject({
+        status: "done",
+        uncertain: true,
+      });
+      expect(writes()).toBe(2);
+      if (mode === "closed") {
+        live.state = "closed";
+        live.updated_at = new Date(Date.parse(created) + 140000).toISOString();
+        await send("closed", 140, { ...pr, draft: false });
+      }
+      if (mode === "manual") await manual("reopen");
+      if (mode === "manual during retry") {
+        mock.mockImplementation(async (input) => {
+          if (!String(input).endsWith("/3")) return Response.json([live]);
+          mock.mockImplementation(async () => Response.json([live]));
+          await manual("reopen");
+          return Response.json(live);
+        });
+      }
+      const initial = writes();
+      const applies = mode !== "closed" && !mode.startsWith("manual");
+      for (let i = 0; i < 2; i++) {
+        const response = await app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/retry-review`,
+          payload: { path },
+        });
+        expect(response.statusCode, response.body).toBe(204);
+        expect(writes()).toBe(
+          initial + Number(applies || mode === "manual during retry"),
+        );
+        if (applies && !i) await index(head, "", true);
+      }
+      const status = applies
+        ? "in-review"
+        : mode.startsWith("manual")
+          ? "in-progress"
+          : "done";
+      for (const delivery of [(await read()).delivery, await boardDelivery()])
+        expect(delivery).toEqual({ status, assignees: [] });
+    },
+    60000,
+  );
+
+  test.each([
+    "delayed",
+    "ordered",
+    "tie",
+    "reverse tie",
+    "reset",
+    "observed reset",
+    "invalid",
+    "missing",
+    "during retry",
+  ])(
+    "a pending signed ready action survives %s delivery",
+    async (mode) => {
+      const {
+        boardDelivery,
+        index,
+        read,
+        send,
+        writes,
+        pr,
+        base,
+        path,
+        headers,
+        ready,
+        created,
+        mock,
+      } = await linkedReviewFixture(
+        "gitlab",
+        true,
+        mode === "observed reset" ? false : "missed opening",
+      );
+      if (mode.endsWith("reset")) {
+        const reset = await app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/delivery`,
+          payload: { path, baseRevision: head, action: "not-started" },
+        });
+        expect(reset.statusCode, reset.body).toBe(200);
+        await index(head, "", true);
+      }
+      const initial = writes();
+      const status = mode.endsWith("reset") ? "not-started" : "in-progress";
+      const live = {
+        ...pr,
+        updated_at: new Date(
+          Date.parse(created) + (mode === "delayed" ? 130 : 135) * 1000,
+        ).toISOString(),
+      };
+      const retry = async () => {
+        const response = await app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/retry-review`,
+          payload: { path },
+        });
+        expect(response.statusCode, response.body).toBe(204);
+      };
+      const latest = () => send(ready, 130, { ...pr, draft: false });
+      const earlier = () =>
+        send(
+          ready,
+          mode.includes("tie")
+            ? 130
+            : mode === "invalid"
+              ? "bad-date"
+              : mode === "missing"
+                ? ""
+                : 120,
+          { ...pr, draft: true },
+        );
+      let interrupt = false;
+      mock.mockImplementation(async (input) => {
+        if (!String(input).endsWith("/3")) return Response.json([live]);
+        if (interrupt) {
+          interrupt = false;
+          await latest();
+        }
+        return Response.json(live);
+      });
+      if (mode === "during retry") {
+        await earlier();
+        interrupt = true;
+        await retry();
+        expect(interrupt).toBe(false);
+      } else if (mode === "ordered" || mode === "reverse tie") {
+        await earlier();
+        await latest();
+      } else {
+        await latest();
+        await latest();
+        await earlier();
+      }
+      await send("description", 135, { ...pr });
+      expect((await read()).delivery).toMatchObject({
+        status,
+        uncertain: true,
+        canRetry: true,
+      });
+      expect(await boardDelivery()).toMatchObject({
+        status,
+        uncertain: true,
+      });
+      expect(writes()).toBe(initial);
+      await retry();
+      expect(writes()).toBe(initial + 1);
+      await index(head, "", true);
+      await latest();
+      await retry();
+      expect(writes()).toBe(initial + 1);
+      for (const delivery of [(await read()).delivery, await boardDelivery()])
+        expect(delivery).toEqual({ status: "in-review", assignees: [] });
+    },
+    60000,
+  );
 
   test.each([
     ["github", "ready"],
