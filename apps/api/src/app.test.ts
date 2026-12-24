@@ -14079,6 +14079,7 @@ integration("walking-skeleton API", () => {
       storyRevision?: string,
       content?: string,
       storyDecisionRevision?: string,
+      storyStatusRevision?: string,
     ) {
       head = revision;
       if (!accepted) {
@@ -14140,6 +14141,7 @@ Merged in 2024. Tracker: completed.
             ...file,
             storyRevision,
             storyDecisionRevision,
+            storyStatusRevision,
           })),
           ...Object.entries(neighbors).map(([id, column]) => ({
             path: `context/product/stories/${id}.md`,
@@ -19808,6 +19810,8 @@ Merged in 2024. Tracker: completed.
     "unrelated",
     "matching Git edit",
     "owner edit",
+    "rename",
+    "rename competing",
     "unrelated departure",
     "same departure",
     "later departure",
@@ -20006,6 +20010,9 @@ Merged in 2024. Tracker: completed.
           : scenario === "changed team" || scenario === "another actor"
             ? [ada]
             : [sam];
+      const renamed = scenario.startsWith("rename")
+        ? "context/product/stories/renamed.md"
+        : undefined;
       await stage(
         current,
         `delivery: {status: not-started, assignees: ${JSON.stringify(team)}}`,
@@ -20013,14 +20020,16 @@ Merged in 2024. Tracker: completed.
         scenario.includes("criteria") ? "Refunded" : "Paid",
         "approved",
         scenario === "owner edit" ? "Design" : "Product",
-        undefined,
+        renamed,
         scenario === "multiple" || scenario === "another actor"
           ? head
           : scenario === "unrelated" || scenario === "other source"
             ? assigned
             : current,
         undefined,
-        scenario === "owner edit" ? assigned : undefined,
+        scenario === "owner edit" || scenario === "rename"
+          ? assigned
+          : undefined,
       );
       if (scenario === "other source")
         await database.db
@@ -20028,13 +20037,26 @@ Merged in 2024. Tracker: completed.
           .set({ sourceGeneration: 2 })
           .where(eq(repositoryRevisions.revision, current));
       await processRevision(current);
-      const detail = await read();
+      const detail = await read(renamed);
       const notice = (
         await app.inject({
           headers: peer,
-          url: `${base}/artifact?path=${path}`,
+          url: `${base}/artifact?path=${renamed ?? path}`,
         })
       ).json().assignedBy;
+      if (renamed) {
+        expect((await read()).assignedBy).toBeUndefined();
+        if (scenario === "rename") {
+          expect(detail.deliveryHistory).toMatchObject([
+            { cause: "assign", actor: "Administrator", added: [sam] },
+          ]);
+          expect(notice).toBe("Administrator");
+        } else {
+          expect(detail.deliveryHistory[0].cause).toBe("git");
+          expect(notice).toBeUndefined();
+        }
+        return;
+      }
       if (scenario === "another actor") {
         expect(
           detail.deliveryHistory.map((event: { cause: string }) => event.cause),
@@ -21757,9 +21779,15 @@ Merged in 2024. Tracker: completed.
 
   test.each(
     ["keep-done", "reopen"].flatMap((decision) =>
-      ["exact", "unrelated", "edited", "owner", "source", "restored"].map(
-        (mode) => ({ decision, mode }),
-      ),
+      [
+        "exact",
+        "unrelated",
+        "edited",
+        "owner",
+        "source",
+        "restored",
+        "assignment",
+      ].map((mode) => ({ decision, mode })),
     ),
   )(
     "a Done Story requires a publication decision: $decision $mode",
@@ -21896,6 +21924,11 @@ Merged in 2024. Tracker: completed.
       repositoryFiles = [{ path, content: published }];
       if (mode === "exact") await index(revision, "", true);
       else {
+        if (mode === "assignment")
+          await writeFile(
+            join(root, path),
+            published.replace("@ada@team.example", "@sam@team.example"),
+          );
         if (mode === "edited")
           await writeFile(
             join(root, path),
@@ -21935,6 +21968,7 @@ Merged in 2024. Tracker: completed.
           fileRevision,
           git("show", `HEAD:${path}`) + "\n",
           mode === "owner" || mode === "source" ? revision : undefined,
+          mode === "assignment" ? revision : undefined,
         );
         if (mode === "source") {
           await database.db
@@ -21949,6 +21983,29 @@ Merged in 2024. Tracker: completed.
         await processRevision(current);
       }
       const detail = await read();
+      if (mode === "assignment") {
+        const status = decision === "keep-done" ? "done" : "in-progress";
+        expect(detail.delivery.scopeChanged).toBeUndefined();
+        expect(detail.deliveryHistory).toMatchObject([
+          {
+            cause: "git",
+            actor: null,
+            from: status,
+            to: status,
+            added: ["@sam@team.example"],
+            removed: ["@ada@team.example"],
+          },
+          {
+            cause: decision === "keep-done" ? "done" : "reopen",
+            actor: "Administrator",
+            from: "done",
+            to: status,
+            added: [],
+            removed: [],
+          },
+        ]);
+        return;
+      }
       if (["edited", "source", "restored"].includes(mode)) {
         expect(detail.deliveryHistory[0]).toMatchObject({
           cause: "git",

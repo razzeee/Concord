@@ -6315,6 +6315,7 @@ async function recordExternalDelivery(
   const stories = await tx
     .select({
       run: indexedContextArtifacts.runId,
+      decisionRevision: indexedContextArtifacts.storyDecisionRevision,
       storyRevision: sql<
         string | null
       >`coalesce(${indexedContextArtifacts.storyDecisionRevision},${indexedContextArtifacts.storyRevision})`,
@@ -6570,7 +6571,7 @@ async function recordExternalDelivery(
       join context_drafts d on d.workspace_id=${data.workspaceId} and d.connection_id=${data.connectionId}
         and d.base_source_generation=${sourceGeneration} and d.path=s.path and d.artifact->>'id'=s.stable_id
         and d.status='published' and d.rendered_markdown=d.published_markdown
-        and d.published_revision in (${data.revision},coalesce(s.story_decision_revision,s.story_revision))
+        and d.published_revision in (${data.revision},coalesce(s.story_status_revision,s.story_decision_revision,s.story_revision))
       join audit_events a on a.workspace_id=d.workspace_id and a.action='context_draft.publication_requested'
         and a.metadata->>'deliveryDraftId'=d.id::text
         and a.metadata->>'deliveryHash'=encode(sha256(convert_to(d.published_markdown,'UTF8')),'hex')
@@ -6596,7 +6597,9 @@ async function recordExternalDelivery(
     const published =
       recorded.some((row) => row.metadata.revision === data.revision) ||
       (!!skipped &&
-        skipped.storyPath === story.path &&
+        (skipped.storyPath === story.path ||
+          (skipped.cause === "assign" &&
+            skipped.revision === story.decisionRevision)) &&
         skipped.revision === story.storyRevision);
 
     const before = read(old?.properties.delivery);
@@ -6698,18 +6701,26 @@ async function recordExternalDelivery(
         after.status !== "not-started"
       )
         transitions.push(story.id);
-      await recordAudit(tx, {
+      const deliveryAudit = {
         workspaceId: data.workspaceId,
-        actorId: publication?.actorId ?? null,
-        action: "story.delivery",
-        targetType: "story",
+        action: "story.delivery" as const,
+        targetType: "story" as const,
         targetId: story.id,
         requestId: jobId,
-        outcome: "succeeded",
+        outcome: "succeeded" as const,
+      };
+      const indexedEvent = {
+        connectionId: data.connectionId,
+        revision: data.revision,
+        sourceGeneration,
+        at: new Date().toISOString(),
+        to: after.status,
+      };
+      await recordAudit(tx, {
+        ...deliveryAudit,
+        actorId: publication?.actorId ?? null,
         metadata: {
-          connectionId: data.connectionId,
-          revision: data.revision,
-          sourceGeneration,
+          ...indexedEvent,
           cause: publication
             ? after.status === "done"
               ? "done"
@@ -6717,13 +6728,24 @@ async function recordExternalDelivery(
             : "git",
           ...(scopeChanged && { scopeChanged: !publication }),
           actor: publication?.actor ?? null,
-          at: new Date().toISOString(),
           from: before.status,
-          to: after.status,
-          added: published ? [] : added,
-          removed: published ? [] : removed,
+          added: published || publication ? [] : added,
+          removed: published || publication ? [] : removed,
         },
       });
+      if (publication && !published && (added.length || removed.length))
+        await recordAudit(tx, {
+          ...deliveryAudit,
+          actorId: null,
+          metadata: {
+            ...indexedEvent,
+            cause: "git",
+            actor: null,
+            from: after.status,
+            added,
+            removed,
+          },
+        });
     }
     const newlyAssigned = new Set(added.map((ref) => ref.toLowerCase()));
     for (const { actorId, requestId, metadata } of departures) {
