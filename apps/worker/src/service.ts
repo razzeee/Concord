@@ -6993,6 +6993,24 @@ async function recordExternalDelivery(
         atDecision: decisionRemoved,
         later: laterRemoved,
       } = partition("removed", externalRemoved);
+      if (
+        laterChanges &&
+        statusChanged &&
+        !publication &&
+        decision === story.assignmentStatusRevision
+      ) {
+        const statusChange = history?.[laterChanges.length];
+        const removals = laterChanges.flatMap((change) => change.removed ?? []);
+        for (const handle of statusChange?.added ?? []) {
+          if (current.has(handle.toLowerCase())) continue;
+          const removal = removals.find(
+            (ref) => ref.toLowerCase() === handle.toLowerCase(),
+          );
+          if (!removal) continue;
+          decisionAdded.push(handle);
+          if (!hasAssignee(laterRemoved, removal)) laterRemoved.push(removal);
+        }
+      }
       const priorStatus =
         assignmentPublication &&
         statusChanged &&

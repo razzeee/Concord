@@ -24415,6 +24415,7 @@ Merged in 2024. Tracker: completed.
     ["forge_review", "start", "skipped restored scope"],
     ["forge_review", "start", "skipped administrative"],
     ["forge_review", "start", "skipped assignment"],
+    ["forge_review", "start", "skipped assignment removal"],
     ["forge_review", "in-review", "skipped assignment"],
     ["forge_review", "start", "skipped assignment incomplete"],
     ["forge_review", "start", "skipped assignment scope"],
@@ -25163,11 +25164,13 @@ Merged in 2024. Tracker: completed.
         if (timing.startsWith("skipped assignment")) {
           const starter = action === "start" ? ["@ada@team.example"] : [];
           const sam = "@sam@team.example";
+          const removal = timing.endsWith("removal");
+          const team = removal ? [] : [...starter, sam];
           if (timing.endsWith("unrelated"))
             firstParents[acceptedRevision] = [pinnedRevision];
           await stage(
             acceptedRevision,
-            `delivery: {status: ${nextStatus}, assignees: ${JSON.stringify([...starter, sam])}}`,
+            `delivery: {status: ${nextStatus}, assignees: ${JSON.stringify(team)}}`,
             false,
             timing.endsWith("scope") ? "Refunded" : "Paid",
             "approved",
@@ -25179,7 +25182,11 @@ Merged in 2024. Tracker: completed.
             timing.endsWith("reset") ? "8".repeat(40) : mergeSha,
             timing.endsWith("scope") ? mergeSha : undefined,
             [
-              { revision: mergeSha, added: [sam] },
+              {
+                revision: mergeSha,
+                added: removal ? [] : [sam],
+                removed: removal ? starter : [],
+              },
               ...(!timing.endsWith("incomplete")
                 ? [{ revision: pinnedRevision, added: starter }]
                 : []),
@@ -25189,6 +25196,10 @@ Merged in 2024. Tracker: completed.
           const rows = await positions(headers);
           const card = rows.find((row) => row.id === "internal-0")!;
           const detail = await read();
+          expect(detail.delivery).toMatchObject({
+            status: nextStatus,
+            assignees: team,
+          });
           expect(detail.reviewedUndoUntil).toBeUndefined();
           expect(detail.reviewedPlacement).toBeUndefined();
           expect(card.priority).not.toHaveProperty("reviewedPlacement");
@@ -25206,6 +25217,7 @@ Merged in 2024. Tracker: completed.
           expect(undo.statusCode, undo.body).toBe(409);
           if (
             timing === "skipped assignment" ||
+            removal ||
             timing.endsWith("incomplete")
           ) {
             expect(rows.map((row) => row.id)).toEqual([
@@ -25216,15 +25228,15 @@ Merged in 2024. Tracker: completed.
             expect(card.priority.version).toBe(
               response.json().placementVersion,
             );
-            if (timing === "skipped assignment")
+            if (timing === "skipped assignment" || removal)
               expect(detail.deliveryHistory).toMatchObject([
                 {
                   cause: "git",
                   actor: null,
                   from: nextStatus,
                   to: nextStatus,
-                  added: [sam],
-                  removed: [],
+                  added: removal ? [] : [sam],
+                  removed: removal ? starter : [],
                 },
                 {
                   cause: action,
