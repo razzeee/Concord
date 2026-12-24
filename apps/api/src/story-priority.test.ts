@@ -222,8 +222,8 @@ test.skipIf(!databaseUrl)(
     expect(accepted.map((result) => result.statusCode)).toEqual([200, 200]);
     expect(await ordered(viewer)).toEqual(["echo", "beta", "alpha", "delta"]);
     const race = await blockedMoves(lockRun, () => [
-      move(ada, "beta", "delta", "after"),
-      move(sam, "beta", "echo"),
+      move(ada, "delta", "beta"),
+      move(sam, "delta", "echo"),
     ]);
     expect(race.map((r) => r.statusCode).sort()).toEqual([200, 409]);
     expect(
@@ -244,7 +244,7 @@ test.skipIf(!databaseUrl)(
       (
         await undo(
           winner,
-          "beta",
+          "delta",
           race.find((r) => r.statusCode === 200)!.json().version,
         )
       ).statusCode,
