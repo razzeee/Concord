@@ -18197,6 +18197,116 @@ Merged in 2024. Tracker: completed.
     });
   }
   test.each([
+    "independent move",
+    "unrelated index",
+    "split gap",
+    "source replacement",
+    "changed scope",
+    "expiry",
+  ])(
+    "same-column Undo after %s",
+    async (mode) => {
+      const { index, workspaceId, headers, base } = await deliveryFixture(
+        "approved",
+        Object.fromEntries(
+          ["alpha", "beta", "delta", "echo", "foxtrot"].map((id) => [
+            id,
+            "not-started",
+          ]),
+        ),
+      );
+      await index(pinnedRevision, "delivery: {status: not-started}");
+      const list = async () =>
+        (
+          (
+            await app.inject({
+              headers,
+              url: `${base}/artifacts?type=story&storyWork=true`,
+            })
+          ).json().artifacts as {
+            id: string;
+            priority: { version: string; position: number };
+          }[]
+        ).sort((a, b) => a.priority.position - b.priority.position);
+      const initial = await list();
+      const move = (id: string, anchor: string, actor = headers) =>
+        app.inject({
+          headers: actor,
+          method: "POST",
+          url: `${base}/stories/priority`,
+          payload: {
+            id,
+            version: initial.find((row) => row.id === id)!.priority.version,
+            status: "not-started",
+            side: "before",
+            anchor,
+          },
+        });
+      const moved = await move("beta", "alpha");
+      expect(moved.statusCode, moved.body).toBe(200);
+      const peer = { origin, cookie: await signIn("other@example.com") };
+      const [user] = await database.db
+        .select()
+        .from(users)
+        .where(eq(users.email, "other@example.com"));
+      await database.db
+        .insert(workspaceMemberships)
+        .values({ workspaceId, userId: user!.id, roles: ["engineer"] });
+      const undo = (actor = headers) =>
+        app.inject({
+          headers: actor,
+          method: "POST",
+          url: `${base}/stories/priority`,
+          payload: {
+            id: "beta",
+            version: moved.json().version,
+            status: "not-started",
+            side: "undo",
+          },
+        });
+      expect((await undo(peer)).statusCode).toBe(409);
+      if (mode === "independent move" || mode === "split gap") {
+        const reordered = await move(
+          "foxtrot",
+          mode === "split gap" ? initial[2]!.id : "echo",
+          peer,
+        );
+        expect(reordered.statusCode, reordered.body).toBe(200);
+      } else if (mode === "expiry")
+        await database.db
+          .update(auditEvents)
+          .set({ createdAt: new Date(Date.now() - 31000) })
+          .where(
+            and(
+              eq(auditEvents.workspaceId, workspaceId),
+              eq(auditEvents.action, "story.priority"),
+            ),
+          );
+      else if (mode === "source replacement")
+        await database.db
+          .update(repositoryConnections)
+          .set({ sourceGeneration: 2 })
+          .where(eq(repositoryConnections.workspaceId, workspaceId));
+      else
+        await index(
+          "7".repeat(40),
+          "delivery: {status: not-started}",
+          false,
+          mode === "changed scope" ? "Different" : "Paid",
+        );
+      const before = await list();
+      const result = await undo();
+      const valid = mode === "independent move" || mode === "unrelated index";
+      expect(result.statusCode, result.body).toBe(valid ? 200 : 409);
+      const order = before.map((row) => row.id);
+      if (valid) order.splice(0, 2, "alpha", "beta");
+      expect((await list()).map((row) => row.id)).toEqual(order);
+      expect((await undo()).statusCode).toBe(409);
+    },
+    60000,
+  );
+
+  test.each([
     "appears",
     "disappears",
     "becomes uncertain",

@@ -11210,6 +11210,17 @@ export async function createApp(options: AppOptions) {
             "priority_conflict",
             "The order changed. Check the latest order and try again.",
           );
+          const [source] = await tx
+            .select({ generation: repositoryConnections.sourceGeneration })
+            .from(repositoryConnections)
+            .where(
+              and(
+                eq(repositoryConnections.id, run.connectionId),
+                isNull(repositoryConnections.deletedAt),
+              ),
+            )
+            .for("share");
+          if (!source) throw conflict;
           const locked = await tx.execute(
             sql`select id from context_index_runs where id=${run.id} and current for update`,
           );
@@ -11230,7 +11241,15 @@ export async function createApp(options: AppOptions) {
                 and(
                   eq(auditEvents.workspaceId, workspaceId),
                   eq(auditEvents.action, "story.priority"),
+                  eq(auditEvents.targetId, move.id),
                   sql`${auditEvents.metadata}->>'status'=${move.status}`,
+                  sql`${auditEvents.metadata}->>'connectionId'=${run.connectionId}`,
+                  sql`${auditEvents.metadata}->>'sourceGeneration'=${String(source.generation)}`,
+                  unchangedPlacementScope(
+                    run,
+                    sql`${move.id}`,
+                    sql`${auditEvents.metadata}->>'scopeRevision'`,
+                  ),
                 ),
               )
               .orderBy(desc(auditEvents.id))
@@ -11240,8 +11259,6 @@ export async function createApp(options: AppOptions) {
               event.actorId !== user.id ||
               event.metadata.version !== move.version ||
               event.metadata.side === "undo" ||
-              event.metadata.runId !== run.id ||
-              event.targetId !== move.id ||
               Date.now() - event.createdAt.getTime() > 30000
             )
               throw conflict;
@@ -11288,6 +11305,9 @@ export async function createApp(options: AppOptions) {
               previous: cards[from - 1]?.id,
               next: cards[from + 1]?.id,
               runId: run.id,
+              connectionId: run.connectionId,
+              sourceGeneration: source.generation,
+              scopeRevision: run.revision,
             },
           });
           return { position: target.position, version };
