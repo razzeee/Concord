@@ -145,6 +145,7 @@ import {
 import {
   parseContextSnapshot,
   hasAssignee,
+  storyAssignmentChanges,
   storyScopeChanged,
   validateContextDraft,
 } from "@werkli/context";
@@ -6434,6 +6435,7 @@ async function recordExternalDelivery(
     .select({
       run: indexedContextArtifacts.runId,
       decisionRevision: indexedContextArtifacts.storyDecisionRevision,
+      assignmentStatusRevision: indexedContextArtifacts.storyStatusRevision,
       assignmentHistory: indexedContextArtifacts.storyAssignmentHistory,
       fileRevision: indexedContextArtifacts.storyRevision,
       statusRevision: sql<
@@ -6782,6 +6784,19 @@ async function recordExternalDelivery(
         : effectiveStatus === after.status && after.assignees.length)
     )
       materialized.push(sql`(${story.id},${after.status})`);
+    const teamPublication =
+      (latest?.cause === "assign" || latest?.cause === "departure") &&
+      latest.from === latest.to &&
+      latest.to === after.status;
+    if (teamPublication) {
+      const decision = recorded.find(
+        ({ metadata }) =>
+          matchesStory(metadata) && metadata.from !== metadata.to,
+      );
+      before.status = decision
+        ? deliveryEventSchema.parse(decision.metadata).to
+        : effectiveStatus;
+    }
     const original = new Set(before.assignees.map((ref) => ref.toLowerCase()));
     for (const { metadata } of recorded)
       if (
@@ -6792,13 +6807,13 @@ async function recordExternalDelivery(
           original.add(ref.toLowerCase());
     const current = new Set(after.assignees.map((ref) => ref.toLowerCase()));
     const history = story.assignmentHistory;
-    const boundary =
-      history?.findIndex(
-        (entry) => entry.revision === (skipped?.revision ?? old?.fileRevision),
-      ) ?? -1;
+    const changes = storyAssignmentChanges(
+      history,
+      skipped?.revision ?? old?.fileRevision,
+    );
     const reassigned = new Set<string>();
-    if (!published && history && boundary >= 0)
-      for (const entry of history.slice(0, boundary + 1))
+    if (!published && changes)
+      for (const entry of changes)
         for (const handle of entry.added) reassigned.add(handle.toLowerCase());
     const added = after.assignees.filter(
       (ref) =>
@@ -6825,11 +6840,12 @@ async function recordExternalDelivery(
       story.properties.delivery !== undefined;
     const restoredStatus =
       restored &&
-      boundary > 0 &&
+      changes &&
+      changes.length > 1 &&
       story.statusRevision !== (skipped?.revision ?? old?.statusRevision) &&
       (story.statusRevision === story.fileRevision ||
-        history
-          ?.slice(0, boundary)
+        changes
+          .slice(0, -1)
           .some((entry) => entry.revision === story.statusRevision));
     const scopeChanged =
       changed &&
@@ -6844,7 +6860,11 @@ async function recordExternalDelivery(
       !removed.length
     )
       continue;
-    if (old && (!published || scopeChanged)) {
+    const statusChanged = before.status !== after.status;
+    if (
+      old &&
+      (!published || scopeChanged || (teamPublication && statusChanged))
+    ) {
       const publication =
         changed && before.status === "done"
           ? publications.get(story.id)
@@ -6871,6 +6891,14 @@ async function recordExternalDelivery(
         at: new Date().toISOString(),
         to: after.status,
       };
+      const separateTeam =
+        !published &&
+        (added.length || removed.length) &&
+        (publication ||
+          (statusChanged &&
+            history?.some(
+              (entry) => entry.revision === story.assignmentStatusRevision,
+            )));
       await recordAudit(tx, {
         ...deliveryAudit,
         actorId: publication?.actorId ?? null,
@@ -6885,11 +6913,11 @@ async function recordExternalDelivery(
           ...(restoredStatus && { scopeChanged: false }),
           actor: publication?.actor ?? null,
           from: before.status,
-          added: published || publication ? [] : added,
-          removed: published || publication ? [] : removed,
+          added: published || separateTeam ? [] : added,
+          removed: published || separateTeam ? [] : removed,
         },
       });
-      if (publication && !published && (added.length || removed.length))
+      if (separateTeam)
         await recordAudit(tx, {
           ...deliveryAudit,
           actorId: null,
@@ -6911,6 +6939,12 @@ async function recordExternalDelivery(
         const previousTeam = snapshots.get(`${sourceGeneration}:${revision}`);
         if (!previousTeam) throw new Error("context_index_superseded");
         if (!previousTeam.get(story.id)?.has(handle)) continue;
+        if (
+          storyAssignmentChanges(history, revision)?.some((change) =>
+            hasAssignee(change.added, handle),
+          )
+        )
+          continue;
       }
       newlyAssigned.delete(handle);
       await recordAudit(tx, {

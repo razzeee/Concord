@@ -36,6 +36,7 @@ import {
   type ContextArtifact,
   type ContextDraftConflict,
   type DraftArtifactInput,
+  type RepositorySnapshotFile,
 } from "@werkli/contracts";
 
 export {
@@ -194,6 +195,15 @@ export function storyHistoryChange(previous: string, current: string) {
   }
   if (scopeChanged) return { kind: "scope", added: [] };
   return { kind: "administrative", added: [] };
+}
+
+export function storyAssignmentChanges(
+  history: RepositorySnapshotFile["storyAssignmentHistory"] | null,
+  revision: unknown,
+) {
+  if (!history || typeof revision !== "string") return;
+  const boundary = history.findIndex((entry) => entry.revision === revision);
+  return boundary < 0 ? undefined : history.slice(0, boundary + 1);
 }
 
 export function hasAssignee(team: readonly string[], handle: string) {

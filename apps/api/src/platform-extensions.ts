@@ -551,6 +551,7 @@ import {
   parseContextSnapshot,
   renderStoryDelivery,
   hasAssignee,
+  storyAssignmentChanges,
   storyScopeChanged,
   renderContextArtifact,
 } from "@werkli/context";
@@ -6457,7 +6458,13 @@ export function registerPlatformExtensionRoutes(
         throw unavailable;
       });
     const snapshot = await options
-      .repositorySnapshotReader({ url, revision, ...auth })
+      .repositorySnapshotReader({
+        url,
+        revision,
+        ...auth,
+        ...(action === "reconcile" &&
+          revision !== run.revision && { includeStoryDates: true }),
+      })
       .catch(() => {
         throw unavailable;
       });
@@ -6724,6 +6731,24 @@ export function registerPlatformExtensionRoutes(
       );
       if (team.length === before.assignees.length)
         return { revision, reviewUrl: null };
+      if (
+        revision !== run.revision &&
+        (!source.storyRevision || source.storyRevision !== base.storyRevision)
+      ) {
+        const changes = storyAssignmentChanges(
+          source.storyAssignmentHistory,
+          base.storyRevision,
+        );
+        if (
+          !changes ||
+          removed.some(
+            (handle) =>
+              !hasAssignee(previous?.assignees ?? [], handle) ||
+              changes.some((change) => hasAssignee(change.added, handle)),
+          )
+        )
+          throw conflict;
+      }
     } else if (
       before.assignees.some((ref) => ended.has(ref.toLowerCase())) &&
       (starter || assignees || reversal)

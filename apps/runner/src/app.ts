@@ -843,8 +843,7 @@ async function readStoryDates(
         else storyDecisionRevision = version.revision;
       }
       return {
-        ...((statusChanged ||
-          storyAssignmentHistory.some((entry) => entry.added.length)) && {
+        ...(storyAssignmentHistory.length && {
           storyAssignmentHistory,
         }),
         storyDecisionRevision,
