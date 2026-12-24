@@ -21474,8 +21474,172 @@ Merged in 2024. Tracker: completed.
       await processRevision(revision);
       return revision;
     }
-    return { initial, commit, stageHead, indexHead, unrelated, git };
+    return { initial, commit, stageHead, indexHead, unrelated, git, root };
   }
+
+  async function setupCodingRepository(
+    root: string,
+    git: (...args: string[]) => string,
+    original: string,
+    workspaceId: string,
+    adminId: string,
+  ) {
+    vi.stubEnv("WERKLI_WORKTREE_ROOT", join(root, "worktrees"));
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    const key = Buffer.alloc(32, 7).toString("base64");
+    const secret = encryptRepositoryCredential({ token: "local" }, key);
+    const [forge] = await database.db
+      .insert(gitForgeConnections)
+      .values({
+        workspaceId,
+        provider: "forgejo",
+        baseUrl: `file://${root}`,
+        accountId: 1,
+        accountUsername: "local",
+        apiTokenEncrypted: secret,
+        webhookSecretEncrypted: secret,
+      })
+      .returning();
+    git("clone", "-q", "--bare", ".", "team/app.git");
+    await database.db.insert(repositoryConnections).values({
+      workspaceId,
+      kind: "primary_application",
+      gitForgeConnectionId: forge!.id,
+      externalRepositoryId: 1,
+      fullName: "team/app",
+      defaultBranch: "main",
+      ref: "main",
+      currentRevision: original,
+      url: `file://${root}/team/app.git`,
+    });
+    await database.db.insert(workspaceAgentProfiles).values({
+      workspaceId,
+      scope: "workspace_bot",
+      name: "Implementation",
+      provider: "openai-completions",
+      model: "gpt-4o-mini",
+      baseUrl: "http://127.0.0.1:1",
+      encryptedCredential: secret,
+      enabled: true,
+      createdByUserId: adminId,
+    });
+  }
+
+  test.each([
+    "coding addition",
+    "coding removal",
+    "assign addition",
+    "assign removal",
+  ])(
+    "same-status publication preserves a Git team change: %s",
+    async (mode) => {
+      const fixture = await deliveryFixture();
+      const { base, path, headers, read, workspaceId, adminId } = fixture;
+      const coding = mode.startsWith("coding");
+      const leave = coding ? await addSam(fixture) : undefined;
+      const handle = coding ? "@sam@team.example" : "@lin@remote.example";
+      const ada = "@ada@team.example";
+      const { initial, commit, indexHead, stageHead, git, root } =
+        await storyHistory(
+          fixture,
+          `delivery: {status: in-progress, assignees: ["${handle}"]}`,
+        );
+      const addition = mode.endsWith("addition");
+      let revision = await indexHead();
+      await commit(initial.replace(`["${handle}"]`, "[]"));
+      if (addition) {
+        revision = await indexHead();
+        await commit(initial);
+      }
+      await stageHead(true);
+      publishStory = async (input) => {
+        await commit(input.files[0]!.content);
+        repositoryFiles = input.files;
+        head = git("rev-parse", "HEAD");
+        return { revision: head, branch: input.branch, filesWritten: 1 };
+      };
+      if (coding) {
+        await setupCodingRepository(root, git, head, workspaceId, adminId);
+        const created = await app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/workbench/threads`,
+          payload: {
+            storyPath: path,
+            storyRevision: revision,
+            codingRequestId: crypto.randomUUID(),
+          },
+        });
+        expect(created.statusCode, created.body).toBe(201);
+        onTestFinished(() => closeInteractiveSession(created.json().id));
+        expect(created.json().deliveryError, created.body).toBeUndefined();
+      } else {
+        const result = await app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/delivery`,
+          payload: {
+            path,
+            baseRevision: revision,
+            action: "assign",
+            assignees: [ada],
+          },
+        });
+        expect(result.statusCode, result.body).toBe(200);
+      }
+      await fixture.processRevision(await stageHead(false, true), true);
+      const detail = await read();
+      expect.soft(detail.deliveryHistory.slice(0, 2)).toMatchObject([
+        {
+          cause: coding ? "coding" : "assign",
+          actor: "Administrator",
+          added: [ada],
+          removed: [],
+        },
+        {
+          cause: "git",
+          actor: null,
+          added: addition ? [handle] : [],
+          removed: addition ? [] : [handle],
+        },
+      ]);
+      const publish = publishStory;
+      if (!leave) {
+        const undo = await app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/delivery`,
+          payload: { path, baseRevision: head, action: "undo" },
+        });
+        expect(undo.statusCode, undo.body).toBe(200);
+        await fixture.processRevision(await stageHead(false, true), true);
+        expect(repositoryFiles[0]!.content.includes(handle)).toBe(addition);
+        expect(repositoryFiles[0]!.content).not.toContain(ada);
+        return;
+      }
+      await leave();
+      publishStory = publish;
+      const departed = await read();
+      expect(departed.delivery.assignees).toEqual([ada]);
+      expect(departed.deliveryCleanup).toEqual(addition ? [handle] : undefined);
+      if (addition) {
+        const cleanup = await app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/delivery`,
+          payload: { path, baseRevision: head, action: "reconcile" },
+        });
+        expect(cleanup.statusCode, cleanup.body).toBe(200);
+        await fixture.processRevision(await stageHead(false, true), true);
+        expect((await read()).deliveryCleanup).toBeUndefined();
+        expect(repositoryFiles[0]!.content).not.toContain(handle);
+        expect(repositoryFiles[0]!.content).toContain(ada);
+      }
+    },
+    60000,
+  );
 
   test.each([
     "removed",
@@ -21485,6 +21649,8 @@ Merged in 2024. Tracker: completed.
     "later edit",
     "incomplete",
     "placed",
+    "README",
+    "placed README",
     "stale placement",
   ])(
     "Undo a status change after a Git team edit: %s",
@@ -21495,10 +21661,12 @@ Merged in 2024. Tracker: completed.
       const ada = "@ada@team.example";
       const leave = await addSam(fixture);
       const start = mode === "start" || mode === "departure";
-      const { initial, commit, indexHead, stageHead, git } = await storyHistory(
-        fixture,
-        `delivery: {status: not-started, assignees: ["${sam}"]}`,
-      );
+      const placed = mode === "placed" || mode === "placed README";
+      const { initial, commit, indexHead, stageHead, git, unrelated } =
+        await storyHistory(
+          fixture,
+          `delivery: {status: not-started, assignees: ["${sam}"]}`,
+        );
       let revision = await indexHead();
       const empty = initial.replace(`["${sam}"]`, "[]");
       await commit(empty);
@@ -21506,7 +21674,7 @@ Merged in 2024. Tracker: completed.
       if (mode === "incomplete")
         await commit(initial.replace("not-started", "invalid"));
       if (mode !== "removed") await commit(initial);
-      if (mode !== "placed") await stageHead(true);
+      if (!placed) await stageHead(true);
       const card = async () =>
         (
           await app.inject({
@@ -21531,7 +21699,7 @@ Merged in 2024. Tracker: completed.
             path,
             baseRevision,
             action,
-            ...((mode === "placed" || mode === "stale placement") && {
+            ...((placed || mode === "stale placement") && {
               placement: { version },
             }),
           },
@@ -21549,8 +21717,11 @@ Merged in 2024. Tracker: completed.
       }
       expect(result.statusCode, result.body).toBe(200);
       const version = result.json().placementVersion;
-      const published = await stageHead(false, true);
-      await processRevision(published, true);
+      const published = head;
+      if (mode.endsWith("README")) {
+        await unrelated();
+        await indexHead();
+      } else await processRevision(await stageHead(false, true), true);
       const detail = await read();
       if (mode === "departure") {
         const publish = publishStory;
@@ -21592,7 +21763,7 @@ Merged in 2024. Tracker: completed.
       expect(listed.delivery.assignees).toEqual(detail.delivery.assignees);
       const undo = await change("undo", published, version);
       expect.soft(undo.statusCode, undo.body).toBe(200);
-      if (mode === "placed")
+      if (placed)
         expect
           .soft(listed.priority.reviewedPlacement)
           .toMatchObject({ version, applied: true });
@@ -21764,27 +21935,31 @@ Merged in 2024. Tracker: completed.
     60000,
   );
 
-  test.each(["assign", "reconcile", "indexed reset"])(
+  test.each(["assign", "reconcile", "indexed reset", "README"])(
     "a team publication preserves a Git reset before a delayed signed opening: %s",
     async (mode) => {
       const fixture = await linkedReviewFixture("github", "unobserved");
-      const { read, boardDelivery, send, writes, index, headers, path, base } =
+      const { read, boardDelivery, send, writes, headers, path, base } =
         fixture;
       fixture.pr.draft = true;
       const cleanup = mode === "reconcile";
       const ada = "@ada@team.example";
       const sam = "@sam@team.example";
       const rejoin = cleanup ? await addSam(fixture) : undefined;
-      const { initial, commit, stageHead, indexHead } = await storyHistory(
-        fixture,
-        `delivery: {status: in-progress, assignees: ${JSON.stringify(cleanup ? [sam] : [])}}`,
-      );
+      const { initial, commit, stageHead, indexHead, git, unrelated } =
+        await storyHistory(
+          fixture,
+          `delivery: {status: in-progress, assignees: ${JSON.stringify(cleanup ? [sam] : [])}}`,
+        );
       const revision = await indexHead();
       const publish = publishStory;
-      if (rejoin) {
-        await rejoin();
-        publishStory = publish;
-      }
+      if (rejoin) await rejoin();
+      publishStory = async (input) => {
+        const result = await publish!(input);
+        await commit(input.files[0]!.content);
+        head = git("rev-parse", "HEAD");
+        return { ...result, revision: head };
+      };
       const opened = new Date().toISOString();
       fixture.pr.created_at = opened;
       await commit(initial.replace("in-progress", "not-started"));
@@ -21803,7 +21978,11 @@ Merged in 2024. Tracker: completed.
         },
       });
       expect(response.statusCode, response.body).toBe(200);
-      await index(head, "", true);
+      const published = head;
+      if (mode === "README") {
+        await unrelated();
+        await indexHead();
+      } else await fixture.processRevision(await stageHead(false, true), true);
       const detail = await read();
       const expected = {
         status: "not-started",
@@ -21837,6 +22016,24 @@ Merged in 2024. Tracker: completed.
           ? { cause: "departure", removed: [sam] }
           : { cause: "assign", actor: "Administrator", added: [ada] },
       ]);
+      if (!cleanup) {
+        const undo = await app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/delivery`,
+          payload: { path, baseRevision: published, action: "undo" },
+        });
+        expect(undo.statusCode, undo.body).toBe(200);
+        await fixture.processRevision(await stageHead(false, true), true);
+        expect((await read()).delivery).toMatchObject({
+          status: "not-started",
+          assignees: [],
+        });
+        expect(await boardDelivery()).toMatchObject({
+          status: "not-started",
+          assignees: [],
+        });
+      }
     },
     60000,
   );
@@ -23798,47 +23995,7 @@ Merged in 2024. Tracker: completed.
           payload: { path, action, baseRevision: pinnedRevision },
         });
       if (coding) {
-        vi.stubEnv("WERKLI_WORKTREE_ROOT", join(root, "worktrees"));
-        onTestFinished(() => {
-          vi.unstubAllEnvs();
-        });
-        const key = Buffer.alloc(32, 7).toString("base64");
-        const secret = encryptRepositoryCredential({ token: "local" }, key);
-        const [forge] = await database.db
-          .insert(gitForgeConnections)
-          .values({
-            workspaceId,
-            provider: "forgejo",
-            baseUrl: `file://${root}`,
-            accountId: 1,
-            accountUsername: "local",
-            apiTokenEncrypted: secret,
-            webhookSecretEncrypted: secret,
-          })
-          .returning();
-        git("clone", "-q", "--bare", ".", "team/app.git");
-        await database.db.insert(repositoryConnections).values({
-          workspaceId,
-          kind: "primary_application",
-          gitForgeConnectionId: forge!.id,
-          externalRepositoryId: 1,
-          fullName: "team/app",
-          defaultBranch: "main",
-          ref: "main",
-          currentRevision: original,
-          url: `file://${root}/team/app.git`,
-        });
-        await database.db.insert(workspaceAgentProfiles).values({
-          workspaceId,
-          scope: "workspace_bot",
-          name: "Implementation",
-          provider: "openai-completions",
-          model: "gpt-4o-mini",
-          baseUrl: "http://127.0.0.1:1",
-          encryptedCredential: secret,
-          enabled: true,
-          createdByUserId: adminId,
-        });
+        await setupCodingRepository(root, git, original, workspaceId, adminId);
         const threads = `${base}/workbench/threads`;
         const codingRequestId = crypto.randomUUID();
         const viewer = await signIn("other@example.com");

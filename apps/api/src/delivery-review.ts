@@ -37,7 +37,7 @@ export function orderDeliveryEvents<
       publication.eventId < event.eventId &&
       publication.metadata.revision === revision &&
       publication.metadata.sourceGeneration === sourceGeneration &&
-      publication.metadata.from !== publication.metadata.to
+      publication.metadata.from === event.metadata.to
     )
       prior.set(beforeDeliveryId, event);
   }

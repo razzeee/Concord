@@ -6743,7 +6743,7 @@ async function recordExternalDelivery(
       if (story.properties.delivery === undefined) after.status = retained;
     }
     const effectiveStatus = before.status;
-    if (skipped) {
+    if (skipped && !published) {
       const event = deliveryEventSchema.parse(skipped);
       before.status = event.to;
       let team = before.assignees;
@@ -6759,7 +6759,6 @@ async function recordExternalDelivery(
         }).assignees;
       }
       if (
-        published ||
         event.cause !== "assign" ||
         team.some((ref) => !hasAssignee(after.assignees, ref)) ||
         after.assignees.some((ref) => !hasAssignee(team, ref))
@@ -6823,8 +6822,13 @@ async function recordExternalDelivery(
       publishedChange &&
       publishedChange.from !== publishedChange.to &&
       publishedChange.to === after.status;
+    const assignmentPublication =
+      publishedChange &&
+      publishedChange.from === publishedChange.to &&
+      publishedChange.to === after.status &&
+      (publishedChange.added.length > 0 || publishedChange.removed.length > 0);
     const reassigned = new Set<string>();
-    if ((!published || statusPublication) && changes)
+    if ((!published || statusPublication || assignmentPublication) && changes)
       for (const entry of changes)
         for (const handle of entry.added)
           if (!publishedChange || !hasAssignee(publishedChange.added, handle))
@@ -6848,7 +6852,9 @@ async function recordExternalDelivery(
       : added.filter((ref) => reassigned.has(ref.toLowerCase()));
     const externalRemoved = !published
       ? removed
-      : statusPublication && changes && !priorPublication
+      : (statusPublication || assignmentPublication) &&
+          changes &&
+          !priorPublication
         ? removed.filter(
             (handle) => !hasAssignee(publishedChange.removed, handle),
           )
@@ -6933,10 +6939,11 @@ async function recordExternalDelivery(
             )));
       const priorTeam =
         !publication &&
-        statusChanged &&
+        (statusChanged || statusPublication || assignmentPublication) &&
         !separateTeam &&
         story.fileRevision &&
-        story.statusRevision === story.fileRevision &&
+        (assignmentPublication ||
+          story.statusRevision === story.fileRevision) &&
         changes &&
         changes.length > 1;
       const earlier = (field: "added" | "removed", handles: string[]) =>
@@ -6951,12 +6958,21 @@ async function recordExternalDelivery(
           : [];
       const priorAdded = earlier("added", externalAdded);
       const priorRemoved = earlier("removed", externalRemoved);
+      const priorStatus =
+        assignmentPublication &&
+        statusChanged &&
+        changes
+          ?.slice(0, -1)
+          .some((entry) => entry.revision === story.assignmentStatusRevision);
       const beforeDeliveryId =
-        statusPublication &&
-        !scopeChanged &&
-        latest?.revision === data.revision &&
+        (statusPublication ||
+          (assignmentPublication && (!statusChanged || priorStatus))) &&
+        !changed &&
+        !restoredStatus &&
+        latest &&
+        latest.revision === story.fileRevision &&
         matchesStory(latest) &&
-        (priorAdded.length || priorRemoved.length) &&
+        (priorStatus || priorAdded.length || priorRemoved.length) &&
         priorAdded.length === externalAdded.length &&
         priorRemoved.length === externalRemoved.length
           ? recorded[0]!.eventId
@@ -6972,9 +6988,16 @@ async function recordExternalDelivery(
             ...indexedEvent,
             cause: "git",
             actor: null,
-            ...(beforeDeliveryId && { beforeDeliveryId }),
-            from: before.status,
-            to: before.status,
+            ...(beforeDeliveryId && {
+              beforeDeliveryId,
+              revision: story.fileRevision,
+            }),
+            from: statusPublication ? publishedChange.from : before.status,
+            to: statusPublication
+              ? publishedChange.from
+              : priorStatus
+                ? after.status
+                : before.status,
             added: priorAdded,
             removed: priorRemoved,
           },
