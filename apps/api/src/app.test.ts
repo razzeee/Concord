@@ -22335,6 +22335,7 @@ Merged in 2024. Tracker: completed.
   test.each([
     "skipped status",
     "skipped team",
+    "skipped missing history",
     "indexed status",
     "indexed missing history",
     "indexed team",
@@ -22474,7 +22475,7 @@ Merged in 2024. Tracker: completed.
       expect((await undo(current)).statusCode).toBe(409);
       expect(detail.reviewedPlacement).toBeUndefined();
       expect(card.priority.reviewedPlacement).toBeUndefined();
-      if (mode === "indexed missing history")
+      if (mode.endsWith("missing history"))
         expect(detail.deliveryHistory).toMatchObject([{ cause: "start" }]);
       else
         expect(detail.deliveryHistory[0]).toMatchObject({
@@ -22482,7 +22483,7 @@ Merged in 2024. Tracker: completed.
           actor: null,
         });
       expect(rows.map((row: { id: string }) => row.id)).toEqual(
-        indexed && placed
+        placed && (indexed || mode === "skipped team")
           ? ["alpha", "internal-0", "beta"]
           : ["internal-0", "alpha", "beta"],
       );
