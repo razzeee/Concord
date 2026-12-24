@@ -18198,6 +18198,8 @@ Merged in 2024. Tracker: completed.
   }
   test.each([
     "independent move",
+    "first boundary",
+    "last boundary",
     "unrelated index",
     "split gap",
     "source replacement",
@@ -18242,7 +18244,16 @@ Merged in 2024. Tracker: completed.
             anchor,
           },
         });
-      const moved = await move("beta", "alpha");
+      const id =
+        mode === "first boundary"
+          ? "alpha"
+          : mode === "last boundary"
+            ? "foxtrot"
+            : "beta";
+      const moved = await move(
+        id,
+        mode === "first boundary" ? "delta" : "alpha",
+      );
       expect(moved.statusCode, moved.body).toBe(200);
       const peer = { origin, cookie: await signIn("other@example.com") };
       const [user] = await database.db
@@ -18258,14 +18269,20 @@ Merged in 2024. Tracker: completed.
           method: "POST",
           url: `${base}/stories/priority`,
           payload: {
-            id: "beta",
+            id,
             version: moved.json().version,
             status: "not-started",
             side: "undo",
           },
         });
       expect((await undo(peer)).statusCode).toBe(409);
-      if (mode === "independent move" || mode === "split gap") {
+      if (mode.endsWith("boundary")) {
+        const change =
+          mode === "first boundary"
+            ? await move("beta", "echo", peer)
+            : await move("echo", "delta", peer);
+        expect(change.statusCode, change.body).toBe(200);
+      } else if (mode === "independent move" || mode === "split gap") {
         const reordered = await move(
           "foxtrot",
           mode === "split gap" ? initial[2]!.id : "echo",

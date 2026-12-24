@@ -11267,7 +11267,7 @@ export async function createApp(options: AppOptions) {
             to = previous
               ? order.findIndex((id) => id === previous) + 1
               : order.findIndex((id) => id === next);
-            if ((previous && !to) || to < 0 || (next && order[to] !== next))
+            if (order[to - 1] !== previous || order[to] !== next)
               throw conflict;
           } else {
             const anchor = order.findIndex((id) => id === move.anchor);
