@@ -24534,6 +24534,7 @@ Merged in 2024. Tracker: completed.
       let changedHead = false;
       const acceptedRevision = "c".repeat(40);
       const premerge = timing.includes("premerge");
+      const closedAt = Math.floor(Date.now() / 1000) * 1000;
       const skippedMerge =
         timing.includes("skipped") ||
         [
@@ -24597,7 +24598,7 @@ Merged in 2024. Tracker: completed.
           merged,
           merge_commit_sha: merged ? mergeSha : null,
           updated_at: new Date(
-            premerge ? Math.floor(Date.now() / 1000) * 1000 : Date.now(),
+            premerge ? closedAt - (closed ? 0 : 1000) : Date.now(),
           ).toISOString(),
         };
         if (endpoint.endsWith("/pulls/1")) {
