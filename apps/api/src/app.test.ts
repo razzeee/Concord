@@ -18144,6 +18144,84 @@ Merged in 2024. Tracker: completed.
     expect(writes()).toBe(2);
   }, 60000);
 
+  test.each(["closed", "malformed close", "draft", "ready", "manual close"])(
+    "Retry reconciles undated GitLab %s against live evidence",
+    async (mode) => {
+      const manual = mode === "manual close";
+      const closing = mode.includes("close");
+      const {
+        read,
+        boardDelivery,
+        send,
+        ready,
+        pr,
+        created,
+        retry,
+        writes,
+        index,
+      } = await linkedReviewFixture("gitlab", mode === "ready", manual);
+      const checkPublication = async (status: string) => {
+        await index(head, "", true);
+        const detail = await read();
+        expect(detail.delivery.status).toBe(status);
+        expect(detail.deliveryHistory[0]).toMatchObject({
+          cause: "linked-review",
+          to: status,
+        });
+        expect(detail.deliveryHistory).toContainEqual(
+          expect.objectContaining({ mergeOutcome: "write-failed" }),
+        );
+      };
+      const initial = writes();
+      const before = mode === "ready" ? "in-progress" : "in-review";
+      const after = manual || mode === "ready" ? "in-review" : "in-progress";
+      expect((await read()).delivery.status).toBe(before);
+      pr.state = closing ? "closed" : "opened";
+      pr.draft = mode === "draft";
+      pr.updated_at = new Date(Date.parse(created) + 140000).toISOString();
+      await send(
+        closing ? "closed" : ready,
+        mode === "malformed close" ? "bad-date" : "",
+        { ...pr },
+        crypto.randomUUID(),
+        manual ? 202 : 503,
+      );
+      expect((await read()).delivery).toMatchObject({
+        status: before,
+        uncertain: true,
+        canRetry: true,
+      });
+      expect(await boardDelivery()).toMatchObject({
+        status: before,
+        uncertain: true,
+      });
+      expect(writes()).toBe(initial);
+      await retry();
+      expect(writes()).toBe(initial + Number(!manual));
+      if (!manual) await checkPublication(after);
+      await retry();
+      expect(writes()).toBe(initial + Number(!manual));
+      for (const delivery of [(await read()).delivery, await boardDelivery()])
+        expect(delivery).toEqual({ status: after, assignees: [] });
+      if (mode === "draft") {
+        pr.draft = false;
+        await send(ready, 130, { ...pr });
+        await retry();
+        expect(writes()).toBe(initial + 2);
+        await index(head, "", true);
+        expect((await read()).delivery.status).toBe("in-review");
+      }
+      if (mode === "ready") {
+        pr.draft = true;
+        await send(ready, "", { ...pr }, crypto.randomUUID(), 503);
+        await retry();
+        expect(writes()).toBe(initial + 2);
+        await checkPublication("in-progress");
+      }
+    },
+    60000,
+  );
+
   test.each(["missing", "malformed", "manual tie"])(
     "Retry settles %s signed readiness without overriding Start work",
     async (mode) => {

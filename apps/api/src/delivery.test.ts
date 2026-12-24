@@ -61,6 +61,30 @@ test.each([
   },
 );
 
+test.each([
+  ["closed", "in-review", false, null, "apply"],
+  ["synchronized", "in-review", true, null, "apply"],
+  ["synchronized", "in-progress", true, null, "apply"],
+  ["synchronized", "in-progress", false, null, "ignore"],
+  ["closed", "in-review", false, 5, "ignore"],
+  ["closed", "done", false, null, "ignore"],
+] as const)(
+  "undated %s with status %s, signed readiness %s and manual time %s",
+  (action, status, signedReadiness, manual, expected) => {
+    const event = {
+      action,
+      status,
+      signedReadiness,
+      manual,
+      at: Number.NaN,
+      previous: "open",
+      reviewChanged: true,
+    };
+    expect(reviewTransition(event)).toBe("verify");
+    expect(reviewTransition({ ...event, verified: true })).toBe(expected);
+  },
+);
+
 test.each(["", "bad-date", "2026-01-01T00:00:00Z"])(
   "verified readiness preserves a manual decision for timestamp %s",
   (timestamp) => {

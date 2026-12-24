@@ -63,8 +63,11 @@ export function reviewTransition({
   verified?: boolean;
 }) {
   if (manual !== null && at < manual) return "ignore";
-  if (!Number.isFinite(at) || at === manual)
-    return verified ? "ignore" : "verify";
+  if (!Number.isFinite(at) || at === manual) {
+    if (!verified) return "verify";
+    if (manual !== null || status === "done") return "ignore";
+    return action === "closed" || signedReadiness ? "apply" : "ignore";
+  }
   if (action === "opened") return previous === null ? "apply" : "ignore";
   if (action === "reopened") return "apply";
   if (status === "done") return "ignore";

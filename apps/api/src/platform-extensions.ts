@@ -9573,6 +9573,7 @@ export function registerPlatformExtensionRoutes(
           uncertain,
           !completion && (target !== before.status || !!retained),
           recheck &&
+            transition === "ignore" &&
             (!Number.isFinite(signedAt) ||
               (manual !== null && signedAt <= manual))
             ? (previousState ?? null)
