@@ -140,7 +140,6 @@ import {
   type RepositorySynchronizationJob,
   type WorkspaceJob,
   deliveryEventSchema,
-  deliveryProposalSchema,
   storyDeliverySchema,
 } from "@werkli/contracts";
 import {
@@ -185,6 +184,8 @@ import {
   workspaces,
   storyScopeProperties,
   indexedReviewRevision,
+  reconcileDeliveryReview,
+  recordReviewedScopeChanges,
   storyFingerprint,
   activeStoryObservation,
   storyObservationKey,
@@ -3597,35 +3598,25 @@ async function processForgejoReviewWebhookDelivery(
       ) {
         const modified =
           request.metadata.revision !== pullRequest.head.revision;
-        const proposal = deliveryProposalSchema.parse(
-          request.metadata.delivery,
-        );
-        let mergeRevision = pullRequest.merged
+        const mergeRevision = pullRequest.merged
           ? pullRequest.mergeRevision
           : null;
-        const candidate =
-          pullRequest.merged &&
-          connection.provider === "gitlab" &&
-          !mergeRevision &&
-          !/^0+$/.test(pullRequest.head.revision)
-            ? pullRequest.head.revision
-            : undefined;
-        const sha = mergeRevision ?? candidate;
+        const sha = mergeRevision ?? pullRequest.fastForwardCandidate;
+        const [locked] = await tx
+          .select()
+          .from(repositoryConnections)
+          .where(eq(repositoryConnections.id, repository.id))
+          .for("update");
+        if (
+          !locked ||
+          locked.deletedAt ||
+          locked.sourceGeneration !== repository.sourceGeneration ||
+          locked.ref !== repository.ref ||
+          locked.gitForgeConnectionId !== connection.id ||
+          locked.externalRepositoryId !== event.repositoryId
+        )
+          throw new Error("repository_source_changed");
         if (sha) {
-          const [locked] = await tx
-            .select()
-            .from(repositoryConnections)
-            .where(eq(repositoryConnections.id, repository.id))
-            .for("update");
-          if (
-            !locked ||
-            locked.deletedAt ||
-            locked.sourceGeneration !== repository.sourceGeneration ||
-            locked.ref !== repository.ref ||
-            locked.gitForgeConnectionId !== connection.id ||
-            locked.externalRepositoryId !== event.repositoryId
-          )
-            throw new Error("repository_source_changed");
           const [current] = await tx
             .select({
               id: contextIndexRuns.id,
@@ -3642,50 +3633,23 @@ async function processForgejoReviewWebhookDelivery(
             )
             .limit(1);
           if (current) await verify(locked, current, sha);
-          if (candidate) {
-            const indexed = await tx.execute(
-              sql`select 1 where ${indexedReviewRevision(repository.id, sql`jsonb_build_object('mergeRevision',${candidate}::text,'sourceGeneration',${repository.sourceGeneration}::integer)`)} is not null`,
-            );
-            if (indexed.rowCount) mergeRevision = candidate;
-          }
         }
-        await recordAudit(tx, {
+        await reconcileDeliveryReview(tx, recordAudit, {
           workspaceId: connection.workspaceId,
           actorId: null,
-          action: "story.delivery_reviewed",
-          targetType: "repository_connection",
-          targetId: repository.id,
+          connectionId: repository.id,
           requestId: jobId,
-          outcome: "succeeded",
-          metadata: {
-            operationId,
-            decision: event.action,
-            sourceTimestamp: event.sourceTimestamp,
-            requestedAt: request.createdAt.toISOString(),
-            sourceGeneration: repository.sourceGeneration,
-            mergeRevision,
-            ...(pullRequest.merged && { merged: true }),
-            ...(candidate &&
-              !mergeRevision && { fastForwardCandidate: candidate }),
-            delivery: modified
-              ? { storyId: proposal.storyId }
-              : request.metadata.delivery,
-            ...(modified && { superseded: true }),
-          },
+          operationId,
+          decision: event.action,
+          sourceTimestamp: event.sourceTimestamp,
+          requestedAt: request.createdAt.toISOString(),
+          sourceGeneration: repository.sourceGeneration,
+          mergeRevision,
+          merged: pullRequest.merged,
+          fastForwardCandidate: pullRequest.fastForwardCandidate,
+          modified,
+          delivery: request.metadata.delivery,
         });
-        if (!modified && proposal.placement && mergeRevision) {
-          await tx.execute(sql`select reconcile_story_placements(connection_id, workspace_id, revision)
-            from context_index_runs where connection_id=${repository.id} and current for update`);
-        }
-        if (!modified && proposal.scopeRevision && mergeRevision)
-          await recordReviewedScopeChanges(
-            tx,
-            repository.id,
-            repository.sourceGeneration,
-            connection.workspaceId,
-            jobId,
-            [proposal.storyId],
-          );
         await tx
           .update(gitForgeWebhookDeliveries)
           .set({
@@ -6423,83 +6387,6 @@ async function confirmFastForwards(
     );
 }
 
-async function recordReviewedScopeChanges(
-  tx: Transaction,
-  connectionId: string,
-  sourceGeneration: number,
-  workspaceId: string,
-  requestId: string,
-  storyIds: string[],
-) {
-  if (!storyIds.length) return;
-  const { rows } = await tx.execute<{
-    id: string;
-    revision: string;
-    status: string;
-  }>(sql`
-    select distinct on (s.stable_id) s.stable_id as id,r.revision,d.metadata->>'to' as status
-    from context_index_runs r join indexed_context_artifacts s on s.run_id=r.id
-    join lateral (
-      select metadata from audit_events where workspace_id=${workspaceId} and target_id=s.stable_id
-        and action='story.delivery' and metadata->>'connectionId'=${connectionId}
-        and (metadata ? 'scopeChanged' or metadata->>'from'<>metadata->>'to')
-      order by id desc limit 1
-    ) d on d.metadata->>'cause'='git' and not (d.metadata ? 'scopeChanged')
-      and d.metadata->>'sourceGeneration'=${String(sourceGeneration)}
-      and d.metadata->>'to'=s.properties#>>'{delivery,status}'
-    join context_index_runs decision on decision.connection_id=r.connection_id and decision.status='completed'
-      and decision.revision=d.metadata->>'revision'
-    join indexed_context_artifacts accepted on accepted.run_id=decision.id and accepted.authoritative
-      and accepted.type='story' and accepted.stable_id=s.stable_id
-      and accepted.properties#>>'{delivery,status}'=d.metadata->>'to'
-      and accepted.markdown=s.markdown
-      and ${storyScopeProperties(sql`accepted.properties`)}=${storyScopeProperties(sql`s.properties`)}
-    join audit_events a on a.workspace_id=${workspaceId} and a.target_id=${connectionId}
-      and a.action='story.delivery_reviewed' and a.metadata->>'mergeRevision' is not null
-      and a.metadata->>'sourceGeneration'=${String(sourceGeneration)}
-      and a.metadata#>>'{delivery,storyId}'=s.stable_id
-      and a.metadata#>>'{delivery,event,from}'=d.metadata->>'from'
-      and a.metadata#>>'{delivery,event,to}'=d.metadata->>'to'
-    join context_index_runs original on original.connection_id=r.connection_id and original.status='completed'
-      and original.revision=a.metadata#>>'{delivery,scopeRevision}'
-    join indexed_context_artifacts b on b.run_id=original.id and b.authoritative and b.type='story' and b.stable_id=s.stable_id
-    where r.connection_id=${connectionId} and r.current and s.authoritative and s.type='story'
-      and s.stable_id=any(array[${sql.join(
-        storyIds.map((id) => sql`${id}`),
-        sql`, `,
-      )}]::text[])
-      and d.metadata->>'to' in ('done','in-progress','in-review')
-      and (b.markdown<>s.markdown or ${storyScopeProperties(sql`b.properties`)}<>${storyScopeProperties(sql`s.properties`)})
-      and decision.revision=${indexedReviewRevision(connectionId, sql`a.metadata`)}
-      and (decision.revision=a.metadata->>'mergeRevision' or
-        coalesce(accepted.story_review_status_revision,accepted.story_status_revision,
-          accepted.story_decision_revision,accepted.story_revision)=a.metadata->>'mergeRevision')
-    order by s.stable_id,a.id desc`);
-  for (const { id, revision, status } of rows)
-    await recordAudit(tx, {
-      workspaceId,
-      actorId: null,
-      action: "story.delivery",
-      targetType: "story",
-      targetId: id,
-      requestId,
-      outcome: "succeeded",
-      metadata: {
-        connectionId,
-        sourceGeneration,
-        revision,
-        cause: "git",
-        scopeChanged: true,
-        actor: null,
-        at: new Date().toISOString(),
-        from: status,
-        to: status,
-        added: [],
-        removed: [],
-      },
-    });
-}
-
 async function recordExternalDelivery(
   tx: Transaction,
   data: ContextReindexJob,
@@ -7187,6 +7074,7 @@ export async function processContextIndex(
         );
         await recordReviewedScopeChanges(
           tx,
+          recordAudit,
           connection.id,
           connection.sourceGeneration,
           data.workspaceId,
@@ -7533,6 +7421,7 @@ export async function processContextIndex(
       if (current)
         await recordReviewedScopeChanges(
           tx,
+          recordAudit,
           connection.id,
           connection.sourceGeneration,
           data.workspaceId,

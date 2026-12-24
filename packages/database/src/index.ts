@@ -67,10 +67,6 @@ export function activeStoryObservation() {
         and removal.metadata->>'storyArtifactId'=audit_events.target_id))))`;
 }
 
-export function storyScopeProperties(properties: SQLWrapper) {
-  return sql`((jsonb_build_object('werkli_version', 1, 'relationships', '[]'::jsonb) || ${properties}) - array['delivery','status','owners'])`;
-}
-
 export function storyFingerprint(properties: SQLWrapper, markdown: SQLWrapper) {
   return sql<string>`encode(sha256(convert_to(jsonb_build_array(${properties}, ${markdown})::text, 'UTF8')), 'hex')`;
 }

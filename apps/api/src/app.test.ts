@@ -165,6 +165,7 @@ integration("walking-skeleton API", () => {
   };
   let repositoryFiles: { path: string; content: string }[] = [];
   let attachmentReader: RepositorySnapshotReader | undefined;
+  let ancestryReader: RepositorySnapshotReader | undefined;
   let head = pinnedRevision;
   let publishStory: RepositoryBatchPublisher;
   let duringDraftPreview: (() => Promise<void>) | undefined;
@@ -201,12 +202,14 @@ integration("walking-skeleton API", () => {
       }),
       skillPublisher: (input) => publishStory(input),
       repositorySnapshotReader: async (input) =>
-        input.attachmentPaths && attachmentReader
-          ? attachmentReader(input)
-          : {
-              revision: input.revision,
-              files: repositoryFiles,
-            },
+        input.firstParentCandidates && ancestryReader
+          ? ancestryReader(input)
+          : input.attachmentPaths && attachmentReader
+            ? attachmentReader(input)
+            : {
+                revision: input.revision,
+                files: repositoryFiles,
+              },
       repositoryDraftPreviewer: async () => {
         await duringDraftPreview?.();
         return { diff: "exact preview" };
@@ -254,6 +257,7 @@ integration("walking-skeleton API", () => {
     };
     repositoryFiles = [];
     attachmentReader = undefined;
+    ancestryReader = undefined;
     duringDraftPreview = undefined;
     forgejoAccount = { id: 42, username: "acceptance" };
     forgejoRepositories = [];
@@ -17951,7 +17955,7 @@ Merged in 2024. Tracker: completed.
 
   async function connectDeliveryForge(
     workspaceId: string,
-    provider: "forgejo" | "gitlab" = "forgejo",
+    provider: "forgejo" | "gitlab" | "github" = "forgejo",
   ) {
     const key = Buffer.alloc(32, 7).toString("base64");
     const [forge] = await database.db
@@ -17991,6 +17995,317 @@ Merged in 2024. Tracker: completed.
   }
 
   test.each([
+    { provider: "github", failure: "lookup", terminal: "closed" },
+    { provider: "forgejo", failure: "lookup", terminal: "closed" },
+    { provider: "github", failure: "none", terminal: "closed" },
+    {
+      provider: "forgejo",
+      failure: "none",
+      terminal: "closed",
+      modified: true,
+    },
+    { provider: "github", failure: "none", terminal: "merged", distant: true },
+    {
+      provider: "github",
+      failure: "none",
+      terminal: "merged",
+      distant: true,
+      unrelated: true,
+    },
+    {
+      provider: "forgejo",
+      failure: "none",
+      terminal: "merged",
+      modified: true,
+      early: true,
+    },
+    {
+      provider: "forgejo",
+      failure: "response",
+      terminal: "merged",
+      changed: true,
+    },
+    {
+      provider: "forgejo",
+      failure: "response",
+      terminal: "merged",
+      changed: true,
+      distant: true,
+      placed: true,
+    },
+    {
+      provider: "forgejo",
+      failure: "response",
+      terminal: "merged",
+      distant: true,
+      placed: true,
+    },
+  ] as const)(
+    "reconcile a delivery review without a webhook: %j",
+    async (scenario) => {
+      const { provider, failure, terminal } = scenario;
+      const modified = "modified" in scenario;
+      const changed = "changed" in scenario;
+      const distant = "distant" in scenario;
+      const early = "early" in scenario;
+      const {
+        index,
+        stage,
+        processRevision,
+        firstParents,
+        headers,
+        path,
+        base,
+        read,
+        workspaceId,
+      } = await deliveryFixture();
+      await index(pinnedRevision, "delivery: {status: not-started}");
+      const forge = await connectDeliveryForge(workspaceId, provider);
+      await database.db
+        .update(workspaces)
+        .set({ contextPublicationMode: "forge_review" })
+        .where(eq(workspaces.id, workspaceId));
+      const revision = "d".repeat(40);
+      const merge = "c".repeat(40);
+      const current = distant ? "9".repeat(40) : merge;
+      let posts = 0,
+        writes = 0,
+        reads = 0;
+      let offline = failure === "lookup";
+      const pull = {
+        id: 1,
+        number: 1,
+        title: "Delivery",
+        body: "",
+        html_url: "https://git.example/team/context/pull/1",
+        head: { ref: "", sha: revision },
+        base: { ref: "main", sha: pinnedRevision },
+        state: "open",
+        merged: false,
+        merge_commit_sha: null as string | null,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      publishStory = async (input) => {
+        writes++;
+        return { revision, branch: input.branch, filesWritten: 1 };
+      };
+      vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+        const endpoint = new URL(url).pathname;
+        if (endpoint.endsWith("/pulls/1")) return Response.json(pull);
+        if (endpoint.endsWith("/pulls") && init.method === "POST") {
+          const request = JSON.parse(String(init.body));
+          pull.body = request.body;
+          pull.head.ref = request.head;
+          posts++;
+          if (failure === "response") {
+            offline = true;
+            throw new Error("Response lost");
+          }
+          return Response.json(pull);
+        }
+        if (endpoint.endsWith("/pulls")) {
+          if (offline) throw new Error("Cannot list requests");
+          return Response.json(posts ? [pull] : []);
+        }
+        throw new Error(endpoint);
+      });
+      onTestFinished(() => {
+        vi.unstubAllGlobals();
+      });
+      const card = async () =>
+        (
+          await app.inject({
+            headers,
+            url: `${base}/artifacts?type=story&storyWork=true`,
+          })
+        ).json().artifacts[0];
+      const placement =
+        "placed" in scenario
+          ? { version: (await card()).priority.version }
+          : undefined;
+      const change = (action = "done", baseRevision = pinnedRevision) =>
+        app.inject({
+          headers,
+          method: "POST",
+          url: `${base}/stories/delivery`,
+          payload: {
+            path,
+            action,
+            baseRevision,
+            ...(action === "done" && { placement }),
+          },
+        });
+      const pending = async () =>
+        (
+          await app.inject({
+            headers,
+            url: `${base}/artifacts?type=story&storyWork=true`,
+          })
+        ).json().artifacts[0].delivery.pending;
+      const events = async () =>
+        (
+          await database.db
+            .select()
+            .from(auditEvents)
+            .where(
+              and(
+                eq(auditEvents.workspaceId, workspaceId),
+                eq(auditEvents.action, "story.delivery_reviewed"),
+              ),
+            )
+        ).length;
+      const result = await change();
+      expect(result.statusCode, result.body).toBe(
+        failure === "none" ? 200 : 503,
+      );
+      offline = false;
+      if (failure === "lookup") {
+        expect(posts).toBe(0);
+        expect(result.body).toContain("No review was submitted");
+        expect(await pending()).toBeFalsy();
+        expect((await read()).deliveryReview).toBeUndefined();
+        const retry = await change();
+        expect(retry.statusCode, retry.body).toBe(200);
+        expect((await change()).statusCode).toBe(200);
+        expect(posts).toBe(1);
+        return;
+      }
+      expect(await pending()).toBe(true);
+      pull.state = "closed";
+      pull.updated_at = new Date().toISOString();
+      if (modified) pull.head.sha = "e".repeat(40);
+      if (terminal === "closed") {
+        const viewer = { origin, cookie: await signIn("other@example.com") };
+        const [user] = await database.db
+          .select()
+          .from(users)
+          .where(eq(users.email, "other@example.com"));
+        await database.db
+          .insert(workspaceMemberships)
+          .values({ workspaceId, userId: user!.id, roles: ["viewer"] });
+        expect(
+          (
+            await app.inject({
+              headers: viewer,
+              url: `${base}/artifact?path=${path}`,
+            })
+          ).statusCode,
+        ).toBe(200);
+        expect(await events()).toBe(0);
+        expect((await read()).deliveryReview.state).toBe("closed");
+        expect(await pending()).toBeFalsy();
+        await read();
+        if (provider === "forgejo")
+          await notifyReview(forge.id, pull, false, "closed");
+        expect(await events()).toBe(1);
+        const closed = { ...pull };
+        pull.state = "open";
+        pull.updated_at = new Date().toISOString();
+        expect((await read()).deliveryReview.state).toBe(
+          modified ? "conflict" : "pending",
+        );
+        expect(await pending()).toBe(true);
+        await read();
+        if (provider === "forgejo") {
+          await notifyReview(forge.id, closed, false, "closed");
+          expect(await pending()).toBe(true);
+        }
+        expect(await events()).toBe(2);
+        expect((await change()).statusCode).toBe(modified ? 409 : 200);
+        expect(posts).toBe(1);
+        return;
+      }
+      pull.merged = true;
+      pull.merge_commit_sha = merge;
+      if (early) {
+        expect((await read()).deliveryReview.state).toBe("merged");
+        expect(await events()).toBe(1);
+        expect((await change()).statusCode).toBe(409);
+      }
+      if (failure === "response")
+        await notifyReview(forge.id, pull, true, "closed");
+      if (distant) {
+        firstParents[current] = Array.from({ length: 256 }, (_, i) =>
+          (i + 1).toString(16).padStart(40, "0"),
+        );
+        ancestryReader = async (input) => {
+          reads++;
+          expect(input.firstParentCandidates).toEqual([merge]);
+          await database.db.transaction(async (tx) => {
+            await tx.execute(
+              sql`select id from repository_connections where workspace_id=${workspaceId} for update nowait`,
+            );
+          });
+          if ("unrelated" in scenario)
+            return { revision: input.revision, files: [], firstParents: [] };
+          return { revision: input.revision, files: [], firstParents: [merge] };
+        };
+      }
+      await stage(
+        current,
+        "delivery: {status: done}",
+        false,
+        changed ? "Refunded" : "Paid",
+        "approved",
+        "Product",
+        undefined,
+        changed ? current : merge,
+        undefined,
+        undefined,
+        undefined,
+        changed ? merge : undefined,
+      );
+      await processRevision(current);
+      const detail = await read();
+      if ("unrelated" in scenario) {
+        expect(detail.deliveryReview.state).toBe("merged");
+        expect(detail.reviewedUndoUntil).toBeUndefined();
+        expect(await pending()).toBe(true);
+        expect((await change("reopen", current)).statusCode).toBe(409);
+        expect(writes).toBe(1);
+        return;
+      }
+      expect(detail.deliveryReview).toBeUndefined();
+      expect(await pending()).toBeFalsy();
+      if (changed) {
+        expect(detail.delivery.scopeChanged).toBe(true);
+        expect((await card()).scopeChanged).toBe(true);
+        expect((await card()).priority.reviewedPlacement).toBeUndefined();
+        expect(detail.reviewedPlacement).toBeUndefined();
+        expect(detail.reviewedUndoUntil).toBeUndefined();
+        expect((await change("undo", current)).statusCode).toBe(409);
+      } else if (modified) {
+        expect(detail.deliveryHistory[0].cause).toBe("git");
+        expect(detail.reviewedUndoUntil).toBeUndefined();
+      } else {
+        expect(detail.reviewedUndoUntil).toBeTruthy();
+        if (placement) {
+          expect(detail.reviewedPlacement?.applied).toBe(true);
+          expect((await card()).priority.reviewedPlacement).toEqual(
+            detail.reviewedPlacement,
+          );
+        }
+      }
+      await read();
+      expect(reads).toBe(distant ? 1 : 0);
+      if (provider === "forgejo")
+        await notifyReview(
+          forge.id,
+          pull,
+          true,
+          "closed",
+          distant ? { [current]: [merge] } : {},
+        );
+      expect(await events()).toBe(1);
+      expect((await read()).deliveryHistory).toEqual(detail.deliveryHistory);
+      expect(writes).toBe(1);
+    },
+    60000,
+  );
+
+  test.each([
+    "lookup",
     "closed",
     "absent",
     "fast forward",
@@ -18019,6 +18334,8 @@ Merged in 2024. Tracker: completed.
       const proposal = "d".repeat(40);
       const accepted = "c".repeat(40);
       let writes = 0;
+      let blocked = mode === "lookup";
+      let requests = 0;
       publishStory = async (input) => {
         writes++;
         return { revision: proposal, branch: input.branch, filesWritten: 1 };
@@ -18039,9 +18356,11 @@ Merged in 2024. Tracker: completed.
         const endpoint = new URL(url).pathname;
         if (endpoint.endsWith("/merge_requests/1")) return Response.json(mr);
         if (endpoint.endsWith("/merge_requests") && init.method === "POST") {
+          requests++;
           mr.source_branch = JSON.parse(String(init.body)).source_branch;
           return Response.json(mr);
         }
+        if (blocked) throw new Error("Cannot list requests");
         if (endpoint.endsWith("/merge_requests")) return Response.json([]);
         throw new Error(endpoint);
       });
@@ -18062,8 +18381,20 @@ Merged in 2024. Tracker: completed.
             url: `${base}/artifacts?type=story&storyWork=true`,
           })
         ).json().artifacts[0].delivery.pending;
+      if (blocked) {
+        const failed = await change("start", pinnedRevision);
+        expect(failed.statusCode, failed.body).toBe(503);
+        expect(requests).toBe(0);
+        expect(await pending()).toBeFalsy();
+        blocked = false;
+      }
       const response = await change("start", pinnedRevision);
       expect(response.statusCode, response.body).toBe(200);
+      if (mode === "lookup") {
+        expect((await change("start", pinnedRevision)).statusCode).toBe(200);
+        expect(requests).toBe(1);
+        return;
+      }
       const merged = mode !== "closed";
       mr.state = merged ? "merged" : "closed";
       if (mode === "modified") mr.sha = "e".repeat(40);
@@ -21521,12 +21852,18 @@ Merged in 2024. Tracker: completed.
         await notify(false);
         expect(await pending()).toBe(true);
         closed = true;
-        expect((await read()).deliveryReview.state).toBe("closed");
         if (timing === "modified recovered") {
-          const other = { ...(reviewPayload as object), id: 2, number: 2 };
+          const other = {
+            ...(reviewPayload as object),
+            id: 2,
+            number: 2,
+            state: "closed",
+          };
           await notifyReview(forge!.id, other, false, "closed");
           expect(await pending()).toBe(true);
         }
+        expect((await read()).deliveryReview.state).toBe("closed");
+        expect(await pending()).toBeFalsy();
         await notify(false, "closed");
         expect(await pending()).toBeFalsy();
         closed = false;

@@ -11640,7 +11640,9 @@ export async function createApp(options: AppOptions) {
               context.run.connectionId,
               artifact.stableId,
               delivery.status,
-              { recovery: { userId: user.id, requestId: request.id } },
+              platformExtensions.deliveryAction(context.access)
+                ? { recovery: { userId: user.id, requestId: request.id } }
+                : {},
             )
           : undefined;
       const priority =
