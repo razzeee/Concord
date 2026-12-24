@@ -1,6 +1,5 @@
 import {
   deliveryProposalSchema,
-  storyDeliverySchema,
   deliveryEventSchema,
   manualDeliveryActionSchema,
   acceptedPlacementSchema,
@@ -9,21 +8,6 @@ import { hasAssignee } from "@werkli/context";
 import type { z } from "zod";
 
 type Event = z.infer<typeof deliveryEventSchema>;
-
-export function reviewReachedIndex(
-  delivery: z.infer<typeof deliveryProposalSchema>,
-  status: z.infer<typeof storyDeliverySchema>["status"] | undefined,
-  team?: string[],
-) {
-  const { event, proposal } = delivery;
-  return (
-    (event.from === event.to || status === proposal.status) &&
-    ((!event.added.length && !event.removed.length) ||
-      (!!team &&
-        event.added.every((handle) => hasAssignee(team, handle)) &&
-        event.removed.every((handle) => !hasAssignee(team, handle))))
-  );
-}
 
 export function sameHandles(left: string[], right: string[]) {
   return (

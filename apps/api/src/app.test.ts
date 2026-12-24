@@ -14066,6 +14066,7 @@ integration("walking-skeleton API", () => {
       .returning();
     const connectionId = context!.id;
     const snapshots = new Map<string, typeof repositoryFiles>();
+    const firstParents: Record<string, string[]> = {};
     const generations = new Map<string, number>();
     async function stage(
       revision: string,
@@ -14206,8 +14207,8 @@ Merged in 2024. Tracker: completed.
       import {createDatabase} from "@werkli/database";
       import {processContextIndex} from "./src/service.ts";
       const {db,pool}=createDatabase(process.env.TEST_DATABASE_URL);
-      const {job,snapshots}=JSON.parse(process.argv[1]);
-      const read=async({revision})=>({revision,files:snapshots[revision]});
+      const {job,snapshots,firstParents}=JSON.parse(process.argv[1]);
+      const read=async({revision})=>({revision,files:snapshots[revision],firstParents:firstParents[revision]});
       await processContextIndex(db,job,"external-edit",read,"unused");
       await pool.end();
     `,
@@ -14222,6 +14223,7 @@ Merged in 2024. Tracker: completed.
             snapshots: Object.fromEntries(
               [...snapshots].filter(([sha]) => sha !== missing),
             ),
+            firstParents,
           }),
         ],
         { cwd: new URL("../../worker/", import.meta.url), timeout: 15000 },
@@ -14232,6 +14234,7 @@ Merged in 2024. Tracker: completed.
       index,
       stage,
       processRevision,
+      firstParents,
       headers,
       workspaceId,
       path,
@@ -20543,6 +20546,12 @@ Merged in 2024. Tracker: completed.
     ["forge_review", "done", "later index"],
     ["forge_review", "done", "later index placed"],
     ["forge_review", "done", "later skipped placed"],
+    ["forge_review", "done", "premerge exact"],
+    ["forge_review", "done", "premerge skipped"],
+    ["forge_review", "done", "later skipped premerge"],
+    ["forge_review", "start", "premerge skipped"],
+    ["forge_review", "start", "premerge unrelated"],
+    ["forge_review", "start", "premerge replacement"],
     ["forge_review", "done", "later skipped reordered"],
     ["forge_review", "done", "later skipped historical"],
     ["forge_review", "done", "later skipped historical exact"],
@@ -20605,6 +20614,7 @@ Merged in 2024. Tracker: completed.
         index,
         stage,
         processRevision,
+        firstParents,
         workspaceId,
         headers,
         path,
@@ -20720,6 +20730,21 @@ Merged in 2024. Tracker: completed.
       let merged = false;
       let changedHead = false;
       const acceptedRevision = "c".repeat(40);
+      const premerge = timing.includes("premerge");
+      const skippedMerge =
+        timing.includes("skipped") ||
+        [
+          "rename changed",
+          "rename unchanged",
+          "unplaced",
+          "combined",
+          "superseded",
+          "delayed",
+          "premerge unrelated",
+        ].includes(timing);
+      const mergeSha = skippedMerge ? "f".repeat(40) : acceptedRevision;
+      if (skippedMerge && timing !== "premerge unrelated")
+        firstParents[acceptedRevision] = [mergeSha, pinnedRevision];
       let submissions = 0;
       let lostLookup = mode === "forge_review";
       let writes = 0;
@@ -20747,20 +20772,10 @@ Merged in 2024. Tracker: completed.
           base: { ref: "main", sha: pinnedRevision },
           state: closed ? "closed" : "open",
           merged,
-          merge_commit_sha: merged
-            ? timing.includes("skipped") ||
-              [
-                "rename changed",
-                "rename unchanged",
-                "unplaced",
-                "combined",
-                "superseded",
-                "delayed",
-              ].includes(timing)
-              ? "f".repeat(40)
-              : acceptedRevision
-            : null,
-          updated_at: new Date().toISOString(),
+          merge_commit_sha: merged ? mergeSha : null,
+          updated_at: new Date(
+            premerge ? Math.floor(Date.now() / 1000) * 1000 : Date.now(),
+          ).toISOString(),
         };
         if (endpoint.endsWith("/pulls/1")) {
           reviewPayload = pull;
@@ -20969,6 +20984,9 @@ Merged in 2024. Tracker: completed.
         expect((await change()).json()).toMatchObject({ reviewUrl: null });
         expect(writes).toBe(2);
       } else {
+        const beforeMerge = "6".repeat(40);
+        if (premerge)
+          await stage(beforeMerge, "delivery: {status: not-started}");
         merged = true;
         expect((await read()).deliveryReview.state).toBe("merged");
         if (placed)
@@ -20990,7 +21008,70 @@ Merged in 2024. Tracker: completed.
           });
           expect(reordered.statusCode, reordered.body).toBe(200);
         }
+        if (premerge) await processRevision(beforeMerge);
         if (timing !== "late" && !delayed) await notify(true);
+        if (premerge && !delayed) {
+          const pending = async () => {
+            expect((await read()).deliveryReview?.state).toBe("merged");
+            const list = (
+              await app.inject({
+                headers,
+                url: `${base}/artifacts?type=story&storyWork=true`,
+              })
+            ).json();
+            expect(
+              list.artifacts.find(
+                (row: { id: string }) => row.id === "internal-0",
+              ).delivery.pending,
+            ).toBe(true);
+          };
+          await pending();
+          if (
+            timing === "premerge unrelated" ||
+            timing === "premerge replacement"
+          ) {
+            if (timing === "premerge replacement")
+              await database.db
+                .update(repositoryConnections)
+                .set({ sourceGeneration: 2 })
+                .where(eq(repositoryConnections.workspaceId, workspaceId));
+            await stage(
+              acceptedRevision,
+              'delivery: {status: in-progress, assignees: ["@ada@team.example"]}',
+            );
+            if (timing === "premerge replacement")
+              await database.db
+                .update(repositoryRevisions)
+                .set({ sourceGeneration: 2 })
+                .where(eq(repositoryRevisions.revision, acceptedRevision));
+            await processRevision(acceptedRevision);
+            const detail = await read();
+            expect(detail.deliveryHistory).toMatchObject([
+              { cause: "git", actor: null },
+            ]);
+            expect(detail.reviewedUndoUntil).toBeUndefined();
+            expect(detail.reviewedPlacement).toBeUndefined();
+            expect(
+              (await positions()).find((row) => row.id === "internal-0")
+                ?.priority.version,
+            ).not.toBe(response.json().placementVersion);
+            if (timing === "premerge replacement") {
+              expect(detail.deliveryReview).toBeUndefined();
+              const list = (
+                await app.inject({
+                  headers,
+                  url: `${base}/artifacts?type=story&storyWork=true`,
+                })
+              ).json();
+              expect(
+                list.artifacts.find(
+                  (row: { id: string }) => row.id === "internal-0",
+                ).delivery.pending,
+              ).toBeFalsy();
+            } else await pending();
+            return;
+          }
+        }
         if (timing.endsWith("scope team")) {
           const team =
             action === "start"

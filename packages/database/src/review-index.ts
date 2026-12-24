@@ -6,28 +6,13 @@ export function sameReviewedHandles(left: SQL, right: SQL) {
   return sql`${handles(left)}=${handles(right)}`;
 }
 
-export function reviewMergedAt(metadata: SQL, recordedAt: SQL) {
-  return sql`case when ${metadata} ? 'requestedAt' then
-    least(${recordedAt}, greatest((${metadata}->>'requestedAt')::timestamptz,(${metadata}->>'sourceTimestamp')::timestamptz))
-    else ${recordedAt} end`;
-}
-
 export function indexedReviewRevision(
   connectionId: string | SQL,
   metadata: SQL,
-  recordedAt: SQL,
 ) {
-  return sql<string | null>`(
-    select i.revision from context_index_runs i
-    join context_promotions p on p.run_id=i.id
-      and p.source_generation=coalesce((${metadata}->>'sourceGeneration')::integer,1)
-    where i.connection_id=${connectionId} and i.status='completed'
-      and ${metadata}->>'mergeRevision' is not null
-      and (i.revision=${metadata}->>'mergeRevision' or
-        p.promoted_at>=${reviewMergedAt(metadata, recordedAt)})
-    order by p.promoted_at, i.id
-    limit 1
-  )`;
+  return sql<
+    string | null
+  >`indexed_review_revision(${connectionId}, ${metadata})`;
 }
 
 export function acceptedStoryMerge() {
@@ -46,7 +31,7 @@ export function acceptedStoryMerge() {
         and indexed.metadata->>'to'='done'
         and ${sameReviewedHandles(sql`indexed.metadata->'added'`, sql`proposal.metadata#>'{delivery,event,added}'`)}
         and ${sameReviewedHandles(sql`indexed.metadata->'removed'`, sql`proposal.metadata#>'{delivery,event,removed}'`)}
-        and indexed.metadata->>'revision'=${indexedReviewRevision(sql`proposal.target_id::uuid`, sql`reviewed.metadata`, sql`reviewed.created_at`)}
+        and indexed.metadata->>'revision'=${indexedReviewRevision(sql`proposal.target_id::uuid`, sql`reviewed.metadata`)}
       where proposal.workspace_id=audit_events.workspace_id and proposal.request_id=audit_events.request_id
         and proposal.action='story.review_requested' and proposal.metadata#>>'{delivery,event,to}'='done'
         and proposal.metadata#>>'{delivery,review,action}'='merged'

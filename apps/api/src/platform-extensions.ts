@@ -1,7 +1,6 @@
 import {
   matchesReviewedChange,
   sameHandles,
-  reviewReachedIndex,
   placementFeedback,
   type PlacementDecision,
   undoUntil,
@@ -11,6 +10,7 @@ import {
   checkPriority,
   hasStoryPriority,
   priorityRows,
+  storyPlacements,
   unchangedPlacementScope,
   originalDeliveryScope,
   maxContextArtifacts,
@@ -1729,47 +1729,16 @@ export function registerPlatformExtensionRoutes(
     if (pull.merged) {
       if (pull.mergeRevision) {
         const [indexed] = await reader
-          .select({ id: contextIndexRuns.id })
-          .from(contextIndexRuns)
-          .where(
-            and(
-              eq(contextIndexRuns.connectionId, connectionId),
-              eq(contextIndexRuns.revision, pull.mergeRevision),
-              eq(contextIndexRuns.status, "completed"),
-              sql`exists (select from context_promotions p where p.run_id=${contextIndexRuns.id} and p.source_generation=${sourceGeneration})`,
+          .select({
+            revision: indexedReviewRevision(
+              connectionId,
+              sql`jsonb_build_object('mergeRevision',${pull.mergeRevision}::text,'sourceGeneration',${sourceGeneration}::integer)`,
             ),
-          )
-          .limit(1);
-        if (indexed) return;
+          })
+          .from(repositoryConnections)
+          .where(eq(repositoryConnections.id, connectionId));
+        if (indexed?.revision) return;
       }
-      if (reviewReachedIndex(delivery, status)) return;
-      const [current] = await reader
-        .select({
-          properties: indexedContextArtifacts.properties,
-          superseded: sql<boolean>`exists(
-            select from audit_events reviewed where reviewed.workspace_id=${workspaceId} and reviewed.target_id=${connectionId}
-            and reviewed.action='story.delivery_reviewed' and reviewed.metadata->>'operationId'=${operationId}
-            and reviewed.metadata->>'mergeRevision'=${pull.mergeRevision}
-            and ${indexedReviewRevision(connectionId, sql`reviewed.metadata`, sql`reviewed.created_at`)} is not null)`,
-        })
-        .from(indexedContextArtifacts)
-        .innerJoin(
-          contextIndexRuns,
-          eq(contextIndexRuns.id, indexedContextArtifacts.runId),
-        )
-        .where(
-          and(
-            eq(contextIndexRuns.connectionId, connectionId),
-            eq(contextIndexRuns.current, true),
-            eq(indexedContextArtifacts.stableId, storyId),
-            eq(indexedContextArtifacts.type, "story"),
-            eq(indexedContextArtifacts.authoritative, true),
-          ),
-        );
-      const team = storyDeliverySchema.safeParse(current?.properties.delivery)
-        .data?.assignees;
-      if (current?.superseded || reviewReachedIndex(delivery, status, team))
-        return;
       return { ...proposal, state: "merged" as const };
     }
     if (pull.state === "closed")
@@ -6269,7 +6238,7 @@ export function registerPlatformExtensionRoutes(
             (a.target_id=${repo.id} and a.action='story.delivery_reviewed'
               and a.metadata#>>'{delivery,storyId}'=${base.stableId}
               and a.metadata->>'mergeRevision' is not null
-              and ${indexedReviewRevision(repo.id, sql`a.metadata`, sql`a.created_at`)}=${baseRevision})
+              and ${indexedReviewRevision(repo.id, sql`a.metadata`)}=${baseRevision})
             or (a.target_id=${base.stableId} and a.action='story.delivery'
               and a.metadata->>'connectionId'=${repo.id} and a.metadata->>'revision'=r.accepted_revision
               and a.metadata#>>'{placement,acceptedVersion}'=r.requested_version::text))
@@ -8760,7 +8729,7 @@ export function registerPlatformExtensionRoutes(
                 and reviewed.metadata#>'{delivery,event,to}'=audit_events.metadata->'to'
                 and ${sameReviewedHandles(sql`reviewed.metadata#>'{delivery,event,added}'`, sql`audit_events.metadata->'added'`)}
                 and ${sameReviewedHandles(sql`reviewed.metadata#>'{delivery,event,removed}'`, sql`audit_events.metadata->'removed'`)}
-                and ${indexedReviewRevision(run.connectionId, sql`reviewed.metadata`, sql`reviewed.created_at`)}=audit_events.metadata->>'revision'
+                and ${indexedReviewRevision(run.connectionId, sql`reviewed.metadata`)}=audit_events.metadata->>'revision'
             ))`,
           sql`(${auditEvents.metadata} ? 'scopeChanged' or ${auditEvents.metadata}->>'from' <> ${auditEvents.metadata}->>'to')`,
         ),
@@ -9208,21 +9177,7 @@ export function registerPlatformExtensionRoutes(
     );
     const reviewStory = sql<string>`${auditEvents.metadata}->'delivery'->>'storyId'`;
     const [ranks, members, threads, events, repos] = await Promise.all([
-      db.execute<{
-        story_id: string;
-        position: number;
-        version: string;
-        accepted_revision: string | null;
-        indexed_revision: string | null;
-        failed: string | null;
-      }>(sql`
-        select story_id, position, version, accepted_revision,
-          case when indexed_revision is not null and ${unchangedPlacementScope(run, sql`p.story_id`, sql`r0.indexed_revision`)} then indexed_revision end as indexed_revision,
-          case when not applied then requested_version end as failed from story_priorities p left join story_placement_results r0 using(connection_id,story_id)
-        where connection_id = ${run.connectionId} and story_id = any(array[${sql.join(
-          ids.map((id) => sql`${id}`),
-          sql`, `,
-        )}]::text[])`),
+      storyPlacements(db, run, ids),
       activeAssignees(
         db,
         workspaceId,
@@ -9267,7 +9222,7 @@ export function registerPlatformExtensionRoutes(
           ),
           indexedReview: sql<
             string | null
-          >`case when ${auditEvents.action}='story.delivery_reviewed' then ${indexedReviewRevision(run.connectionId, sql`${auditEvents.metadata}`, sql`${auditEvents.createdAt}`)} end`,
+          >`case when ${auditEvents.action}='story.delivery_reviewed' then ${indexedReviewRevision(run.connectionId, sql`${auditEvents.metadata}`)} end`,
           action: auditEvents.action,
           actorId: auditEvents.actorId,
           metadata: auditEvents.metadata,
@@ -9293,6 +9248,7 @@ export function registerPlatformExtensionRoutes(
               ),
               and(
                 eq(auditEvents.targetId, run.connectionId),
+                sql`coalesce(${auditEvents.metadata}->>'sourceGeneration','1')=(select source_generation::text from repository_connections where id=${run.connectionId})`,
                 inArray(auditEvents.action, [
                   "story.review_requested",
                   "story.delivery_review_failed",
@@ -9363,7 +9319,6 @@ export function registerPlatformExtensionRoutes(
     const activeMembers = new Set(members);
     const ended = new Map<string, Set<string>>();
     const pending = new Map<string, string>();
-    const proposals = new Map<string, z.infer<typeof deliveryProposalSchema>>();
     const decisions = new Map<
       string,
       { at: number; closed: boolean; merged: boolean }
@@ -9468,10 +9423,6 @@ export function registerPlatformExtensionRoutes(
         if (metadata.rejected === true) pending.delete(id);
         else if (typeof metadata.operationId === "string") {
           pending.set(id, metadata.operationId);
-          const proposal = deliveryProposalSchema.safeParse(
-            metadata.delivery,
-          ).data;
-          if (proposal) proposals.set(metadata.operationId, proposal);
         }
       } else if (
         action === "story.delivery_reviewed" &&
@@ -9524,11 +9475,6 @@ export function registerPlatformExtensionRoutes(
             : undefined;
         const removed = ended.get(id);
         const decision = decisions.get(pending.get(id) ?? "");
-        const proposal = proposals.get(pending.get(id) ?? "");
-        const accepted =
-          decision?.merged &&
-          proposal &&
-          reviewReachedIndex(proposal, explicit?.status, explicit?.assignees);
         const closed = decision?.closed && !decision.merged;
         const assignees =
           explicit?.assignees.map((handle) => handle.toLowerCase()) ?? [];
@@ -9544,7 +9490,7 @@ export function registerPlatformExtensionRoutes(
               ),
             ),
           ],
-          ...(pending.has(id) && !closed && !accepted && { pending: true }),
+          ...(pending.has(id) && !closed && { pending: true }),
           ...(assignees.some((handle) => removed?.has(handle)) && {
             cleanup: true,
           }),

@@ -1856,6 +1856,7 @@ export const repositoryRevisions = pgTable(
 export const contextIndexRuns = pgTable(
   "context_index_runs",
   {
+    firstParents: text("first_parents").array(),
     id: uuid("id").primaryKey().defaultRandom(),
     workspaceId: uuid("workspace_id")
       .notNull()
@@ -1910,6 +1911,7 @@ export const indexedContextArtifacts = pgTable(
   "indexed_context_artifacts",
   {
     storyDecisionRevision: text("story_decision_revision"),
+    storyStatusRevision: text("story_status_revision"),
     storyRevision: text("story_revision"),
     storyCreatedAt: timestamp("story_created_at", { withTimezone: true }),
     storyUpdatedAt: timestamp("story_updated_at", { withTimezone: true }),

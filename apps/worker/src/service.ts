@@ -6253,7 +6253,7 @@ async function recordReviewedScopeChanges(
       )}]::text[])
       and d.metadata->>'to' in ('done','in-progress','in-review')
       and (b.markdown<>s.markdown or ${storyScopeProperties(sql`b.properties`)}<>${storyScopeProperties(sql`s.properties`)})
-      and decision.revision=${indexedReviewRevision(connectionId, sql`a.metadata`, sql`a.created_at`)}
+      and decision.revision=${indexedReviewRevision(connectionId, sql`a.metadata`)}
     order by s.stable_id,a.id desc`);
   for (const { id, revision, status } of rows)
     await recordAudit(tx, {
@@ -7029,11 +7029,18 @@ export async function processContextIndex(
     const index = deriveContextIndex(parsed.artifacts);
     const storyDates = new Map(
       snapshot.files.map(
-        ({ path, storyDates, storyRevision, storyDecisionRevision }) => [
+        ({
+          path,
+          storyDates,
+          storyRevision,
+          storyDecisionRevision,
+          storyStatusRevision,
+        }) => [
           path,
           {
             storyRevision,
             storyDecisionRevision,
+            storyStatusRevision,
             ...(storyDates && {
               storyCreatedAt: new Date(storyDates.createdAt),
               storyUpdatedAt: new Date(storyDates.updatedAt),
@@ -7201,6 +7208,7 @@ export async function processContextIndex(
         .set({
           status: "completed",
           current,
+          firstParents: snapshot.firstParents,
           artifactCount: index.artifacts.length,
           errorCode: null,
           retryAt: null,

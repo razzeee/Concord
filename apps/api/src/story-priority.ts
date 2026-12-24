@@ -27,6 +27,29 @@ export function unchangedPlacementScope(
 }
 
 export const maxContextArtifacts = 500;
+export function storyPlacements(
+  db: Pick<Database, "execute">,
+  run: Parameters<typeof unchangedPlacementScope>[0],
+  ids: string[],
+) {
+  return db.execute<{
+    story_id: string;
+    position: number;
+    version: string;
+    accepted_revision: string | null;
+    indexed_revision: string | null;
+    failed: string | null;
+  }>(sql`
+    select story_id, position, version, accepted_revision,
+      case when indexed_revision is not null and ${unchangedPlacementScope(run, sql`p.story_id`, sql`r0.indexed_revision`)} then indexed_revision end as indexed_revision,
+      case when not applied then requested_version end as failed
+    from story_priorities p left join story_placement_results r0 using(connection_id,story_id)
+    where connection_id = ${run.connectionId} and story_id = any(array[${sql.join(
+      ids.map((id) => sql`${id}`),
+      sql`, `,
+    )}]::text[])`);
+}
+
 export function originalDeliveryScope(
   run: Parameters<typeof unchangedPlacementScope>[0],
   story: SQL,
