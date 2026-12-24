@@ -9199,7 +9199,7 @@ export function registerPlatformExtensionRoutes(
       sourceTimestamp: string,
       uncertain: boolean,
       hold = false,
-      baseline?: { state: unknown; readiness: unknown },
+      settledState?: unknown,
     ) =>
       db.insert(auditEvents).values({
         workspaceId,
@@ -9224,10 +9224,7 @@ export function registerPlatformExtensionRoutes(
             "sourceTimestamp" in event && {
               rechecked: true,
               signedTimestamp: event.sourceTimestamp,
-              ...(baseline && {
-                settledState: baseline.state,
-                settledReadiness: baseline.readiness,
-              }),
+              ...(settledState !== undefined && { settledState }),
             }),
           ...(linkId && { linkId }),
         },
@@ -9314,15 +9311,24 @@ export function registerPlatformExtensionRoutes(
     const lastAt = Date.parse(String(last?.sourceTimestamp));
     const signedAt =
       "sourceTimestamp" in event ? Date.parse(event.sourceTimestamp) : at;
-    const previousState =
-      last && "settledState" in last ? last.settledState : last?.state;
-    const previousReadiness =
-      last && "settledReadiness" in last
-        ? last.settledReadiness
-        : last?.readiness;
-    const unchanged =
-      previousReadiness === current.readiness &&
-      previousState === current.state;
+    const readinessChange =
+      "action" in event && event.action === "synchronized"
+        ? event.readinessChange
+        : undefined;
+    if (
+      manual !== null &&
+      last &&
+      action === "synchronized" &&
+      !readinessChange &&
+      !recheck
+    )
+      return "unchanged";
+    const staleRetry = last && "settledState" in last;
+    const previousState = staleRetry ? last.settledState : last?.state;
+    const readinessChanged = staleRetry
+      ? readinessChange === current.readiness
+      : last?.readiness !== current.readiness;
+    const unchanged = !readinessChanged && previousState === current.state;
     const laterAction =
       last?.rechecked &&
       "pullRequest" in event &&
@@ -9330,7 +9336,7 @@ export function registerPlatformExtensionRoutes(
       signedAt > manual &&
       (!last.signedTimestamp ||
         signedAt > Date.parse(String(last.signedTimestamp))) &&
-      (!unchanged || (action === "reopened" && before.status === "done")) &&
+      (!unchanged || action === "reopened") &&
       event.pullRequest.state === current.state &&
       last.state === current.state &&
       listedAt >= lastAt;
@@ -9469,7 +9475,7 @@ export function registerPlatformExtensionRoutes(
       uncertain,
       !completion && (target !== before.status || !!retained),
       recheck && manual !== null && signedAt < manual
-        ? { state: previousState ?? null, readiness: previousReadiness ?? null }
+        ? (previousState ?? null)
         : undefined,
     );
     if (

@@ -14422,8 +14422,20 @@ Merged in 2024. Tracker: completed.
         provider === "gitlab"
           ? {
               project: { id: 7 },
+              changes:
+                action === "description"
+                  ? { description: { previous: "Before", current: "After" } }
+                  : action === "update"
+                    ? {
+                        draft: {
+                          previous: !request.draft,
+                          current: request.draft,
+                        },
+                      }
+                    : {},
               object_attributes: {
                 ...request,
+                ...(action === "description" && { description: "After" }),
                 action:
                   action === "opened"
                     ? "open"
@@ -14440,6 +14452,15 @@ Merged in 2024. Tracker: completed.
               repository: { id: 7 },
               number: request.number,
               pull_request: request,
+              ...(action === "edited" && {
+                changes: {
+                  title: { from: request.draft ? "Checkout" : "WIP: Checkout" },
+                },
+                pull_request: {
+                  ...request,
+                  title: request.draft ? "WIP: Checkout" : "Checkout",
+                },
+              }),
               action,
             },
       );
@@ -18146,13 +18167,30 @@ Merged in 2024. Tracker: completed.
           assignees: [],
         });
       }
+      if (readiness) {
+        live.updated_at = new Date(Date.parse(created) + 141000).toISOString();
+        await send("description", 141);
+        expect(writes()).toBe(3);
+        expect((await read()).delivery).toEqual({
+          status: "not-started",
+          assignees: [],
+        });
+        live.updated_at = new Date(Date.parse(created) + 142000).toISOString();
+        pr.draft = live.draft = false;
+        await send(ready, 142);
+        expect(writes()).toBe(4);
+        await index(head, "", true);
+        await send(ready, 142);
+        expect((await read()).delivery.status).toBe("in-review");
+        expect(writes()).toBe(4);
+      }
     },
     60000,
   );
 
   test.each(
-    ["closed", "ready", "draft"].flatMap((change) =>
-      [0, 5].map((lag) => ({ change, lag })),
+    ["closed", "ready", "draft", "reopened", "reopened after progress"].flatMap(
+      (change) => [0, 5].map((lag) => ({ change, lag })),
     ),
   )(
     "Retry keeps a later signed $change eligible when the live edit is $lag seconds ahead",
@@ -18170,11 +18208,13 @@ Merged in 2024. Tracker: completed.
         created,
         ready,
       } = await linkedReviewFixture("gitlab", change === "ready");
+      const progress = change === "reopened after progress";
+      const resetStatus = progress ? "in-progress" : "not-started";
       const reset = await app.inject({
         method: "POST",
         headers,
         url: `${base}/stories/delivery`,
-        payload: { path, baseRevision: head, action: "not-started" },
+        payload: { path, baseRevision: head, action: resetStatus },
       });
       expect(reset.statusCode, reset.body).toBe(200);
       await index(head, "", true);
@@ -18201,18 +18241,33 @@ Merged in 2024. Tracker: completed.
       };
       await send(change === "closed" ? ready : "closed", 2);
       expect((await read()).delivery.canRetry).toBe(true);
+      if (lag && change === "ready") {
+        await send("description", 135);
+        expect((await read()).delivery.canRetry).toBe(true);
+      }
       await retry();
       await retry();
       expect((await read()).delivery).toEqual({
-        status: "not-started",
+        status: resetStatus,
         assignees: [],
       });
       expect(writes()).toBe(initial);
-      const action = change === "closed" ? "closed" : ready;
+      const reopening = change.startsWith("reopened");
+      const action = reopening
+        ? "reopened"
+        : change === "closed"
+          ? "closed"
+          : ready;
       await send(action, 3);
       expect((await read()).delivery.uncertain).toBeUndefined();
       expect(writes()).toBe(initial);
       pr.draft = live.draft;
+      if (lag && change !== "closed") {
+        live.updated_at = new Date(Date.parse(created) + 136000).toISOString();
+        await send("description", 136);
+        expect(writes()).toBe(initial);
+        expect((await read()).delivery.uncertain).toBeUndefined();
+      }
       await send(action, 130);
       if (lag) {
         expect((await read()).delivery.canRetry).toBe(true);
@@ -18223,7 +18278,7 @@ Merged in 2024. Tracker: completed.
       await send(action, 130);
       await retry();
       expect((await read()).delivery).toEqual({
-        status: change === "ready" ? "in-review" : "in-progress",
+        status: change === "ready" || reopening ? "in-review" : "in-progress",
         assignees: [],
       });
       expect(writes()).toBe(initial + 1);

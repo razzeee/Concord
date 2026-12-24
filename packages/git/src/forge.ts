@@ -120,6 +120,18 @@ export function reviewReadiness(draft: unknown): ReviewReadiness {
   return draft === true ? "draft" : draft === false ? "ready" : "unknown";
 }
 
+export function titleReadinessChange(
+  previous: unknown,
+  current: unknown,
+  draft: unknown,
+) {
+  if (typeof previous !== "string" || typeof current !== "string") return;
+  const prefix = /^(?:\[(?:draft|wip)\]|\((?:draft|wip)\)|(?:draft|wip):)/i;
+  const now = prefix.test(current);
+  if (prefix.test(previous) === now || draft !== now) return;
+  return now ? "draft" : "ready";
+}
+
 export interface GitForgePullRequestDetail {
   fastForwardCandidate?: string;
   mergedAt?: string;
@@ -443,6 +455,7 @@ export class GitForgeRequestError extends Error {
 }
 
 export interface GitForgePullRequestEvent {
+  readinessChange?: "draft" | "ready";
   repositoryId: number;
   action: "opened" | "reopened" | "synchronized" | "closed";
   pullRequest: GitForgePullRequest;

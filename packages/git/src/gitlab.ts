@@ -15,6 +15,7 @@ import {
   type GitForgePullRequest,
   type GitForgePullRequestDetail,
   reviewReadiness,
+  titleReadinessChange,
   requestTimestamp,
   type GitForgePullRequestEvent,
   type GitForgePullRequestFile,
@@ -317,7 +318,30 @@ export const gitLabWebhookAdapter: GitForgeWebhookAdapter = {
       return null;
     const attrs = payload.object_attributes;
     if (attrs.state === "closed" && attrs.action !== "close") return null;
-    return this.normalizePullRequestEvent(payload);
+    const event = this.normalizePullRequestEvent(payload);
+    if (attrs.action !== "update" || !isRecord(payload.changes)) return event;
+    const changes = payload.changes;
+    const draft = attrs.draft ?? attrs.work_in_progress;
+    const change = changes.draft ?? changes.work_in_progress;
+    if (isRecord(change)) {
+      if (
+        typeof draft === "boolean" &&
+        change.current === draft &&
+        change.previous === !draft
+      )
+        event.readinessChange = draft ? "draft" : "ready";
+    } else if (
+      isRecord(changes.title) &&
+      changes.title.current === attrs.title
+    ) {
+      const readiness = titleReadinessChange(
+        changes.title.previous,
+        attrs.title,
+        draft,
+      );
+      if (readiness) event.readinessChange = readiness;
+    }
+    return event;
   },
   normalizePullRequestEvent(payload): GitForgePullRequestEvent {
     if (!isRecord(payload)) {

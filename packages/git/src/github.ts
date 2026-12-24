@@ -167,10 +167,13 @@ export const gitHubWebhookAdapter: GitForgeWebhookAdapter = {
     if (
       ["ready_for_review", "converted_to_draft"].includes(change.data.action)
     ) {
-      return this.normalizePullRequestEvent({
+      const normalized = this.normalizePullRequestEvent({
         ...change.data,
         action: "synchronize",
       });
+      normalized.readinessChange =
+        change.data.action === "ready_for_review" ? "ready" : "draft";
+      return normalized;
     }
     return this.classifyEvent(name, payload) === "pull_request"
       ? this.normalizePullRequestEvent(payload)

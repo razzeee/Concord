@@ -5,6 +5,7 @@ import {
   GitForgeError,
   GitForgePullRequestRejectedError,
   reviewReadiness,
+  titleReadinessChange,
   requestTimestamp,
   GitForgeRequestError,
   parseRetryAt,
@@ -279,11 +280,25 @@ export const forgejoWebhookAdapter: GitForgeWebhookAdapter = {
   supportsImplementationSource: () => true,
   implementationEvent(name, payload) {
     if (name !== "pull_request") return null;
-    return normalizeForgejoPullRequestEvent(
-      isRecord(payload) && payload.action === "edited"
-        ? { ...payload, action: "synchronized" }
-        : payload,
-    );
+    if (!isRecord(payload) || payload.action !== "edited")
+      return normalizeForgejoPullRequestEvent(payload);
+    const event = normalizeForgejoPullRequestEvent({
+      ...payload,
+      action: "synchronized",
+    });
+    if (
+      isRecord(payload.changes) &&
+      isRecord(payload.changes.title) &&
+      isRecord(payload.pull_request)
+    ) {
+      const readiness = titleReadinessChange(
+        payload.changes.title.from,
+        payload.pull_request.title,
+        payload.pull_request.draft,
+      );
+      if (readiness) event.readinessChange = readiness;
+    }
+    return event;
   },
   normalizePullRequestReviewEvent(payload, rawEvent) {
     if (
