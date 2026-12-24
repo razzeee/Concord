@@ -360,7 +360,6 @@ import {
   storyScopeProperties,
   storyFingerprint,
   indexedReviewRevision,
-  reviewMergedAt,
   sameReviewedHandles,
   acceptedStoryMerge,
   activeImplementationLink,
@@ -1737,6 +1736,7 @@ export function registerPlatformExtensionRoutes(
               eq(contextIndexRuns.connectionId, connectionId),
               eq(contextIndexRuns.revision, pull.mergeRevision),
               eq(contextIndexRuns.status, "completed"),
+              sql`exists (select from context_promotions p where p.run_id=${contextIndexRuns.id} and p.source_generation=${sourceGeneration})`,
             ),
           )
           .limit(1);
@@ -1747,9 +1747,10 @@ export function registerPlatformExtensionRoutes(
         .select({
           properties: indexedContextArtifacts.properties,
           superseded: sql<boolean>`exists(
-            select from audit_events where workspace_id=${workspaceId} and target_id=${connectionId}
-            and action='story.delivery_reviewed' and metadata->>'operationId'=${operationId}
-            and metadata->>'mergeRevision'=${pull.mergeRevision} and ${reviewMergedAt(sql`metadata`, sql`created_at`)}<=${contextIndexRuns.createdAt})`,
+            select from audit_events reviewed where reviewed.workspace_id=${workspaceId} and reviewed.target_id=${connectionId}
+            and reviewed.action='story.delivery_reviewed' and reviewed.metadata->>'operationId'=${operationId}
+            and reviewed.metadata->>'mergeRevision'=${pull.mergeRevision}
+            and ${indexedReviewRevision(connectionId, sql`reviewed.metadata`, sql`reviewed.created_at`)} is not null)`,
         })
         .from(indexedContextArtifacts)
         .innerJoin(
@@ -9264,7 +9265,6 @@ export function registerPlatformExtensionRoutes(
             sql`coalesce(${reviewStory},${auditEvents.targetId})`,
             sql`${auditEvents.metadata}`,
           ),
-          indexedAfter: sql<boolean>`case when ${auditEvents.action}='story.delivery_reviewed' then ${reviewMergedAt(sql`${auditEvents.metadata}`, sql`${auditEvents.createdAt}`)} <= ${run.createdAt.toISOString()}::timestamptz end`,
           indexedReview: sql<
             string | null
           >`case when ${auditEvents.action}='story.delivery_reviewed' then ${indexedReviewRevision(run.connectionId, sql`${auditEvents.metadata}`, sql`${auditEvents.createdAt}`)} end`,
@@ -9384,29 +9384,6 @@ export function registerPlatformExtensionRoutes(
         merged: typeof metadata.mergeRevision === "string",
       });
     }
-    const merged = events.flatMap(({ metadata }) =>
-      typeof metadata.mergeRevision === "string"
-        ? [metadata.mergeRevision]
-        : [],
-    );
-    const indexed = new Set(
-      merged.length
-        ? (
-            await db
-              .select({ revision: contextIndexRuns.revision })
-              .from(contextIndexRuns)
-              .where(
-                and(
-                  eq(contextIndexRuns.connectionId, run.connectionId),
-                  eq(contextIndexRuns.status, "completed"),
-                  inArray(contextIndexRuns.revision, merged),
-                ),
-              )
-          ).map((row) => row.revision)
-        : [],
-    );
-    for (const row of ranks.rows)
-      if (row.accepted_revision) indexed.add(row.accepted_revision);
     const uncertain = new Map<string, Map<string, Record<string, unknown>>>();
     const unavailableLinks = new Map<string, string>();
     const sourcesById = new Map(
@@ -9419,7 +9396,6 @@ export function registerPlatformExtensionRoutes(
       id,
       action,
       metadata,
-      indexedAfter,
       indexedReview,
       originalScope,
       actorId,
@@ -9501,7 +9477,7 @@ export function registerPlatformExtensionRoutes(
         action === "story.delivery_reviewed" &&
         pending.get(id) === metadata.operationId &&
         typeof metadata.mergeRevision === "string" &&
-        (indexedAfter || indexed.has(metadata.mergeRevision))
+        indexedReview
       )
         pending.delete(id);
     }

@@ -20526,10 +20526,15 @@ Merged in 2024. Tracker: completed.
     ["forge_review", "done", "later index"],
     ["forge_review", "done", "later index placed"],
     ["forge_review", "done", "later skipped placed"],
+    ["forge_review", "done", "later skipped reordered"],
+    ["forge_review", "done", "later skipped historical"],
+    ["forge_review", "done", "later skipped historical exact"],
+    ["forge_review", "done", "later skipped repeated"],
     ["forge_review", "done", "later skipped unplaced"],
     ["forge_review", "done", "later skipped override"],
     ["forge_review", "start", "later exact undo"],
     ["forge_review", "start", "later skipped undo"],
+    ["forge_review", "start", "later skipped move"],
     ["forge_review", "start", "later skipped assignment"],
     ["forge_review", "start", "scope team"],
     ["forge_review", "in-review", "later scope team"],
@@ -20579,22 +20584,31 @@ Merged in 2024. Tracker: completed.
           "scope",
         ].includes(timing);
       const reset = timing === "reset";
-      const { index, workspaceId, headers, path, base, read, adminId } =
-        await deliveryFixture(
-          "approved",
-          placed || implicit
-            ? {
-                alpha: completing
-                  ? "done"
-                  : action === "in-review"
-                    ? "in-review"
-                    : reset
-                      ? "not-started"
-                      : "in-progress",
-                beta: reset ? "not-started" : "in-progress",
-              }
-            : {},
-        );
+      const {
+        index,
+        stage,
+        processRevision,
+        workspaceId,
+        headers,
+        path,
+        base,
+        read,
+        adminId,
+      } = await deliveryFixture(
+        "approved",
+        placed || implicit
+          ? {
+              alpha: completing
+                ? "done"
+                : action === "in-review"
+                  ? "in-review"
+                  : reset
+                    ? "not-started"
+                    : "in-progress",
+              beta: reset ? "not-started" : "in-progress",
+            }
+          : {},
+      );
       const assigning = action === "assign";
       const replaceTeam = assigning && timing === "unplaced";
       const proposedTeam =
@@ -20999,17 +21013,67 @@ Merged in 2024. Tracker: completed.
           const delivery = added
             ? 'delivery: {status: done, assignees: ["@ada@team.example"]}'
             : "delivery: {status: done}";
-          await index(
-            acceptedRevision,
-            delivery,
-            false,
-            timing === "rename unchanged" ? "Paid" : "Refunded",
-            "approved",
-            "Product",
-            renamed,
-          );
+          if (timing.includes("historical")) {
+            const historical = (timing.endsWith("exact") ? "f" : "7").repeat(
+              40,
+            );
+            await stage(historical, "delivery: {status: not-started}");
+            const [connection] = await database.db
+              .select()
+              .from(repositoryConnections)
+              .where(eq(repositoryConnections.workspaceId, workspaceId));
+            await database.db.insert(contextDrafts).values({
+              workspaceId,
+              connectionId: connection!.id,
+              path,
+              createdByUserId: adminId,
+              baseRevision: pinnedRevision,
+              status: "published",
+              publishedRevision: historical,
+              renderedMarkdown: "Previous draft",
+              artifact: {
+                id: "internal-0",
+                type: "story",
+                title: "Checkout",
+                status: "approved",
+                owners: [],
+                capabilities: ["product"],
+                relationships: [],
+                markdown: "Previous draft",
+              },
+            });
+            await stage(acceptedRevision, delivery, false, "Refunded");
+            await processRevision(historical);
+            const [prior] = await database.db
+              .select()
+              .from(contextIndexRuns)
+              .where(eq(contextIndexRuns.revision, historical));
+            expect(prior).toMatchObject({
+              status: "completed",
+              current: false,
+            });
+            if (timing.endsWith("exact"))
+              expect((await read()).deliveryReview?.state).toBe("merged");
+            await processRevision(acceptedRevision);
+          } else
+            await index(
+              acceptedRevision,
+              delivery,
+              false,
+              timing === "rename unchanged" ? "Paid" : "Refunded",
+              "approved",
+              "Product",
+              renamed,
+            );
           if (timing.includes("later skipped"))
-            await index("8".repeat(40), delivery, false, "Refunded");
+            await index(
+              "8".repeat(40),
+              timing.endsWith("repeated")
+                ? "delivery: {status: not-started}"
+                : delivery,
+              false,
+              "Refunded",
+            );
           if (later)
             await index(
               "e".repeat(40),
@@ -21024,8 +21088,63 @@ Merged in 2024. Tracker: completed.
               .update(repositoryConnections)
               .set({ sourceGeneration: 2 })
               .where(eq(repositoryConnections.workspaceId, workspaceId));
+          let reorderedVersion: string | undefined;
+          if (timing === "later skipped reordered") {
+            const version = (await positions()).find(
+              (row) => row.id === "internal-0",
+            )!.priority.version;
+            const reordered = await app.inject({
+              headers: second,
+              method: "POST",
+              url: `${base}/stories/priority`,
+              payload: {
+                id: "internal-0",
+                version,
+                status: "done",
+                side: "after",
+                anchor: "alpha",
+              },
+            });
+            expect(reordered.statusCode, reordered.body).toBe(200);
+            reorderedVersion = reordered.json().version;
+          }
           if (delayed) await notify(true);
           const detail = await read(renamed);
+          if (timing === "later skipped repeated") {
+            expect(detail.delivery.scopeChanged).toBeUndefined();
+            expect(detail.reviewedUndoUntil).toBeUndefined();
+            expect(detail.deliveryHistory).toMatchObject([
+              { cause: "git", actor: null, to: "done" },
+              { cause: "git", actor: null, to: "not-started" },
+              { cause: "done", actor: "Administrator" },
+            ]);
+            await notify(true);
+            expect((await read()).deliveryHistory).toEqual(
+              detail.deliveryHistory,
+            );
+            return;
+          }
+          if (reorderedVersion) {
+            const order = await positions();
+            expect(
+              order.find((row) => row.id === "internal-0")!.priority.version,
+            ).toBe(reorderedVersion);
+            expect(
+              order.filter((row) => row.id !== "beta").map((row) => row.id),
+            ).toEqual(["alpha", "internal-0"]);
+            const undo = await app.inject({
+              headers,
+              method: "POST",
+              url: `${base}/stories/delivery`,
+              payload: {
+                path,
+                action: "undo",
+                baseRevision: acceptedRevision,
+                placement: { version: response.json().placementVersion },
+              },
+            });
+            expect(undo.statusCode, undo.body).toBe(409);
+          }
           if (renamed)
             expect((await read()).delivery.scopeChanged).toBeUndefined();
           if (
@@ -21324,6 +21443,46 @@ Merged in 2024. Tracker: completed.
           expect(undo.json().reviewUrl).toBe(reviewUrl);
         }
         if (timing && timing !== "stale") {
+          if (timing === "later skipped move") {
+            const moved = await app.inject({
+              method: "POST",
+              headers,
+              url: `${base}/stories/delivery`,
+              payload: {
+                path,
+                action: "in-review",
+                baseRevision: "9".repeat(40),
+                placement: { version: response.json().placementVersion },
+              },
+            });
+            expect(moved.statusCode, moved.body).toBe(200);
+            await index(head, "", true);
+            const detail = await read();
+            expect(detail.deliveryHistory).toMatchObject([
+              { cause: "in-review" },
+              { cause: "start", actor: "Administrator" },
+            ]);
+            expect(detail.reviewedPlacement.version).toBe(
+              moved.json().placementVersion,
+            );
+            await notify(true);
+            expect((await read()).deliveryHistory).toEqual(
+              detail.deliveryHistory,
+            );
+            const stale = await app.inject({
+              method: "POST",
+              headers,
+              url: `${base}/stories/delivery`,
+              payload: {
+                path,
+                action: "undo",
+                baseRevision: acceptedRevision,
+                placement: { version: response.json().placementVersion },
+              },
+            });
+            expect(stale.statusCode, stale.body).toBe(409);
+            return;
+          }
           if (timing === "assigned") {
             const assigned = await app.inject({
               method: "POST",
@@ -21361,6 +21520,15 @@ Merged in 2024. Tracker: completed.
           }
           expect(undo.statusCode, undo.body).toBe(200);
           await index(head, "", true);
+          if (timing === "later skipped undo") {
+            const history = (await read()).deliveryHistory;
+            expect(history).toMatchObject([
+              { cause: "undo" },
+              { cause: "start", actor: "Administrator" },
+            ]);
+            await notify(true);
+            expect((await read()).deliveryHistory).toEqual(history);
+          }
           expect((await positions()).map((row) => row.id)).toEqual(
             initial.map((row) => row.id),
           );

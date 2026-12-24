@@ -11692,9 +11692,12 @@ export async function createApp(options: AppOptions) {
           : undefined;
       const merged = new Map(
         history
-          ?.filter((row) => row.action === "story.delivery_reviewed")
+          ?.filter(
+            (row) =>
+              row.action === "story.delivery_reviewed" && row.indexedReview,
+          )
           .map(({ metadata, indexedReview, originalScope }) => [
-            indexedReview ?? metadata.mergeRevision,
+            indexedReview!,
             { delivery: metadata.delivery, originalScope, indexedReview },
           ]),
       );
@@ -11712,7 +11715,9 @@ export async function createApp(options: AppOptions) {
         typeof lastChange?.metadata.revision === "string"
           ? lastChange.metadata.revision
           : undefined;
-      const review = merged.get(reviewedUndoRevision);
+      const review = reviewedUndoRevision
+        ? merged.get(reviewedUndoRevision)
+        : undefined;
       const proposal = deliveryProposalSchema.safeParse(review?.delivery).data;
       const direct =
         priority &&
@@ -11782,7 +11787,10 @@ export async function createApp(options: AppOptions) {
             )
               return [];
           }
-          const review = merged.get(metadata.revision)?.delivery;
+          const review =
+            typeof metadata.revision === "string"
+              ? merged.get(metadata.revision)?.delivery
+              : undefined;
           if (!review || event.cause !== "git") return { event, actorId };
           const { event: proposed, actorId: proposer } =
             deliveryProposalSchema.parse(review);

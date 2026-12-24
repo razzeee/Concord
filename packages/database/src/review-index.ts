@@ -19,17 +19,13 @@ export function indexedReviewRevision(
 ) {
   return sql<string | null>`(
     select i.revision from context_index_runs i
-    left join story_placement_results p on p.connection_id=i.connection_id
-      and p.story_id=${metadata}#>>'{delivery,storyId}'
-      and p.accepted_revision=${metadata}->>'mergeRevision'
-      and p.requested_version::text=${metadata}#>>'{delivery,placement,acceptedVersion}'
+    join context_promotions p on p.run_id=i.id
+      and p.source_generation=coalesce((${metadata}->>'sourceGeneration')::integer,1)
     where i.connection_id=${connectionId} and i.status='completed'
       and ${metadata}->>'mergeRevision' is not null
       and (i.revision=${metadata}->>'mergeRevision' or
-        (i.created_at>=${reviewMergedAt(metadata, recordedAt)}
-          and (${metadata}#>'{delivery,placement}' is null or p.indexed_revision is not null))
-        or (not (${metadata} ? 'requestedAt') and i.revision=p.indexed_revision))
-    order by (i.revision=${metadata}->>'mergeRevision') desc, i.created_at, i.id
+        p.promoted_at>=${reviewMergedAt(metadata, recordedAt)})
+    order by p.promoted_at, i.id
     limit 1
   )`;
 }
