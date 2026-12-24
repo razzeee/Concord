@@ -359,8 +359,8 @@ import {
   workspaces,
   storyScopeProperties,
   storyFingerprint,
+  reviewedStoryRevision,
   indexedReviewRevision,
-  indexedMergeRevision,
   sameReviewedHandles,
   acceptedStoryMerge,
   activeImplementationLink,
@@ -521,6 +521,8 @@ import {
   gitHttpUsername,
   GitForgeRequestError,
   GitForgePullRequestRejectedError,
+  hasOperationMarker,
+  formatOperationMarker,
   GitForgePreflightError,
   type GitForgePullRequestDetail,
   type GitForgePullRequestEvent,
@@ -1646,38 +1648,45 @@ export function registerPlatformExtensionRoutes(
     status: z.infer<typeof storyDeliverySchema>["status"] | undefined,
     {
       automaticOnly,
-      recover,
+      recovery,
     }: {
       automaticOnly?: boolean;
-      recover?: (metadata: Record<string, unknown>) => Promise<void>;
+      recovery?: { userId: string; requestId: string; tx?: ReviewTransaction };
     } = {},
   ) {
-    const [row] = await reader
-      .select({ action: auditEvents.action, metadata: auditEvents.metadata })
-      .from(auditEvents)
-      .where(
-        and(
-          eq(auditEvents.workspaceId, workspaceId),
-          or(
-            and(
-              eq(auditEvents.targetId, connectionId),
-              inArray(auditEvents.action, [
-                "story.review_requested",
-                "story.delivery_review_failed",
-              ]),
-              sql`${auditEvents.metadata}->'delivery'->>'storyId' = ${storyId}`,
-            ),
-            and(
-              eq(auditEvents.action, "story.delivery"),
-              eq(auditEvents.targetId, storyId),
-              sql`${auditEvents.metadata}->>'connectionId' = ${connectionId}`,
-              sql`${auditEvents.metadata}->>'cause' <> 'git'`,
+    const latest = (source: Pick<Database, "select">) =>
+      source
+        .select({
+          id: auditEvents.id,
+          createdAt: auditEvents.createdAt,
+          action: auditEvents.action,
+          metadata: auditEvents.metadata,
+        })
+        .from(auditEvents)
+        .where(
+          and(
+            eq(auditEvents.workspaceId, workspaceId),
+            or(
+              and(
+                eq(auditEvents.targetId, connectionId),
+                inArray(auditEvents.action, [
+                  "story.review_requested",
+                  "story.delivery_review_failed",
+                ]),
+                sql`${auditEvents.metadata}->'delivery'->>'storyId' = ${storyId}`,
+              ),
+              and(
+                eq(auditEvents.action, "story.delivery"),
+                eq(auditEvents.targetId, storyId),
+                sql`${auditEvents.metadata}->>'connectionId' = ${connectionId}`,
+                sql`${auditEvents.metadata}->>'cause' <> 'git'`,
+              ),
             ),
           ),
-        ),
-      )
-      .orderBy(desc(auditEvents.id))
-      .limit(1);
+        )
+        .orderBy(desc(auditEvents.id))
+        .limit(1);
+    const [row] = await latest(reader);
     if (!row || row.action === "story.delivery") return;
     const {
       operationId,
@@ -1716,6 +1725,12 @@ export function registerPlatformExtensionRoutes(
     if (rejected) return { ...proposal, state: "rejected" as const };
     const head = `werkli/stories-${operationId}`;
     const unavailable = { ...proposal, state: "unavailable" as const };
+    if (
+      row.metadata.forgeId &&
+      (row.metadata.forgeId !== repo.forge.id ||
+        row.metadata.externalRepositoryId !== repo.pin.externalRepositoryId)
+    )
+      return unavailable;
     const pull = await (async () => {
       const provider = forgeProviderFor(repo.forge, options.encryptionKey);
       if (pullRequest)
@@ -1726,38 +1741,185 @@ export function registerPlatformExtensionRoutes(
         base,
         head,
       });
-      if (!found) return undefined;
-      return provider.getPullRequest(repo.fullName, found.number);
+      if (!found) return null;
+      const detail = await provider.getPullRequest(repo.fullName, found.number);
+      const marker = formatOperationMarker(operationId, provider.type);
+      return detail?.number === found.number &&
+        hasOperationMarker(detail.body, marker)
+        ? detail
+        : null;
     })().catch(() => null);
-    if (pull === undefined) return { ...proposal, state: "rejected" as const };
-    if (!pull || pull.headRef !== head || pull.baseRef !== base)
+    if (
+      !pull ||
+      (pullRequest && pull.number !== pullRequest) ||
+      pull.headRef !== head ||
+      pull.baseRef !== base ||
+      (pull.headRepositoryId != null &&
+        repo.pin.externalRepositoryId != null &&
+        pull.headRepositoryId !== repo.pin.externalRepositoryId)
+    )
       return unavailable;
     proposal.url = pull.url;
-    if (pull.merged) {
-      if (pull.mergeRevision) {
-        const [indexed] = await reader
-          .select({
-            revision: indexedMergeRevision(
-              connectionId,
-              sql`jsonb_build_object('mergeRevision',${pull.mergeRevision}::text,'sourceGeneration',${sourceGeneration}::integer)`,
-            ),
-          })
+    const uncertain =
+      !pullRequest && row.action === "story.delivery_review_failed";
+    const terminal = pull.merged || pull.state === "closed";
+    const gitlab = pull.merged && repo.forge.provider === "gitlab";
+    const receipt = (source: Pick<Database, "select">) =>
+      source
+        .select({ metadata: auditEvents.metadata })
+        .from(auditEvents)
+        .where(
+          and(
+            eq(auditEvents.workspaceId, workspaceId),
+            eq(auditEvents.targetId, connectionId),
+            eq(auditEvents.action, "story.delivery_reviewed"),
+            sql`${auditEvents.metadata}->>'operationId'=${operationId}`,
+            sql`${auditEvents.metadata}->>'sourceGeneration'=${String(sourceGeneration)}`,
+          ),
+        )
+        .orderBy(
+          desc(sql`${auditEvents.metadata}->>'mergeRevision' is not null`),
+          desc(auditEvents.id),
+        )
+        .limit(1);
+    const [recorded] = gitlab ? await receipt(reader) : [];
+    const confirmed =
+      typeof recorded?.metadata.mergeRevision === "string"
+        ? recorded.metadata.mergeRevision
+        : null;
+    const candidate =
+      gitlab &&
+      !pull.mergeRevision &&
+      pull.headSha &&
+      /^[a-f0-9]{40}$/i.test(pull.headSha) &&
+      !/^0+$/.test(pull.headSha)
+        ? pull.headSha
+        : null;
+    const sha = pull.mergeRevision ?? confirmed ?? candidate;
+    const [indexed] =
+      pull.merged && sha
+        ? await reader
+            .select({
+              revision: indexedReviewRevision(
+                connectionId,
+                sql`jsonb_build_object('mergeRevision',${sha}::text,'sourceGeneration',${sourceGeneration}::integer)`,
+              ),
+            })
+            .from(repositoryConnections)
+            .where(eq(repositoryConnections.id, connectionId))
+        : [];
+    if (
+      recovery &&
+      (uncertain ||
+        (gitlab &&
+          !confirmed &&
+          (!recorded?.metadata.merged ||
+            pull.mergeRevision ||
+            indexed?.revision)))
+    ) {
+      const save = async (tx: ReviewTransaction) => {
+        if (!recovery.tx) {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(lower(${workspaceId})))`,
+          );
+          const access = await loadWorkspaceAccess(
+            tx,
+            recovery.userId,
+            workspaceId,
+            { forUpdate: true },
+          );
+          if (!access || !deliveryAction(access)) return;
+        }
+        const [locked] = await tx
+          .select()
           .from(repositoryConnections)
-          .where(eq(repositoryConnections.id, connectionId));
-        if (indexed?.revision) return;
-      }
+          .where(eq(repositoryConnections.id, connectionId))
+          .for("update");
+        if (
+          !locked ||
+          locked.deletedAt ||
+          locked.pendingUrl ||
+          locked.sourceGeneration !== sourceGeneration ||
+          locked.gitForgeConnectionId !== repo.forge.id ||
+          locked.externalRepositoryId !== repo.pin.externalRepositoryId ||
+          (locked.ref || locked.defaultBranch || "main").replace(
+            /^refs\/heads\//,
+            "",
+          ) !== base ||
+          (await latest(tx))[0]?.id !== row.id
+        )
+          return;
+        const audit = {
+          workspaceId,
+          actorId: recovery.userId,
+          requestId: recovery.requestId,
+          targetType: "repository_connection",
+          targetId: connectionId,
+          outcome: "succeeded" as const,
+        };
+        if (uncertain)
+          await recordAudit(tx, {
+            ...audit,
+            action: "story.review_requested",
+            metadata: {
+              ...row.metadata,
+              pullRequest: pull.number,
+              pullRequestUrl: pull.url,
+            },
+          });
+        if (!terminal) return;
+        const mergeRevision = pull.merged
+          ? (pull.mergeRevision ?? (indexed?.revision ? candidate : null))
+          : null;
+        const [prior] = await receipt(tx);
+        if (
+          prior?.metadata.mergeRevision ||
+          (prior?.metadata.merged && !mergeRevision) ||
+          (!pull.merged && prior?.metadata.decision === "closed")
+        )
+          return;
+        const modified =
+          pull.headSha !== revision || prior?.metadata.superseded === true;
+        await recordAudit(tx, {
+          ...audit,
+          action: "story.delivery_reviewed",
+          metadata: {
+            operationId,
+            sourceGeneration,
+            requestedAt: row.createdAt.toISOString(),
+            decision: "closed",
+            sourceTimestamp: pull.updatedAt,
+            merged: pull.merged,
+            mergeRevision,
+            ...(candidate &&
+              !mergeRevision && { fastForwardCandidate: candidate }),
+            ...(modified
+              ? { superseded: true, delivery: { storyId } }
+              : { delivery }),
+          },
+        });
+        if (mergeRevision && !modified && delivery.placement)
+          await tx.execute(
+            sql`select reconcile_story_placements(connection_id,workspace_id,revision) from context_index_runs where connection_id=${connectionId} and current for update`,
+          );
+      };
+      if (recovery.tx) await save(recovery.tx);
+      else await db.transaction(save);
+    }
+    if (pull.merged) {
+      if (indexed?.revision) return;
+      if (
+        gitlab &&
+        !pull.mergeRevision &&
+        repo.currentRevision !== delivery.scopeRevision
+      )
+        return { ...unavailable, url: pull.url };
       return { ...proposal, state: "merged" as const };
     }
     if (pull.state === "closed")
       return { ...proposal, state: "closed" as const };
     if (pull.headSha !== revision || (status && status !== delivery.event.from))
       return { ...proposal, state: "conflict" as const };
-    if (!pullRequest && row.action === "story.delivery_review_failed")
-      await recover?.({
-        ...row.metadata,
-        pullRequest: pull.number,
-        pullRequestUrl: pull.url,
-      });
     const [review] = await reader
       .select({ metadata: auditEvents.metadata })
       .from(auditEvents)
@@ -2155,18 +2317,7 @@ export function registerPlatformExtensionRoutes(
           delivery.storyId,
           delivery.event.from,
           {
-            recover: async (metadata) => {
-              await recordAudit(tx, {
-                workspaceId: ctx.workspaceId,
-                actorId: ctx.user.id,
-                action: "story.review_requested",
-                targetType: "repository_connection",
-                targetId: repo.id,
-                requestId,
-                outcome: "succeeded",
-                metadata,
-              });
-            },
+            recovery: { tx, userId: ctx.user.id, requestId },
           },
         );
         if (
@@ -2174,7 +2325,7 @@ export function registerPlatformExtensionRoutes(
           existing.state !== "closed" &&
           existing.state !== "rejected"
         ) {
-          if (existing.state === "unavailable") throw unavailable;
+          if (existing.state === "unavailable") return unavailable;
           if (
             existing.state === "pending" &&
             existing.status === delivery.proposal.status &&
@@ -2196,7 +2347,7 @@ export function registerPlatformExtensionRoutes(
                     : undefined,
               };
           }
-          throw new ExtensionHttpError(
+          return new ExtensionHttpError(
             409,
             "delivery_conflict",
             "Resolve the existing delivery review on the Git host, then refresh.",
@@ -2321,6 +2472,8 @@ export function registerPlatformExtensionRoutes(
                     operationId,
                     sourceGeneration: repo.sourceGeneration,
                     revision: published.revision,
+                    forgeId: repo.gitForgeConnectionId,
+                    externalRepositoryId: repo.externalRepositoryId,
                     base,
                     delivery: proposal,
                     pullRequest: null,
@@ -2424,7 +2577,13 @@ export function registerPlatformExtensionRoutes(
           paths: [...files.map((file) => file.path), ...(removeSkills ?? [])],
           pullRequest: pr?.number ?? null,
           pullRequestUrl: pr?.url ?? null,
-          ...(pr && proposal && { delivery: proposal, base }),
+          ...(pr &&
+            proposal && {
+              delivery: proposal,
+              base,
+              forgeId: repo.gitForgeConnectionId,
+              externalRepositoryId: repo.externalRepositoryId,
+            }),
           sourceGeneration: repo.sourceGeneration,
         },
       });
@@ -6265,7 +6424,7 @@ export function registerPlatformExtensionRoutes(
             (a.target_id=${repo.id} and a.action='story.delivery_reviewed'
               and a.metadata#>>'{delivery,storyId}'=${base.stableId}
               and a.metadata->>'mergeRevision' is not null
-              and ${indexedReviewRevision(repo.id, sql`a.metadata`)}=${baseRevision})
+              and ${reviewedStoryRevision(repo.id, sql`a.metadata`)}=${baseRevision})
             or (a.target_id=${base.stableId} and a.action='story.delivery'
               and a.metadata->>'sourceGeneration'=${String(repo.sourceGeneration)}
               and a.metadata->>'connectionId'=${repo.id} and a.metadata->>'revision'=r.accepted_revision
@@ -8765,7 +8924,7 @@ export function registerPlatformExtensionRoutes(
                 and reviewed.metadata#>'{delivery,event,to}'=audit_events.metadata->'to'
                 and ${sameReviewedHandles(sql`reviewed.metadata#>'{delivery,event,added}'`, sql`audit_events.metadata->'added'`)}
                 and ${sameReviewedHandles(sql`reviewed.metadata#>'{delivery,event,removed}'`, sql`audit_events.metadata->'removed'`)}
-                and ${indexedReviewRevision(run.connectionId, sql`reviewed.metadata`)}=audit_events.metadata->>'revision'
+                and ${reviewedStoryRevision(run.connectionId, sql`reviewed.metadata`)}=audit_events.metadata->>'revision'
             ))`,
           sql`(${auditEvents.metadata} ? 'scopeChanged' or ${auditEvents.metadata}->>'from' <> ${auditEvents.metadata}->>'to')`,
         ),
@@ -9258,8 +9417,8 @@ export function registerPlatformExtensionRoutes(
           ),
           indexedReview: sql<
             string | null
-          >`case when ${auditEvents.action}='story.delivery_reviewed' then ${indexedReviewRevision(run.connectionId, sql`${auditEvents.metadata}`)} end`,
-          included: sql<boolean>`case when ${auditEvents.action}='story.delivery_reviewed' then ${indexedMergeRevision(run.connectionId, sql`${auditEvents.metadata}`)} is not null end`,
+          >`case when ${auditEvents.action}='story.delivery_reviewed' then ${reviewedStoryRevision(run.connectionId, sql`${auditEvents.metadata}`)} end`,
+          included: sql<boolean>`case when ${auditEvents.action}='story.delivery_reviewed' then ${indexedReviewRevision(run.connectionId, sql`${auditEvents.metadata}`)} is not null end`,
           action: auditEvents.action,
           actorId: auditEvents.actorId,
           metadata: auditEvents.metadata,
@@ -9373,7 +9532,9 @@ export function registerPlatformExtensionRoutes(
       decisions.set(metadata.operationId, {
         at,
         closed: metadata.decision === "closed",
-        merged: typeof metadata.mergeRevision === "string",
+        merged:
+          metadata.merged === true ||
+          typeof metadata.mergeRevision === "string",
       });
     }
     const uncertain = new Map<string, Map<string, Record<string, unknown>>>();

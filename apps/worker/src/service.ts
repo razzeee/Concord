@@ -184,7 +184,7 @@ import {
   workspaceImports,
   workspaces,
   storyScopeProperties,
-  indexedMergeRevision,
+  indexedReviewRevision,
   storyFingerprint,
   activeStoryObservation,
   storyObservationKey,
@@ -3410,15 +3410,15 @@ function reviewTransaction(
                   await tx.execute<{ sha: string }>(sql`
           select distinct pending.sha from indexed_context_artifacts s
           cross join lateral (
-            select a.metadata->>'mergeRevision' as sha,a.metadata from audit_events a
+            select coalesce(a.metadata->>'mergeRevision',a.metadata->>'fastForwardCandidate') as sha,a.metadata from audit_events a
             where a.workspace_id=${repo.workspaceId} and a.target_id=${repo.id}
               and a.action='story.delivery_reviewed' and a.metadata#>>'{delivery,storyId}'=s.stable_id
               and a.metadata->>'sourceGeneration'=${String(sourceGeneration)}
-              and a.metadata->>'mergeRevision' is not null
+              and (a.metadata->>'mergeRevision' is not null or a.metadata ? 'fastForwardCandidate')
             order by a.id desc limit 1
           ) pending
           where s.run_id=${index.id} and s.authoritative and s.type='story'
-            and ${indexedMergeRevision(repo.id, sql`pending.metadata`)} is null
+            and ${indexedReviewRevision(repo.id, sql`pending.metadata`)} is null
           limit ${repositorySnapshotLimits.maxFiles}`)
                 ).rows.map((row) => row.sha);
             const missing = candidates.filter(
@@ -3590,19 +3590,28 @@ async function processForgejoReviewWebhookDelivery(
       if (
         request?.metadata.delivery &&
         !request.metadata.rejected &&
-        (request.metadata.pullRequest == null
-          ? request.metadata.revision === pullRequest.head.revision
-          : request.metadata.pullRequest === pullRequest.number)
+        (!request.metadata.forgeId ||
+          (request.metadata.forgeId === connection.id &&
+            request.metadata.externalRepositoryId === event.repositoryId)) &&
+        request.metadata.pullRequest === pullRequest.number
       ) {
         const modified =
           request.metadata.revision !== pullRequest.head.revision;
         const proposal = deliveryProposalSchema.parse(
           request.metadata.delivery,
         );
-        const mergeRevision = pullRequest.merged
+        let mergeRevision = pullRequest.merged
           ? pullRequest.mergeRevision
           : null;
-        if (mergeRevision) {
+        const candidate =
+          pullRequest.merged &&
+          connection.provider === "gitlab" &&
+          !mergeRevision &&
+          !/^0+$/.test(pullRequest.head.revision)
+            ? pullRequest.head.revision
+            : undefined;
+        const sha = mergeRevision ?? candidate;
+        if (sha) {
           const [locked] = await tx
             .select()
             .from(repositoryConnections)
@@ -3632,7 +3641,13 @@ async function processForgejoReviewWebhookDelivery(
               ),
             )
             .limit(1);
-          if (current) await verify(locked, current, mergeRevision);
+          if (current) await verify(locked, current, sha);
+          if (candidate) {
+            const indexed = await tx.execute(
+              sql`select 1 where ${indexedReviewRevision(repository.id, sql`jsonb_build_object('mergeRevision',${candidate}::text,'sourceGeneration',${repository.sourceGeneration}::integer)`)} is not null`,
+            );
+            if (indexed.rowCount) mergeRevision = candidate;
+          }
         }
         await recordAudit(tx, {
           workspaceId: connection.workspaceId,
@@ -3649,6 +3664,9 @@ async function processForgejoReviewWebhookDelivery(
             requestedAt: request.createdAt.toISOString(),
             sourceGeneration: repository.sourceGeneration,
             mergeRevision,
+            ...(pullRequest.merged && { merged: true }),
+            ...(candidate &&
+              !mergeRevision && { fastForwardCandidate: candidate }),
             delivery: modified
               ? { storyId: proposal.storyId }
               : request.metadata.delivery,
@@ -6369,6 +6387,42 @@ function pendingDepartures(
 
 type DepartureSnapshots = Map<string, Map<string, Set<string>>>;
 
+async function confirmFastForwards(
+  tx: Transaction,
+  connectionId: string,
+  sourceGeneration: number,
+  workspaceId: string,
+  requestId: string,
+) {
+  const { rows } = await tx.execute<{ metadata: Record<string, unknown> }>(sql`
+    select distinct on (a.metadata->>'operationId') a.metadata
+    from audit_events a where a.workspace_id=${workspaceId} and a.target_id=${connectionId}
+      and a.action='story.delivery_reviewed' and a.metadata ? 'fastForwardCandidate'
+      and a.metadata->>'sourceGeneration'=${String(sourceGeneration)}
+      and not exists(select from audit_events b where b.workspace_id=a.workspace_id and b.target_id=a.target_id
+        and b.action=a.action and b.metadata->>'operationId'=a.metadata->>'operationId'
+        and b.metadata->>'mergeRevision' is not null)
+      and ${indexedReviewRevision(connectionId, sql`a.metadata || jsonb_build_object('mergeRevision',a.metadata->'fastForwardCandidate')`)} is not null
+    order by a.metadata->>'operationId',a.id desc limit ${repositorySnapshotLimits.maxFiles}`);
+  for (const {
+    metadata: { fastForwardCandidate, ...metadata },
+  } of rows)
+    await recordAudit(tx, {
+      workspaceId,
+      requestId,
+      actorId: null,
+      action: "story.delivery_reviewed",
+      targetType: "repository_connection",
+      targetId: connectionId,
+      outcome: "succeeded",
+      metadata: { ...metadata, mergeRevision: fastForwardCandidate },
+    });
+  if (rows.length)
+    await tx.execute(
+      sql`select reconcile_story_placements(connection_id,workspace_id,revision) from context_index_runs where connection_id=${connectionId} and current`,
+    );
+}
+
 async function recordReviewedScopeChanges(
   tx: Transaction,
   connectionId: string,
@@ -6416,7 +6470,7 @@ async function recordReviewedScopeChanges(
       )}]::text[])
       and d.metadata->>'to' in ('done','in-progress','in-review')
       and (b.markdown<>s.markdown or ${storyScopeProperties(sql`b.properties`)}<>${storyScopeProperties(sql`s.properties`)})
-      and decision.revision=${indexedMergeRevision(connectionId, sql`a.metadata`)}
+      and decision.revision=${indexedReviewRevision(connectionId, sql`a.metadata`)}
       and (decision.revision=a.metadata->>'mergeRevision' or
         coalesce(accepted.story_review_status_revision,accepted.story_status_revision,
           accepted.story_decision_revision,accepted.story_revision)=a.metadata->>'mergeRevision')
@@ -7108,6 +7162,13 @@ export async function processContextIndex(
           .update(contextIndexRuns)
           .set({ current: true })
           .where(eq(contextIndexRuns.id, latestRun.id));
+        await confirmFastForwards(
+          tx,
+          connection.id,
+          connection.sourceGeneration,
+          data.workspaceId,
+          jobId,
+        );
         await recordReviewedScopeChanges(
           tx,
           connection.id,
@@ -7443,6 +7504,14 @@ export async function processContextIndex(
           updatedAt: completedAt,
         })
         .where(eq(contextIndexRuns.id, run.id));
+      if (current)
+        await confirmFastForwards(
+          tx,
+          connection.id,
+          connection.sourceGeneration,
+          data.workspaceId,
+          jobId,
+        );
       if (current)
         await recordReviewedScopeChanges(
           tx,

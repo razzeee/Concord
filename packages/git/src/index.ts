@@ -13,8 +13,6 @@ import {
   sharedDisplayNameSchema,
   type ApplicationRepositorySnapshotResponse,
   type RepositoryCredential,
-  type RepositorySnapshotFile,
-  type SnapshotAttachment,
   type RunnerDraftPublication,
   type RunnerImportRepositoryRequest,
   type RunnerImportRepositoryResponse,
@@ -221,12 +219,7 @@ export type RepositorySnapshotReader = (input: {
   url: string;
   revision: string;
   credential?: RepositoryCredential;
-}) => Promise<{
-  revision: string;
-  firstParents?: string[] | undefined;
-  files: RepositorySnapshotFile[];
-  attachments?: SnapshotAttachment[] | undefined;
-}>;
+}) => Promise<ReturnType<typeof runnerSnapshotResponseSchema.parse>>;
 export type ApplicationRepositorySnapshotReader = (input: {
   url: string;
   revision: string;

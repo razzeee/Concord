@@ -599,6 +599,19 @@ describe("gitLabWebhookAdapter", () => {
       },
     };
     expect(
+      gitLabWebhookAdapter.normalizePullRequestEvent({
+        ...mergedPayload,
+        object_attributes: {
+          ...mergedPayload.object_attributes,
+          merge_commit_sha: null,
+          squash_commit_sha: null,
+        },
+      }),
+    ).toMatchObject({
+      action: "closed",
+      pullRequest: { merged: true, mergeRevision: null },
+    });
+    expect(
       gitLabWebhookAdapter.normalizePullRequestEvent(squashMergedPayload),
     ).toMatchObject({
       repositoryId: 42,

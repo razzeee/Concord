@@ -371,7 +371,7 @@ import {
   contextChangeSubmissions,
   draftSourceMatches,
   contextIndexRuns,
-  indexedReviewRevision,
+  reviewedStoryRevision,
   contextReviews,
   createDatabase,
   diffFilesSeen,
@@ -11632,6 +11632,17 @@ export async function createApp(options: AppOptions) {
               context.run,
             )
           : undefined;
+      const deliveryReview =
+        delivery && artifact.stableId && context.run.current
+          ? await platformExtensions.deliveryReview(
+              db,
+              workspaceId,
+              context.run.connectionId,
+              artifact.stableId,
+              delivery.status,
+              { recovery: { userId: user.id, requestId: request.id } },
+            )
+          : undefined;
       const priority =
         delivery &&
         artifact.stableId &&
@@ -11655,7 +11666,7 @@ export async function createApp(options: AppOptions) {
                 ),
                 indexedReview: sql<
                   string | null
-                >`case when ${auditEvents.action}='story.delivery_reviewed' then ${indexedReviewRevision(context.run.connectionId, sql`${auditEvents.metadata}`)} end`,
+                >`case when ${auditEvents.action}='story.delivery_reviewed' then ${reviewedStoryRevision(context.run.connectionId, sql`${auditEvents.metadata}`)} end`,
               })
               .from(auditEvents)
               .where(
@@ -11841,16 +11852,7 @@ export async function createApp(options: AppOptions) {
         deliveryCleanup: cleanup?.length ? cleanup : undefined,
         assignedBy,
         deliveryHistory: changes?.map(({ event }) => event),
-        deliveryReview:
-          delivery && artifact.stableId && context.run.current
-            ? await platformExtensions.deliveryReview(
-                db,
-                workspaceId,
-                context.run.connectionId,
-                artifact.stableId,
-                delivery.status,
-              )
-            : undefined,
+        deliveryReview,
         historical: !context.run.current,
         connectionId: context.run.connectionId,
         ...context.metadata,

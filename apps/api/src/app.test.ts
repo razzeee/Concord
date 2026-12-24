@@ -16829,20 +16829,29 @@ Merged in 2024. Tracker: completed.
     merged: boolean,
     action?: string,
     distantParents: Record<string, string[]> = {},
+    gitlab = false,
   ) {
     const deliveryId = crypto.randomUUID();
     await database.db.insert(gitForgeWebhookDeliveries).values({
       connectionId,
       deliveryId,
-      event: merged || action ? "pull_request" : "pull_request_rejected",
+      event: gitlab
+        ? "Merge Request Hook"
+        : merged || action
+          ? "pull_request"
+          : "pull_request_rejected",
       checksum: "a".repeat(64),
-      rawBody: JSON.stringify({
-        number: (reviewPayload as { number?: number }).number ?? 1,
-        action: action ?? (merged ? "closed" : "reviewed"),
-        repository: { id: 7 },
-        review: { type: "reject", content: "Needs changes" },
-        pull_request: reviewPayload,
-      }),
+      rawBody: JSON.stringify(
+        gitlab
+          ? { project: { id: 7 }, object_attributes: reviewPayload }
+          : {
+              number: (reviewPayload as { number?: number }).number ?? 1,
+              action: action ?? (merged ? "closed" : "reviewed"),
+              repository: { id: 7 },
+              review: { type: "reject", content: "Needs changes" },
+              pull_request: reviewPayload,
+            },
+      ),
     });
     execFileSync(
       process.execPath,
@@ -17937,12 +17946,16 @@ Merged in 2024. Tracker: completed.
     60000,
   );
 
-  async function connectDeliveryForge(workspaceId: string) {
+  async function connectDeliveryForge(
+    workspaceId: string,
+    provider: "forgejo" | "gitlab" = "forgejo",
+  ) {
     const key = Buffer.alloc(32, 7).toString("base64");
     const [forge] = await database.db
       .insert(gitForgeConnections)
       .values({
         workspaceId,
+        provider,
         baseUrl: "https://git.example",
         apiTokenEncrypted: encryptRepositoryCredential(
           { token: "test-token" },
@@ -17973,6 +17986,140 @@ Merged in 2024. Tracker: completed.
       );
     return forge!;
   }
+
+  test.each([
+    "closed",
+    "absent",
+    "fast forward",
+    "later SHA",
+    "squash",
+    "modified",
+  ])(
+    "GitLab delivery decision: %s",
+    async (mode) => {
+      const {
+        index,
+        read,
+        headers,
+        path,
+        base,
+        workspaceId,
+        firstParents,
+        decisionRevisions,
+      } = await deliveryFixture();
+      await index(pinnedRevision, "delivery: {status: not-started}");
+      const forge = await connectDeliveryForge(workspaceId, "gitlab");
+      await database.db
+        .update(workspaces)
+        .set({ contextPublicationMode: "forge_review" })
+        .where(eq(workspaces.id, workspaceId));
+      const proposal = "d".repeat(40);
+      const accepted = "c".repeat(40);
+      let writes = 0;
+      publishStory = async (input) => {
+        writes++;
+        return { revision: proposal, branch: input.branch, filesWritten: 1 };
+      };
+      const mr = {
+        id: 71,
+        iid: 1,
+        state: "opened",
+        source_branch: "",
+        target_branch: "main",
+        sha: proposal,
+        web_url: "https://git.example/team/context/-/merge_requests/1",
+        updated_at: new Date().toISOString(),
+        merge_commit_sha: null as string | null,
+        squash_commit_sha: null as string | null,
+      };
+      vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+        const endpoint = new URL(url).pathname;
+        if (endpoint.endsWith("/merge_requests/1")) return Response.json(mr);
+        if (endpoint.endsWith("/merge_requests") && init.method === "POST") {
+          mr.source_branch = JSON.parse(String(init.body)).source_branch;
+          return Response.json(mr);
+        }
+        if (endpoint.endsWith("/merge_requests")) return Response.json([]);
+        throw new Error(endpoint);
+      });
+      onTestFinished(() => {
+        vi.unstubAllGlobals();
+      });
+      const change = (action: string, baseRevision: string) =>
+        app.inject({
+          headers,
+          method: "POST",
+          url: `${base}/stories/delivery`,
+          payload: { path, action, baseRevision },
+        });
+      const pending = async () =>
+        (
+          await app.inject({
+            headers,
+            url: `${base}/artifacts?type=story&storyWork=true`,
+          })
+        ).json().artifacts[0].delivery.pending;
+      const response = await change("start", pinnedRevision);
+      expect(response.statusCode, response.body).toBe(200);
+      const merged = mode !== "closed";
+      mr.state = merged ? "merged" : "closed";
+      if (mode === "modified") mr.sha = "e".repeat(40);
+      if (mode === "squash") mr.squash_commit_sha = accepted;
+      await notifyReview(
+        forge.id,
+        {
+          ...mr,
+          action: merged ? "merge" : "close",
+          url: mr.web_url,
+          last_commit: { id: mr.sha },
+        },
+        merged,
+        undefined,
+        {},
+        true,
+      );
+      if (!merged) {
+        expect(await pending()).toBeFalsy();
+        expect((await read()).deliveryReview.state).toBe("closed");
+        expect((await change("start", pinnedRevision)).statusCode).toBe(200);
+        return;
+      }
+      expect(await pending()).toBe(true);
+      expect((await change("start", pinnedRevision)).statusCode).toBe(409);
+      if (mode === "fast forward" || mode === "modified") {
+        firstParents[accepted] = [mr.sha, pinnedRevision];
+        decisionRevisions[accepted] = mr.sha;
+      }
+      await index(
+        accepted,
+        'delivery: {status: in-progress, assignees: ["@ada@team.example"]}',
+      );
+      if (mode === "fast forward" || mode === "modified")
+        expect(await pending()).toBeFalsy();
+      if (mode === "later SHA") mr.merge_commit_sha = accepted;
+      const detail = await read();
+      if (mode === "absent") {
+        expect(detail.deliveryReview.state).toBe("unavailable");
+        expect(await pending()).toBe(true);
+        expect(detail.reviewedUndoUntil).toBeUndefined();
+        expect((await change("done", accepted)).statusCode).toBe(503);
+        expect(writes).toBe(1);
+        return;
+      }
+      expect(detail.deliveryReview).toBeUndefined();
+      expect(await pending()).toBeFalsy();
+      if (mode === "later SHA") {
+        mr.merge_commit_sha = null;
+        expect((await read()).deliveryReview).toBeUndefined();
+      }
+      expect((await read()).deliveryHistory[0].cause).toBe(
+        mode === "modified" ? "git" : "start",
+      );
+      if (mode === "modified") expect(detail.reviewedUndoUntil).toBeUndefined();
+      expect((await change("done", accepted)).statusCode).toBe(200);
+    },
+    60000,
+  );
 
   async function revokeDesign(
     workspaceId: string,
@@ -20750,6 +20897,11 @@ Merged in 2024. Tracker: completed.
     ["forge_review", "start", "modified late"],
     ["forge_review", "start", "modified recovered"],
     ["forge_review", "start", "restored head"],
+    ["forge_review", "start", "uncertain refresh"],
+    ["forge_review", "start", "uncertain conflict"],
+    ["forge_review", "start", "uncertain close"],
+    ["forge_review", "start", "uncertain merge"],
+    ["forge_review", "start", "uncertain marker"],
     ["forge_review", "start", "indexed restored status"],
     ["forge_review", "start", "indexed restored team"],
     ["forge_review", "start", "indexed restored unplaced"],
@@ -21113,6 +21265,53 @@ Merged in 2024. Tracker: completed.
       }
       if (mode === "forge_review" && !knownRequest)
         expect((await change()).statusCode).toBe(503);
+      if (timing.startsWith("uncertain ")) {
+        const pending = async () =>
+          (
+            await app.inject({
+              headers,
+              url: `${base}/artifacts?type=story&storyWork=true`,
+            })
+          )
+            .json()
+            .artifacts.find((row: { id: string }) => row.id === "internal-0")
+            .delivery.pending;
+        if (timing === "uncertain refresh")
+          expect((await read()).deliveryReview.state).toBe("pending");
+        changedHead = true;
+        if (timing === "uncertain conflict")
+          expect((await change()).statusCode).toBe(409);
+        closed = true;
+        merged = timing === "uncertain merge";
+        const marker = proposal!.body;
+        if (timing === "uncertain marker") proposal!.body = "";
+        await fetch("https://git.example/pulls/1", { method: "GET" });
+        await notifyReview(forge!.id, reviewPayload, merged, "closed");
+        if (timing === "uncertain refresh" || timing === "uncertain conflict")
+          expect(await pending()).toBeFalsy();
+        if (timing === "uncertain marker") {
+          expect((await read()).deliveryReview.state).toBe("unavailable");
+          expect((await change()).statusCode).toBe(503);
+          proposal!.body = marker;
+        }
+        if (merged)
+          await index(
+            acceptedRevision,
+            'delivery: {status: in-progress, assignees: ["@ada@team.example"]}',
+          );
+        const detail = await read();
+        if (merged) {
+          expect(detail.deliveryReview).toBeUndefined();
+          expect(detail.deliveryHistory[0].cause).toBe("git");
+          expect(detail.reviewedUndoUntil).toBeUndefined();
+          expect(detail.reviewedPlacement).toBeUndefined();
+        } else expect(detail.deliveryReview.state).toBe("closed");
+        expect(await pending()).toBeFalsy();
+        await read();
+        expect(await pending()).toBeFalsy();
+        expect(submissions).toBe(1);
+        return;
+      }
       const response = await change();
       expect(response.statusCode, response.body).toBe(200);
       expect(response.json()).toMatchObject({ reviewUrl });

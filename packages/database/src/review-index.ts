@@ -6,7 +6,7 @@ export function sameReviewedHandles(left: SQL, right: SQL) {
   return sql`${handles(left)}=${handles(right)}`;
 }
 
-export function indexedMergeRevision(
+export function indexedReviewRevision(
   connectionId: string | SQL,
   metadata: SQL,
 ) {
@@ -15,7 +15,7 @@ export function indexedMergeRevision(
   >`indexed_review_revision(${connectionId}, ${metadata})`;
 }
 
-export function indexedReviewRevision(
+export function reviewedStoryRevision(
   connectionId: string | SQL,
   metadata: SQL,
 ) {
@@ -40,7 +40,7 @@ export function acceptedStoryMerge() {
         and indexed.metadata->>'to'='done'
         and ${sameReviewedHandles(sql`indexed.metadata->'added'`, sql`proposal.metadata#>'{delivery,event,added}'`)}
         and ${sameReviewedHandles(sql`indexed.metadata->'removed'`, sql`proposal.metadata#>'{delivery,event,removed}'`)}
-        and indexed.metadata->>'revision'=${indexedReviewRevision(sql`proposal.target_id::uuid`, sql`reviewed.metadata`)}
+        and indexed.metadata->>'revision'=${reviewedStoryRevision(sql`proposal.target_id::uuid`, sql`reviewed.metadata`)}
       where proposal.workspace_id=audit_events.workspace_id and proposal.request_id=audit_events.request_id
         and proposal.action='story.review_requested' and proposal.metadata#>>'{delivery,event,to}'='done'
         and proposal.metadata#>>'{delivery,review,action}'='merged'

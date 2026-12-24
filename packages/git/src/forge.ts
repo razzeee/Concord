@@ -392,8 +392,11 @@ export function pullRequestAttribution(requester?: string) {
     : "Created by Werkli.";
 }
 
-export function formatOperationMarker(id: string) {
-  return `<!-- werkli-operation:${id} -->`;
+export function formatOperationMarker(
+  id: string,
+  provider?: GitForgeProviderType,
+) {
+  return `<!-- werkli-operation:${provider === "gitlab" ? " " : ""}${id} -->`;
 }
 
 export function hasOperationMarker(

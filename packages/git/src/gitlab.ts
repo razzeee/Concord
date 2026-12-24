@@ -669,7 +669,7 @@ export function createGitLabProvider(
   };
 
   const operationMarker = (operationId: string) =>
-    formatOperationMarker(` ${operationId}`);
+    formatOperationMarker(operationId, "gitlab");
   const findPullRequest = async (
     input: GitForgePullRequestIdentity,
     allowOpenMatch: boolean,
