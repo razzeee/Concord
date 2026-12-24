@@ -32,6 +32,6 @@
     "@werkli/contracts": "workspace:*",
     "@werkli/database": "workspace:*",
     "@modelcontextprotocol/sdk": "1.30.0",
-    "drizzle-orm": "^0.44.5"
+    "drizzle-orm": "^0.45.4"
   }
 }

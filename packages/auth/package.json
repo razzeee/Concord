@@ -28,7 +28,7 @@
     "@werkli/database": "workspace:*",
     "@werkli/git": "workspace:*",
     "argon2": "^0.44.0",
-    "drizzle-orm": "^0.44.5"
+    "drizzle-orm": "^0.45.4"
   },
   "devDependencies": {
     "tsx": "^4.20.5",
