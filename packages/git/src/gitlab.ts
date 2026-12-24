@@ -512,6 +512,10 @@ function parseMergeRequestDetail(value: unknown): GitForgePullRequestDetail {
     url: fields.url,
     createdAt: fields.createdAt,
     updatedAt: fields.updatedAt,
+    ...((typeof value.updated_at !== "string" ||
+      !Number.isFinite(Date.parse(value.updated_at))) && {
+      updatedAtInferred: true,
+    }),
     ...(typeof value.merged_at === "string" && { mergedAt: value.merged_at }),
   };
 }

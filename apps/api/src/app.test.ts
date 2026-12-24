@@ -67,6 +67,8 @@ import {
 import {
   auditEvents,
   sameReviewedHandles,
+  deliveryReviewOrder,
+  effectiveDeliveryReview,
   backfillWorkspaceOwners,
   analysisSessionAttempts,
   analysisSessionEvents,
@@ -15615,6 +15617,44 @@ Merged in 2024. Tracker: completed.
     60000,
   );
 
+  test("SQL and the Board agree on the effective delivery review after each observation", async () => {
+    const closed = {
+      decision: "closed",
+      sourceTimestamp: "2026-03-04T10:01:00.000Z",
+    };
+    const reopened = {
+      decision: "reopened",
+      sourceTimestamp: "2026-03-04T10:02:00.000Z",
+    };
+    const merged = { ...closed, merged: true };
+    const observations: Record<string, unknown>[] = [
+      closed,
+      reopened,
+      { ...closed, sourceTimestamp: "2026-03-04T11:02:00.000123+01:00" },
+      { ...closed, sourceTimestamp: "2026-03-04T10:03:00Z" },
+      merged,
+      reopened,
+      { ...merged, sourceTimestamp: reopened.sourceTimestamp },
+      { ...merged, mergeRevision: "a".repeat(40) },
+      {
+        ...merged,
+        sourceTimestamp: reopened.sourceTimestamp,
+        mergeRevision: "b".repeat(40),
+      },
+    ];
+    let prior: Record<string, unknown> | undefined;
+    for (const [i, next] of observations.entries()) {
+      prior = effectiveDeliveryReview(prior, next);
+      const { rows } = await database.db.execute<{
+        metadata: Record<string, unknown>;
+      }>(sql`
+        select metadata from jsonb_array_elements(${JSON.stringify(observations.slice(0, i + 1))}::jsonb)
+        with ordinality as receipts(metadata,id)
+        order by ${deliveryReviewOrder(sql`metadata`, sql`id`)} limit 1`);
+      expect(rows[0]?.metadata).toEqual(prior);
+    }
+  });
+
   test("indexed review matching treats Assignees as case-insensitive sets", async () => {
     const expected = ["@ada@team.example", "@max@team.example"];
     for (const actual of [
@@ -18039,6 +18079,25 @@ Merged in 2024. Tracker: completed.
     { provider: "forgejo", failure: "lookup", terminal: "closed" },
     { provider: "github", failure: "none", terminal: "closed" },
     { provider: "forgejo", failure: "none", terminal: "closed", race: true },
+    { provider: "forgejo", failure: "none", terminal: "closed", undated: true },
+    {
+      provider: "forgejo",
+      failure: "response",
+      terminal: "merged",
+      inaccessible: true,
+    },
+    {
+      provider: "forgejo",
+      failure: "none",
+      terminal: "closed",
+      observations: true,
+    },
+    {
+      provider: "forgejo",
+      failure: "none",
+      terminal: "merged",
+      inaccessible: true,
+    },
     {
       provider: "forgejo",
       failure: "none",
@@ -18114,6 +18173,8 @@ Merged in 2024. Tracker: completed.
         reads = 0;
       let offline = failure === "lookup";
       let duringRead: (() => Promise<void>) | undefined;
+      let inaccessible = false;
+      let lookups = 0;
       const pull = {
         id: 1,
         number: 1,
@@ -18135,6 +18196,15 @@ Merged in 2024. Tracker: completed.
       vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
         const endpoint = new URL(url).pathname;
         if (endpoint.endsWith("/pulls/1")) {
+          lookups++;
+          if (inaccessible) return new Response(null, { status: 404 });
+          if ("undated" in scenario)
+            return Response.json({
+              ...pull,
+              state: "closed",
+              created_at: undefined,
+              updated_at: undefined,
+            });
           const result = Response.json(pull);
           await duringRead?.();
           return result;
@@ -18144,6 +18214,13 @@ Merged in 2024. Tracker: completed.
           pull.body = request.body;
           pull.head.ref = request.head;
           posts++;
+          if (posts > 1) {
+            pull.id = pull.number = posts;
+            pull.state = "open";
+            pull.merged = false;
+            pull.merge_commit_sha = null;
+            pull.html_url = `https://git.example/team/context/pull/${posts}`;
+          }
           if (failure === "response") {
             offline = true;
             throw new Error("Response lost");
@@ -18218,7 +18295,50 @@ Merged in 2024. Tracker: completed.
         return;
       }
       expect(await pending()).toBe(true);
-      if ("race" in scenario) {
+      if ("undated" in scenario) {
+        await notifyReview(forge.id, pull, false, "reopened");
+        const count = await events();
+        expect((await read()).deliveryReview.state).toBe("unavailable");
+        await read();
+        expect(await events()).toBe(count);
+        expect(await pending()).toBe(true);
+        expect((await change()).statusCode).toBe(503);
+        expect(posts).toBe(1);
+        return;
+      }
+      if ("inaccessible" in scenario) {
+        pull.state = "closed";
+        pull.merged = true;
+        pull.merge_commit_sha = merge;
+        await notifyReview(forge.id, pull, true, "closed");
+        inaccessible = true;
+        expect((await read()).deliveryReview.state).toBe("unavailable");
+        expect((await change()).statusCode).toBe(503);
+        expect(posts).toBe(1);
+        await index(merge, "delivery: {status: done}");
+        const before = lookups;
+        const detail = await read();
+        if (failure === "response") {
+          expect(detail.deliveryReview.state).toBe("unavailable");
+          expect(detail.reviewedUndoUntil).toBeUndefined();
+          expect((await change("reopen", merge)).statusCode).toBe(503);
+          expect(await pending()).toBe(true);
+          expect(posts).toBe(1);
+          expect(writes).toBe(1);
+          return;
+        }
+        expect(detail.deliveryReview).toBeUndefined();
+        expect(detail.reviewedUndoUntil).toBeTruthy();
+        expect(await pending()).toBeFalsy();
+        const next = await change("reopen", merge);
+        expect(next.statusCode, next.body).toBe(200);
+        expect(lookups).toBe(before);
+        expect(posts).toBe(2);
+        expect(writes).toBe(2);
+        expect(await pending()).toBe(true);
+        return;
+      }
+      if ("race" in scenario || "observations" in scenario) {
         const at = (seconds: number) =>
           new Date(Date.parse(pull.created_at) + seconds * 1000).toISOString();
         const notify = (
@@ -18238,6 +18358,52 @@ Merged in 2024. Tracker: completed.
             merged,
             action,
           );
+        if ("observations" in scenario) {
+          const observe = async (
+            state: "open" | "closed",
+            second: number,
+            expected: string,
+          ) => {
+            pull.state = state;
+            pull.updated_at = at(second);
+            expect((await read()).deliveryReview.state).toBe(expected);
+            const count = await events();
+            expect((await read()).deliveryReview.state).toBe(expected);
+            expect(await events()).toBe(count);
+          };
+          await observe("open", 0, "pending");
+          await notify("closed", -1);
+          expect(await pending()).toBe(true);
+          await notify("closed", 1);
+          await notify("reopened", 2);
+          await observe("open", 4, "pending");
+          await notify("closed", 3);
+          expect(await pending()).toBe(true);
+          pull.state = "closed";
+          pull.updated_at = at(3);
+          expect((await read()).deliveryReview.state).toBe("pending");
+          expect((await change()).statusCode).toBe(200);
+          expect(posts).toBe(1);
+          await observe("closed", 5, "closed");
+          await observe("closed", 7, "closed");
+          await notify("reopened", 6);
+          expect(await pending()).toBeFalsy();
+          await observe("open", 6, "closed");
+          await observe("open", 8, "pending");
+          await notifyReview(forge.id, { ...pull, updated_at: at(9) }, false);
+          await observe("open", 11, "changes-requested");
+          await notify("closed", 10);
+          expect(await pending()).toBe(true);
+          expect((await change()).statusCode).toBe(409);
+          duringRead = () => notify("closed", 13);
+          pull.updated_at = at(12);
+          expect((await read()).deliveryReview.state).toBe("closed");
+          duringRead = undefined;
+          expect(await pending()).toBeFalsy();
+          expect(posts).toBe(1);
+          expect(writes).toBe(1);
+          return;
+        }
         await notify("closed", 1);
         expect((await read()).deliveryReview.state).toBe("closed");
         expect(await pending()).toBeFalsy();
@@ -18406,6 +18572,7 @@ Merged in 2024. Tracker: completed.
 
   test.each([
     "lookup",
+    "undated",
     "closed",
     "absent",
     "fast forward",
@@ -18454,7 +18621,12 @@ Merged in 2024. Tracker: completed.
       };
       vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
         const endpoint = new URL(url).pathname;
-        if (endpoint.endsWith("/merge_requests/1")) return Response.json(mr);
+        if (endpoint.endsWith("/merge_requests/1"))
+          return Response.json(
+            mode === "undated"
+              ? { ...mr, updated_at: undefined, state: "closed" }
+              : mr,
+          );
         if (endpoint.endsWith("/merge_requests") && init.method === "POST") {
           requests++;
           mr.source_branch = JSON.parse(String(init.body)).source_branch;
@@ -18490,6 +18662,13 @@ Merged in 2024. Tracker: completed.
       }
       const response = await change("start", pinnedRevision);
       expect(response.statusCode, response.body).toBe(200);
+      if (mode === "undated") {
+        expect((await read()).deliveryReview.state).toBe("unavailable");
+        expect((await change("start", pinnedRevision)).statusCode).toBe(503);
+        expect(await pending()).toBe(true);
+        expect(requests).toBe(1);
+        return;
+      }
       if (mode === "lookup") {
         expect((await change("start", pinnedRevision)).statusCode).toBe(200);
         expect(requests).toBe(1);

@@ -13,8 +13,8 @@ type WriteAudit = (
 
 export function deliveryReviewOrder(metadata: SQLWrapper, id: SQLWrapper) {
   return sql`(${metadata}->>'mergeRevision' is not null) desc,
-    coalesce(${metadata}->>'merged'='true',false) desc,
-    nullif(${metadata}->>'sourceTimestamp','')::timestamptz desc nulls last,
+    case when ${metadata}->>'mergeRevision' is not null or ${metadata}->>'merged'='true' then ${id} end asc nulls last,
+    date_trunc('milliseconds',nullif(${metadata}->>'sourceTimestamp','')::timestamptz) desc nulls last,
     (${metadata}->>'decision'='closed') asc, ${id} desc`;
 }
 
@@ -32,7 +32,9 @@ export function effectiveDeliveryReview(
   if (
     !Number.isFinite(at) ||
     at < previous ||
-    (at === previous && next.decision === "closed")
+    (at === previous &&
+      (next.decision === "closed" ||
+        (next.decision === "open" && prior.decision !== "closed")))
   )
     return prior;
   return next;
@@ -65,7 +67,6 @@ export async function reconcileDeliveryReview(
     requestId,
     operationId,
     sourceTimestamp,
-    decision,
     merged,
     fastForwardCandidate,
     modified,
@@ -79,6 +80,13 @@ export async function reconcileDeliveryReview(
     order by ${deliveryReviewOrder(sql`metadata`, sql`id`)} limit 1`)
   ).rows;
   const prior = last?.metadata;
+  let decision = input.decision;
+  if (decision === "open") {
+    if (prior?.decision === "closed") decision = "reopened";
+    else
+      decision =
+        typeof prior?.decision === "string" ? prior.decision : "opened";
+  }
   let mergeRevision = merged ? input.mergeRevision : null;
   if (merged && !mergeRevision && fastForwardCandidate) {
     const included = await tx.execute(

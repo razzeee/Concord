@@ -112,6 +112,7 @@ export function reviewReadiness(draft: unknown): ReviewReadiness {
 }
 
 export interface GitForgePullRequestDetail {
+  updatedAtInferred?: true;
   fastForwardCandidate?: string;
   mergedAt?: string;
   readiness?: ReviewReadiness;

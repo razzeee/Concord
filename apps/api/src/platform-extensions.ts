@@ -1736,6 +1736,28 @@ export function registerPlatformExtensionRoutes(
         row.metadata.externalRepositoryId !== repo.pin.externalRepositoryId)
     )
       return unavailable;
+    const receipts = and(
+      eq(auditEvents.workspaceId, workspaceId),
+      eq(auditEvents.targetId, connectionId),
+      eq(auditEvents.action, "story.delivery_reviewed"),
+      sql`${auditEvents.metadata}->>'operationId'=${operationId}`,
+      sql`${auditEvents.metadata}->>'sourceGeneration'=${String(sourceGeneration)}`,
+      sql`${auditEvents.metadata}#>>'{delivery,storyId}'=${storyId}`,
+    );
+    if (pullRequest && row.action === "story.review_requested") {
+      const [accepted] = await reader
+        .select({ id: auditEvents.id })
+        .from(auditEvents)
+        .where(
+          and(
+            receipts,
+            sql`${auditEvents.metadata}->>'mergeRevision' is not null`,
+            sql`${indexedReviewRevision(connectionId, sql`${auditEvents.metadata}`)} is not null`,
+          ),
+        )
+        .limit(1);
+      if (accepted) return;
+    }
     const pull = await (async () => {
       const provider = forgeProviderFor(repo.forge, options.encryptionKey);
       if (pullRequest)
@@ -1756,6 +1778,8 @@ export function registerPlatformExtensionRoutes(
     })().catch(() => null);
     if (
       !pull ||
+      !Number.isFinite(Date.parse(pull.updatedAt)) ||
+      (!pull.merged && pull.updatedAtInferred) ||
       (pullRequest && pull.number !== pullRequest) ||
       pull.headRef !== head ||
       pull.baseRef !== base ||
@@ -1770,19 +1794,11 @@ export function registerPlatformExtensionRoutes(
     const [recorded] = await reader
       .select({ metadata: auditEvents.metadata })
       .from(auditEvents)
-      .where(
-        and(
-          eq(auditEvents.workspaceId, workspaceId),
-          eq(auditEvents.targetId, connectionId),
-          eq(auditEvents.action, "story.delivery_reviewed"),
-          sql`${auditEvents.metadata}->>'operationId'=${operationId}`,
-          sql`${auditEvents.metadata}->>'sourceGeneration'=${String(sourceGeneration)}`,
-        ),
-      )
+      .where(receipts)
       .orderBy(deliveryReviewOrder(auditEvents.metadata, auditEvents.id))
       .limit(1);
     const live = {
-      decision: pull.merged || pull.state === "closed" ? "closed" : "reopened",
+      decision: pull.merged || pull.state === "closed" ? "closed" : "open",
       sourceTimestamp: pull.updatedAt,
       merged: pull.merged,
       mergeRevision: pull.merged ? pull.mergeRevision : null,
@@ -1858,8 +1874,7 @@ export function registerPlatformExtensionRoutes(
     }
     const newDecision = merged
       ? !confirmed && (effective === live || (candidate && indexed?.revision))
-      : effective === live &&
-        closed !== (recorded?.metadata.decision === "closed");
+      : effective === live;
     if (recovery && (uncertain || proven || newDecision)) {
       const save = async (tx: ReviewTransaction) => {
         await tx.execute(
@@ -1930,7 +1945,7 @@ export function registerPlatformExtensionRoutes(
           operationId,
           sourceGeneration,
           requestedAt: row.createdAt.toISOString(),
-          decision: merged || closed ? "closed" : "reopened",
+          decision: merged || closed ? "closed" : "open",
           sourceTimestamp: String(effective.sourceTimestamp),
           merged,
           mergeRevision: confirmed ?? live.mergeRevision,

@@ -475,6 +475,7 @@ export function createForgejoProvider(
           : `${baseOriginPath}/${fullName}/pulls/${raw.number}`,
       createdAt,
       updatedAt,
+      ...(typeof raw.updated_at !== "string" && { updatedAtInferred: true }),
       ...(typeof raw.merged_at === "string" && { mergedAt: raw.merged_at }),
     };
   };
