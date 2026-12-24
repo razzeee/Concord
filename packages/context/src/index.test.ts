@@ -7,11 +7,37 @@ import {
   publicationText,
   projectStoryMarkdown,
   storyCriterionPassages,
+  storyHistoryChange,
   updateStoryMarkdown,
   renderContextArtifact,
   renderStoryDelivery,
   validateContextDraft,
 } from "./index.js";
+
+test("Story history crosses equivalent YAML only with valid delivery evidence", () => {
+  const story = (fields: string) =>
+    `---\nid: checkout\ntype: story\ndelivery: {${fields}}\n---\nPaid\n`;
+  const before = story("status: done, milestone: winter");
+  expect(
+    storyHistoryChange(before, story('milestone: winter, status: "done"')),
+  ).toEqual({ kind: "administrative", added: [] });
+  expect(
+    storyHistoryChange(before, story("status: done, milestone: summer")),
+  ).toBeUndefined();
+  for (const fields of [
+    "status: invalid",
+    "status: done, status: done",
+    "status: done, assignees: null",
+    "status: [",
+  ]) {
+    expect(
+      storyHistoryChange(
+        story(fields),
+        story(fields).replace("checkout", '"checkout"'),
+      ),
+    ).toBeUndefined();
+  }
+});
 
 test("starting work preserves Git edits, unresolved assignments and the Story body", () => {
   const body = "## Delivery\r\nMerged in 2024.\r\n";

@@ -21328,7 +21328,10 @@ Merged in 2024. Tracker: completed.
     30000,
   );
 
-  async function storyRepository(path: string) {
+  async function storyRepository(
+    path: string,
+    initial = repositoryFiles[0]!.content,
+  ) {
     const root = await mkdtemp(join(tmpdir(), "story-"));
     onTestFinished(() => rm(root, { recursive: true, force: true }));
     const git = (...args: string[]) =>
@@ -21339,16 +21342,116 @@ Merged in 2024. Tracker: completed.
       ).trim();
     git("init", "-q", "-b", "main");
     await mkdir(join(root, "context/product/stories"), { recursive: true });
-    await writeFile(join(root, path), repositoryFiles[0]!.content);
+    await writeFile(join(root, path), initial);
     git("add", path);
     git("commit", "-qm", "Initial Story");
     return { root, git };
   }
 
+  async function storyHistory(
+    fixture: Awaited<ReturnType<typeof deliveryFixture>>,
+    delivery: string,
+  ) {
+    const { path, stage, processRevision } = fixture;
+    const initial = `---\nid: internal-0\ntype: story\ntitle: Checkout\nstatus: approved\nowners: [Product]\ncapabilities: [product]\n${delivery}\n---\n## Description\nCheckout\n\n## Acceptance criteria\n- Paid\n`;
+    const { root, git } = await storyRepository(path, initial);
+    const checkoutRoot = await mkdtemp(join(tmpdir(), "checkouts-"));
+    onTestFinished(() => rm(checkoutRoot, { recursive: true, force: true }));
+    async function commit(content: string) {
+      await writeFile(join(root, path), content);
+      git("commit", "-qam", "Update Story");
+    }
+    async function indexHead() {
+      const revision = git("rev-parse", "HEAD");
+      const file: RepositorySnapshotFile = JSON.parse(
+        execFileSync(
+          process.execPath,
+          [
+            "--import",
+            "tsx",
+            "--input-type=module",
+            "-e",
+            `
+          import {createRunnerApp} from "./src/app.ts";
+          const [url,revision,checkoutRoot] = process.argv.slice(1);
+          const token = "runner-test-token-at-least-24-characters";
+          const app = await createRunnerApp({token,checkoutRoot,allowLocalRepositories:true,logger:false});
+          const response = await app.inject({method:"POST",url:"/repositories/snapshot",
+            headers:{authorization:"Bearer "+token},payload:{url,revision,includeStoryDates:true}});
+          console.log(JSON.stringify(response.json().files[0]));
+          await app.close();
+        `,
+            root,
+            revision,
+            checkoutRoot,
+          ],
+          { cwd: new URL("../../runner/", import.meta.url), encoding: "utf8" },
+        ),
+      );
+      expect(file.storyRevision).toBe(revision);
+      await stage(
+        revision,
+        "",
+        false,
+        "Paid",
+        "approved",
+        "Product",
+        undefined,
+        file.storyRevision,
+        file.content,
+        file.storyDecisionRevision,
+        file.storyStatusRevision,
+        file.storyReviewStatusRevision,
+        file.storyAssignmentHistory,
+      );
+      await processRevision(revision);
+      return revision;
+    }
+    return { initial, commit, indexHead };
+  }
+
+  test.each(["format", "invalid", "restored", "restored then formatted"])(
+    "Done scope after Git history: %s",
+    async (mode) => {
+      const fixture = await deliveryFixture();
+      const { headers, base, read } = fixture;
+      const { initial, commit, indexHead } = await storyHistory(
+        fixture,
+        "delivery: {status: done}",
+      );
+      await indexHead();
+      const edited = initial.replace("Paid", "Refunded");
+      await commit(edited);
+      await indexHead();
+      expect((await read()).delivery.scopeChanged).toBe(true);
+      if (mode !== "format")
+        await commit(
+          edited.replace(
+            "done",
+            mode === "invalid" ? "unknown" : "in-progress",
+          ),
+        );
+      if (mode === "restored then formatted") await commit(edited);
+      await commit(edited.replace("done", '"done"'));
+      await indexHead();
+      const changed = mode.startsWith("restored") ? undefined : true;
+      expect((await read()).delivery.scopeChanged).toBe(changed);
+      for (const query of ["", "?type=story&storyWork=true"]) {
+        const row = (
+          await app.inject({ headers, url: `${base}/artifacts${query}` })
+        ).json().artifacts[0];
+        expect(row.scopeChanged || undefined).toBe(changed);
+        if (query) expect(row.delivery.status).toBe("done");
+      }
+    },
+    60000,
+  );
+
   test.each([
     "skipped status",
     "skipped team",
     "indexed status",
+    "indexed missing history",
     "indexed team",
     "skipped unplaced",
     "indexed unplaced",
@@ -21444,7 +21547,12 @@ Merged in 2024. Tracker: completed.
         undefined,
         mode.endsWith("team")
           ? [{ revision: published, added: ["@ada@team.example"] }]
-          : undefined,
+          : mode.endsWith("status") || mode.endsWith("unplaced")
+            ? [
+                { revision: "8".repeat(40), added: [] },
+                { revision: published, added: [] },
+              ]
+            : undefined,
       );
       if (mode === "source") {
         await database.db
@@ -21481,10 +21589,13 @@ Merged in 2024. Tracker: completed.
       expect((await undo(current)).statusCode).toBe(409);
       expect(detail.reviewedPlacement).toBeUndefined();
       expect(card.priority.reviewedPlacement).toBeUndefined();
-      expect(detail.deliveryHistory[0]).toMatchObject({
-        cause: "git",
-        actor: null,
-      });
+      if (mode === "indexed missing history")
+        expect(detail.deliveryHistory).toMatchObject([{ cause: "start" }]);
+      else
+        expect(detail.deliveryHistory[0]).toMatchObject({
+          cause: "git",
+          actor: null,
+        });
       expect(rows.map((row: { id: string }) => row.id)).toEqual(
         indexed && placed
           ? ["alpha", "internal-0", "beta"]
@@ -21685,11 +21796,14 @@ Merged in 2024. Tracker: completed.
     { restored: "ada", add: true, scope: true },
     { restored: "sam", add: true, status: true, scope: true },
     { restored: "sam", omitted: true },
+    { restored: "sam", formatted: true },
+    { restored: "ada", formatted: true },
   ])(
     "a Git restoration only reassigns verified Handles after Sam rejoins: %j",
-    async ({ restored, add, remove, scope, status, omitted }) => {
+    async ({ restored, add, remove, scope, status, omitted, formatted }) => {
+      const fixture = await deliveryFixture();
       const { stage, processRevision, workspaceId, headers, path, base, read } =
-        await deliveryFixture();
+        fixture;
       const ada = "@ada@team.example",
         sam = "@sam@team.example";
       await signIn("other@example.com");
@@ -21712,17 +21826,23 @@ Merged in 2024. Tracker: completed.
         signingKeyEncrypted: "",
       });
       const content = `delivery: {status: in-review, assignees: ["${ada}","${sam}"]}`;
-      await stage(
-        pinnedRevision,
-        content,
-        false,
-        "Paid",
-        "approved",
-        "Product",
-        undefined,
-        pinnedRevision,
-      );
-      await processRevision(pinnedRevision);
+      const history = formatted
+        ? await storyHistory(fixture, content)
+        : undefined;
+      const original = history ? await history.indexHead() : pinnedRevision;
+      if (!history) {
+        await stage(
+          pinnedRevision,
+          content,
+          false,
+          "Paid",
+          "approved",
+          "Product",
+          undefined,
+          pinnedRevision,
+        );
+        await processRevision(pinnedRevision);
+      }
       publishStory = async () => {
         throw new Error("Offline");
       };
@@ -21746,28 +21866,42 @@ Merged in 2024. Tracker: completed.
       const restoredHandles = omitted
         ? (storyHistoryChange(story(""), story(content))?.added ?? [])
         : [handle, ...(add ? [extra] : [])];
-      await stage(
-        current,
-        `delivery: {status: ${status ? "in-progress" : "in-review"}, assignees: ${JSON.stringify(team)}}`,
-        false,
-        scope ? "Refunded" : "Paid",
-        "approved",
-        "Product",
-        undefined,
-        current,
-        undefined,
-        undefined,
-        status || scope || omitted ? undefined : pinnedRevision,
-        scope && !status ? pinnedRevision : undefined,
-        [
-          {
-            revision: "b".repeat(40),
-            added: restoredHandles,
-          },
-          { revision: pinnedRevision, added: [] },
-        ],
-      );
-      await processRevision(current);
+      if (history) {
+        await history.commit(
+          history.initial.replace(
+            JSON.stringify([ada, sam]),
+            JSON.stringify([handle === sam ? ada : sam]),
+          ),
+        );
+        await history.commit(history.initial);
+        await history.commit(
+          history.initial.replace("in-review", '"in-review"'),
+        );
+        await history.indexHead();
+      } else {
+        await stage(
+          current,
+          `delivery: {status: ${status ? "in-progress" : "in-review"}, assignees: ${JSON.stringify(team)}}`,
+          false,
+          scope ? "Refunded" : "Paid",
+          "approved",
+          "Product",
+          undefined,
+          current,
+          undefined,
+          undefined,
+          status || scope || omitted ? undefined : pinnedRevision,
+          scope && !status ? pinnedRevision : undefined,
+          [
+            {
+              revision: "b".repeat(40),
+              added: restoredHandles,
+            },
+            { revision: pinnedRevision, added: [] },
+          ],
+        );
+        await processRevision(current);
+      }
       const detail = await read();
       expect(detail.delivery.assignees).toEqual(
         restored === "ada" ? [ada] : remove ? [sam] : [ada, sam],
@@ -21794,7 +21928,7 @@ Merged in 2024. Tracker: completed.
             headers,
             method: "POST",
             url: `${base}/stories/delivery`,
-            payload: { path, action: "undo", baseRevision: pinnedRevision },
+            payload: { path, action: "undo", baseRevision: original },
           })
         ).statusCode,
       ).toBe(409);
@@ -23778,7 +23912,10 @@ Merged in 2024. Tracker: completed.
             undefined,
             timing.endsWith("team")
               ? [{ revision: acceptedRevision, added: ["@ada@team.example"] }]
-              : undefined,
+              : [
+                  { revision: "8".repeat(40), added: [] },
+                  { revision: acceptedRevision, added: [] },
+                ],
           );
           await processRevision(current);
           await notify(true);

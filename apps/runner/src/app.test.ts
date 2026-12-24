@@ -410,10 +410,15 @@ describe("repository runner", () => {
     await mkdir(join(directory, "context/product/stories"), {
       recursive: true,
     });
-    const commit = async (owner: string, team: string, criterion = "Paid") => {
+    const commit = async (
+      owner: string,
+      team: string,
+      criterion = "Paid",
+      status = "done",
+    ) => {
       await writeFile(
         join(directory, path),
-        `---\nid: receipt\ntype: story\nowners: [${owner}]\ndelivery: {status: done, assignees: ["@${team}@team.example"]}\n---\n${criterion}\n`,
+        `---\nid: receipt\ntype: story\nowners: [${owner}]\ndelivery: {status: ${status}, assignees: ["@${team}@team.example"]}\n---\n${criterion}\n`,
       );
       await exec("git", ["add", "."], { cwd: directory });
       await exec("git", ["commit", "-m", "Update Story"], { cwd: directory });
@@ -424,9 +429,11 @@ describe("repository runner", () => {
     const original = await commit("Product", "Sam");
     const admin = await commit("Design", "Sam");
     const later = await commit("Operations", "Sam");
-    await commit("Operations", "Ada");
+    const removed = await commit("Operations", "Ada");
     const restored = await commit("Operations", "Sam");
+    const quoted = await commit("Operations", "Sam", "Paid", '"done"');
     const edited = await commit("Design", "Sam", "Cancelled");
+    const formatted = await commit("Design", "Sam", "Cancelled", '"done"');
     const final = await commit("Product", "Sam", "Cancelled");
     const restoredCriteria = await commit("Product", "Sam");
     await commit("Design", "Sam", "x".repeat(513 * 1024));
@@ -443,7 +450,9 @@ describe("repository runner", () => {
       [admin, original],
       [later, original],
       [restored, restored],
+      [quoted, restored],
       [edited, edited],
+      [formatted, edited],
       [final, edited],
       [restoredCriteria, restoredCriteria],
       [afterLargeFile, afterLargeFile],
@@ -463,7 +472,18 @@ describe("repository runner", () => {
         .files.find((item: { path: string }) => item.path === path);
       expect(file.storyRevision).toBe(revision);
       expect(file.storyDecisionRevision ?? file.storyRevision).toBe(decision);
-      if (revision === edited || revision === restoredCriteria)
+      if (revision === quoted) {
+        expect(file.storyStatusRevision).toBe(original);
+        expect(file.storyAssignmentHistory.slice(0, 2)).toEqual([
+          { revision: restored, added: [] },
+          { revision: removed, added: ["@Sam@team.example"] },
+        ]);
+      }
+      if (
+        revision === edited ||
+        revision === formatted ||
+        revision === restoredCriteria
+      )
         expect(file.storyReviewStatusRevision).toBe(original);
     }
   });

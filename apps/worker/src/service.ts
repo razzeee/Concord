@@ -6827,7 +6827,12 @@ async function recordExternalDelivery(
       story.properties.delivery !== undefined;
     const restoredStatus =
       restored &&
-      story.statusRevision !== (skipped?.revision ?? old?.statusRevision);
+      boundary > 0 &&
+      story.statusRevision !== (skipped?.revision ?? old?.statusRevision) &&
+      (story.statusRevision === story.fileRevision ||
+        history
+          ?.slice(0, boundary)
+          .some((entry) => entry.revision === story.statusRevision));
     const scopeChanged =
       changed &&
       ((before.status === "done" && after.status === "done") ||

@@ -159,16 +159,17 @@ export function storyHistoryChange(previous: string, current: string) {
   )
     return;
   const scopeChanged = storyScopeChanged(before, after);
+  const team = (value: unknown) =>
+    value === undefined
+      ? { status: undefined, assignees: [] }
+      : storyDeliverySchema.safeParse(value).data;
+  const oldTeam = team(before.properties.delivery);
+  const newTeam = team(after.properties.delivery);
+  if (!oldTeam || !newTeam) return;
   if (
     !isDeepStrictEqual(before.properties.delivery, after.properties.delivery)
   ) {
-    const team = (value: unknown) =>
-      value === undefined
-        ? { status: undefined, assignees: [] }
-        : storyDeliverySchema.safeParse(value).data;
-    const oldTeam = team(before.properties.delivery);
-    const newTeam = team(after.properties.delivery);
-    if (oldTeam && newTeam && !isDeepStrictEqual(oldTeam, newTeam)) {
+    if (!isDeepStrictEqual(oldTeam, newTeam)) {
       const previousHandles = new Set(
         oldTeam.assignees.map((handle) => handle.toLowerCase()),
       );
@@ -187,12 +188,7 @@ export function storyHistoryChange(previous: string, current: string) {
     return;
   }
   if (scopeChanged) return { kind: "scope", added: [] };
-  if (
-    !isDeepStrictEqual(before.properties.owners, after.properties.owners) ||
-    before.properties.status !== after.properties.status
-  )
-    return { kind: "administrative", added: [] };
-  return;
+  return { kind: "administrative", added: [] };
 }
 
 export function hasAssignee(team: readonly string[], handle: string) {
