@@ -17084,6 +17084,7 @@ Merged in 2024. Tracker: completed.
     "legacy converted",
     "legacy closed",
     "pending review",
+    "assignment before index",
     "partial",
     "late acceptance",
     "reopened acceptance",
@@ -17116,6 +17117,9 @@ Merged in 2024. Tracker: completed.
         created,
         mock,
         index,
+        stage,
+        processRevision,
+        firstParents,
         repo,
         adminId,
         path,
@@ -17400,9 +17404,13 @@ Merged in 2024. Tracker: completed.
         }
         return;
       }
+      const assigned = scenario === "assignment before index";
+      if (assigned) await acceptReview(acceptedRevision);
       pr.merged = true;
       pr.merge_commit_sha = "b".repeat(40);
-      pr.merged_at = new Date(Date.parse(created) + 2000).toISOString();
+      pr.merged_at = assigned
+        ? new Date().toISOString()
+        : new Date(Date.parse(created) + 2000).toISOString();
       const id = crypto.randomUUID();
       if (legacy) {
         pr.merged_at = new Date().toISOString();
@@ -17622,12 +17630,34 @@ Merged in 2024. Tracker: completed.
             .where(eq(gitForgeWebhookDeliveries.deliveryId, id));
         if (scenario === "partial") await send("closed", 2);
         expect(submissions).toBe(1);
-        if (!delayed) {
+        if (!delayed && !assigned) {
           accepted = true;
           expect((await read()).deliveryReview.state).toBe("merged");
           await notifyReview(forge.id, reviewPayload, true);
         }
-        await index(acceptedRevision, `delivery: {status: ${first}}`);
+        if (assigned) {
+          const current = "7".repeat(40);
+          firstParents[current] = [acceptedRevision, head];
+          await stage(
+            current,
+            'delivery: {status: in-review, assignees: ["@ada@team.example"]}',
+            false,
+            "Paid",
+            "approved",
+            "Product",
+            undefined,
+            current,
+            undefined,
+            undefined,
+            acceptedRevision,
+            undefined,
+            [{ revision: acceptedRevision, added: ["@ada@team.example"] }],
+          );
+          await processRevision(current);
+          expect((await read()).delivery.assignees).toEqual([
+            "@ada@team.example",
+          ]);
+        } else await index(acceptedRevision, `delivery: {status: ${first}}`);
         expect((await read()).delivery.status).toBe(first);
         if (delayed) {
           await send("closed", 2, pr, id, 503);
@@ -17643,6 +17673,7 @@ Merged in 2024. Tracker: completed.
         expect((await read()).deliveryReview).toMatchObject({
           state: "pending",
           status: "done",
+          ...(assigned && { assignees: ["@ada@team.example"] }),
         });
         expect(submissions).toBe(2);
         if (reopened) {
@@ -24239,6 +24270,10 @@ Merged in 2024. Tracker: completed.
     ["forge_review", "start", "skipped restored team"],
     ["forge_review", "start", "skipped restored scope"],
     ["forge_review", "start", "skipped administrative"],
+    ["forge_review", "start", "skipped assignment"],
+    ["forge_review", "start", "skipped assignment scope"],
+    ["forge_review", "start", "skipped assignment unrelated"],
+    ["forge_review", "start", "skipped assignment reset"],
     ["forge_review", "start", "skipped 256"],
     ["forge_review", "start", "skipped 257"],
     ["forge_review", "start", "skipped 257 late"],
@@ -24485,6 +24520,7 @@ Merged in 2024. Tracker: completed.
         firstParents[acceptedRevision] = [mergeSha, pinnedRevision];
       if (
         skippedMerge &&
+        !timing.startsWith("skipped assignment") &&
         !timing.startsWith("skipped restored") &&
         timing !== "skipped criteria edit"
       )
@@ -24977,6 +25013,58 @@ Merged in 2024. Tracker: completed.
         if (premerge) await processRevision(beforeMerge);
         if (timing !== "late" && timing !== "modified late" && !delayed)
           await notify(true);
+        if (timing.startsWith("skipped assignment")) {
+          if (timing.endsWith("unrelated"))
+            firstParents[acceptedRevision] = [pinnedRevision];
+          await stage(
+            acceptedRevision,
+            'delivery: {status: in-progress, assignees: ["@ada@team.example","@sam@team.example"]}',
+            false,
+            timing.endsWith("scope") ? "Refunded" : "Paid",
+            "approved",
+            "Product",
+            undefined,
+            acceptedRevision,
+            undefined,
+            undefined,
+            timing.endsWith("reset") ? "8".repeat(40) : mergeSha,
+            timing.endsWith("scope") ? mergeSha : undefined,
+            [{ revision: mergeSha, added: ["@sam@team.example"] }],
+          );
+          await processRevision(acceptedRevision);
+          const rows = await positions(headers);
+          const card = rows.find((row) => row.id === "internal-0")!;
+          const detail = await read();
+          expect(detail.reviewedUndoUntil).toBeUndefined();
+          expect(detail.reviewedPlacement).toBeUndefined();
+          expect(card.priority).not.toHaveProperty("reviewedPlacement");
+          const undo = await app.inject({
+            headers,
+            method: "POST",
+            url: `${base}/stories/delivery`,
+            payload: {
+              path,
+              action: "undo",
+              baseRevision: acceptedRevision,
+              placement: { version: response.json().placementVersion },
+            },
+          });
+          expect(undo.statusCode, undo.body).toBe(409);
+          if (timing === "skipped assignment") {
+            expect(rows.map((row) => row.id)).toEqual([
+              "alpha",
+              "internal-0",
+              "beta",
+            ]);
+            expect(card.priority.version).toBe(
+              response.json().placementVersion,
+            );
+          } else
+            expect(card.priority.version).not.toBe(
+              response.json().placementVersion,
+            );
+          return;
+        }
         if (timing.startsWith("indexed restored")) {
           const content =
             'delivery: {status: in-progress, assignees: ["@ada@team.example"]}';

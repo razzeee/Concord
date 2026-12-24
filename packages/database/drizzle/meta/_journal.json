@@ -820,6 +820,13 @@
       "when": 1797349333269,
       "tag": "0116_story_assignment_placement",
       "breakpoints": true
+    },
+    {
+      "idx": 117,
+      "version": "7",
+      "when": 1797349333270,
+      "tag": "0117_reviewed_story_status",
+      "breakpoints": true
     }
   ]
 }

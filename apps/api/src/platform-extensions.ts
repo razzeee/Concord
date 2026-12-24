@@ -362,6 +362,7 @@ import {
   storyScopeProperties,
   storyFingerprint,
   reviewedStoryRevision,
+  reviewedStoryStatusRevision,
   reconcileDeliveryReview,
   deliveryReviewOrder,
   effectiveDeliveryReview,
@@ -9073,7 +9074,7 @@ export function registerPlatformExtensionRoutes(
                 and reviewed.metadata#>'{delivery,event,to}'=audit_events.metadata->'to'
                 and ${sameReviewedHandles(sql`reviewed.metadata#>'{delivery,event,added}'`, sql`audit_events.metadata->'added'`)}
                 and ${sameReviewedHandles(sql`reviewed.metadata#>'{delivery,event,removed}'`, sql`audit_events.metadata->'removed'`)}
-                and ${reviewedStoryRevision(run.connectionId, sql`reviewed.metadata`)}=audit_events.metadata->>'revision'
+                and ${reviewedStoryStatusRevision(run.connectionId, sql`reviewed.metadata`)}=audit_events.metadata->>'revision'
             ))`,
           sql`(${auditEvents.metadata} ? 'scopeChanged' or ${auditEvents.metadata}->>'from' <> ${auditEvents.metadata}->>'to')`,
         ),

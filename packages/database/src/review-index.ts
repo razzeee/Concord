@@ -170,6 +170,15 @@ export function reviewedStoryRevision(
   >`reviewed_story_revision(${connectionId}, ${metadata})`;
 }
 
+export function reviewedStoryStatusRevision(
+  connectionId: string | SQL,
+  metadata: SQL,
+) {
+  return sql<
+    string | null
+  >`reviewed_story_status_revision(${connectionId}, ${metadata})`;
+}
+
 export function acceptedStoryMerge() {
   return sql<boolean>`case when audit_events.action='pull_request.merged_in_tandem'
     and audit_events.metadata->>'storyOutcome'='requires_review' then exists (
@@ -186,7 +195,7 @@ export function acceptedStoryMerge() {
         and indexed.metadata->>'to'='done'
         and ${sameReviewedHandles(sql`indexed.metadata->'added'`, sql`proposal.metadata#>'{delivery,event,added}'`)}
         and ${sameReviewedHandles(sql`indexed.metadata->'removed'`, sql`proposal.metadata#>'{delivery,event,removed}'`)}
-        and indexed.metadata->>'revision'=${reviewedStoryRevision(sql`proposal.target_id::uuid`, sql`reviewed.metadata`)}
+        and indexed.metadata->>'revision'=${reviewedStoryStatusRevision(sql`proposal.target_id::uuid`, sql`reviewed.metadata`)}
       where proposal.workspace_id=audit_events.workspace_id and proposal.request_id=audit_events.request_id
         and proposal.action='story.review_requested' and proposal.metadata#>>'{delivery,event,to}'='done'
         and proposal.metadata#>>'{delivery,review,action}'='merged'
