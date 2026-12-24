@@ -11,6 +11,33 @@ type WriteAudit = (
   event: typeof auditEvents.$inferInsert,
 ) => PromiseLike<unknown>;
 
+export function deliveryReviewOrder(metadata: SQLWrapper, id: SQLWrapper) {
+  return sql`(${metadata}->>'mergeRevision' is not null) desc,
+    coalesce(${metadata}->>'merged'='true',false) desc,
+    nullif(${metadata}->>'sourceTimestamp','')::timestamptz desc nulls last,
+    (${metadata}->>'decision'='closed') asc, ${id} desc`;
+}
+
+export function effectiveDeliveryReview(
+  prior: Record<string, unknown> | undefined,
+  next: Record<string, unknown>,
+) {
+  if (!prior) return next;
+  if (prior.mergeRevision) return prior;
+  if (next.mergeRevision) return next;
+  if (prior.merged) return prior;
+  if (next.merged) return next;
+  const at = Date.parse(String(next.sourceTimestamp));
+  const previous = Date.parse(String(prior.sourceTimestamp));
+  if (
+    !Number.isFinite(at) ||
+    at < previous ||
+    (at === previous && next.decision === "closed")
+  )
+    return prior;
+  return next;
+}
+
 export async function reconcileDeliveryReview(
   tx: Transaction,
   recordAudit: WriteAudit,
@@ -49,8 +76,7 @@ export async function reconcileDeliveryReview(
     select metadata from audit_events where workspace_id=${workspaceId} and target_id=${connectionId}
       and action='story.delivery_reviewed' and metadata->>'operationId'=${operationId}
       and metadata->>'sourceGeneration'=${String(sourceGeneration)}
-    order by (metadata->>'mergeRevision' is not null) desc, (metadata->>'merged'='true') desc nulls last,
-      metadata->>'sourceTimestamp' desc,id desc limit 1`)
+    order by ${deliveryReviewOrder(sql`metadata`, sql`id`)} limit 1`)
   ).rows;
   const prior = last?.metadata;
   let mergeRevision = merged ? input.mergeRevision : null;
@@ -61,13 +87,18 @@ export async function reconcileDeliveryReview(
     if (included.rowCount) mergeRevision = fastForwardCandidate;
   }
   const alreadyMerged = !!prior?.mergeRevision || prior?.merged === true;
-  const duplicate = alreadyMerged
-    ? !!prior?.mergeRevision || !mergeRevision
-    : !merged &&
-      (prior?.decision === decision ||
-        (typeof prior?.sourceTimestamp === "string" &&
-          Date.parse(prior.sourceTimestamp) > Date.parse(sourceTimestamp)));
-  if (!duplicate)
+  const effective = effectiveDeliveryReview(prior, {
+    decision,
+    sourceTimestamp,
+    merged,
+    mergeRevision,
+  });
+  if (
+    effective !== prior &&
+    (merged ||
+      prior?.decision !== decision ||
+      prior.sourceTimestamp !== sourceTimestamp)
+  )
     await recordAudit(tx, {
       workspaceId,
       actorId: input.actorId,
@@ -90,7 +121,7 @@ export async function reconcileDeliveryReview(
           : { delivery: input.delivery }),
       },
     });
-  if (!mergeRevision || modified) return;
+  if (!mergeRevision || modified) return effective;
   if (proposal.placement)
     await tx.execute(sql`select reconcile_story_placements(connection_id, workspace_id, revision)
     from context_index_runs where connection_id=${connectionId} and current for update`);
@@ -104,6 +135,7 @@ export async function reconcileDeliveryReview(
       requestId,
       [proposal.storyId],
     );
+  return effective;
 }
 
 export function sameReviewedHandles(left: SQL, right: SQL) {

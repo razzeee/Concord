@@ -362,6 +362,8 @@ import {
   storyFingerprint,
   reviewedStoryRevision,
   reconcileDeliveryReview,
+  deliveryReviewOrder,
+  effectiveDeliveryReview,
   indexedReviewRevision,
   sameReviewedHandles,
   acceptedStoryMerge,
@@ -1765,8 +1767,6 @@ export function registerPlatformExtensionRoutes(
     proposal.url = pull.url;
     const uncertain =
       !pullRequest && row.action === "story.delivery_review_failed";
-    const terminal = pull.merged || pull.state === "closed";
-    const gitlab = pull.merged && repo.forge.provider === "gitlab";
     const [recorded] = await reader
       .select({ metadata: auditEvents.metadata })
       .from(auditEvents)
@@ -1779,19 +1779,29 @@ export function registerPlatformExtensionRoutes(
           sql`${auditEvents.metadata}->>'sourceGeneration'=${String(sourceGeneration)}`,
         ),
       )
-      .orderBy(
-        desc(sql`${auditEvents.metadata}->>'mergeRevision' is not null`),
-        desc(auditEvents.id),
-      )
+      .orderBy(deliveryReviewOrder(auditEvents.metadata, auditEvents.id))
       .limit(1);
+    const live = {
+      decision: pull.merged || pull.state === "closed" ? "closed" : "reopened",
+      sourceTimestamp: pull.updatedAt,
+      merged: pull.merged,
+      mergeRevision: pull.merged ? pull.mergeRevision : null,
+    };
+    let effective = effectiveDeliveryReview(recorded?.metadata, live);
+    const merged = !!effective.mergeRevision || effective.merged === true;
+    const closed = effective.decision === "closed";
     const confirmed =
       typeof recorded?.metadata.mergeRevision === "string"
         ? recorded.metadata.mergeRevision
         : null;
-    const candidate = pull.fastForwardCandidate;
-    const sha = pull.mergeRevision ?? confirmed ?? candidate;
+    const candidate =
+      pull.fastForwardCandidate ??
+      (typeof recorded?.metadata.fastForwardCandidate === "string"
+        ? recorded.metadata.fastForwardCandidate
+        : undefined);
+    const sha = confirmed ?? live.mergeRevision ?? candidate;
     let [indexed] =
-      pull.merged && sha
+      merged && sha
         ? await reader
             .select({
               revision: indexedReviewRevision(
@@ -1802,16 +1812,11 @@ export function registerPlatformExtensionRoutes(
             .from(repositoryConnections)
             .where(eq(repositoryConnections.id, connectionId))
         : [];
-    const reopened =
-      !terminal &&
-      recorded?.metadata.decision === "closed" &&
-      !recorded.metadata.merged &&
-      !confirmed;
     let proven:
       { id: string; revision: string; url: string; sha: string } | undefined;
     if (
       recovery &&
-      pull.merged &&
+      merged &&
       sha &&
       !indexed?.revision &&
       options.repositorySnapshotReader
@@ -1851,11 +1856,11 @@ export function registerPlatformExtensionRoutes(
           proven = { id: run.id, revision: run.revision, url: source.url, sha };
       }
     }
-    const newDecision = pull.merged
-      ? !confirmed &&
-        (!recorded?.metadata.merged || pull.mergeRevision || indexed?.revision)
-      : terminal && recorded?.metadata.decision !== "closed";
-    if (recovery && (uncertain || reopened || proven || newDecision)) {
+    const newDecision = merged
+      ? !confirmed && (effective === live || (candidate && indexed?.revision))
+      : effective === live &&
+        closed !== (recorded?.metadata.decision === "closed");
+    if (recovery && (uncertain || proven || newDecision)) {
       const save = async (tx: ReviewTransaction) => {
         await tx.execute(
           sql`select pg_advisory_xact_lock(hashtext(lower(${workspaceId})))`,
@@ -1904,7 +1909,7 @@ export function registerPlatformExtensionRoutes(
               pullRequestUrl: pull.url,
             },
           });
-        if (!terminal && !reopened) return;
+        if (!proven && !newDecision) return;
         if (proven && locked.url === proven.url) {
           const current =
             await tx.execute(sql`select 1 from context_index_runs i join context_promotions p on p.run_id=i.id
@@ -1917,7 +1922,7 @@ export function registerPlatformExtensionRoutes(
             indexed = { revision: proven.revision };
           }
         }
-        await reconcileDeliveryReview(tx, recordAudit, {
+        return reconcileDeliveryReview(tx, recordAudit, {
           workspaceId,
           connectionId,
           actorId: recovery.userId,
@@ -1925,32 +1930,39 @@ export function registerPlatformExtensionRoutes(
           operationId,
           sourceGeneration,
           requestedAt: row.createdAt.toISOString(),
-          decision: reopened ? "reopened" : "closed",
-          sourceTimestamp: pull.updatedAt,
-          merged: pull.merged,
-          mergeRevision: pull.mergeRevision ?? confirmed,
+          decision: merged || closed ? "closed" : "reopened",
+          sourceTimestamp: String(effective.sourceTimestamp),
+          merged,
+          mergeRevision: confirmed ?? live.mergeRevision,
           fastForwardCandidate: candidate,
-          modified: pull.headSha !== revision,
+          modified:
+            effective === live
+              ? pull.headSha !== revision
+              : effective.superseded === true,
           delivery: row.metadata.delivery,
         });
       };
-      await db.transaction(save);
+      effective = (await db.transaction(save)) ?? effective;
     }
-    if (pull.merged) {
+    if (effective.merged || effective.mergeRevision) {
       if (indexed?.revision) return;
       if (
-        gitlab &&
-        !pull.mergeRevision &&
+        candidate &&
+        !confirmed &&
+        !live.mergeRevision &&
         repo.currentRevision !== delivery.scopeRevision
       )
         return { ...unavailable, url: pull.url };
       return { ...proposal, state: "merged" as const };
     }
-    if (pull.state === "closed")
+    if (effective.decision === "closed")
       return { ...proposal, state: "closed" as const };
     if (pull.headSha !== revision || (status && status !== delivery.event.from))
       return { ...proposal, state: "conflict" as const };
-    if (recorded?.metadata.decision === "rejected")
+    if (
+      effective.decision === "rejected" ||
+      recorded?.metadata.decision === "rejected"
+    )
       return { ...proposal, state: "changes-requested" as const };
     return {
       ...proposal,
@@ -8948,16 +8960,21 @@ export function registerPlatformExtensionRoutes(
         metadata: auditEvents.metadata,
         pending: sql<unknown>`case when audit_events.metadata->>'cause'='git'
           and audit_events.metadata->>'revision'=${run.revision} then (
-            select proposal.metadata->'delivery' from audit_events proposal
+            select case when result.metadata->>'mergeRevision' is null and
+              (result.metadata->>'decision' is distinct from 'closed' or result.metadata->>'merged'='true')
+              then proposal.metadata->'delivery' end from audit_events proposal
+            left join lateral (
+              select metadata from audit_events receipt where receipt.workspace_id=proposal.workspace_id
+                and receipt.target_id=proposal.target_id and receipt.action='story.delivery_reviewed'
+                and receipt.metadata->>'operationId'=proposal.metadata->>'operationId'
+                and receipt.metadata->>'sourceGeneration'=proposal.metadata->>'sourceGeneration'
+              order by ${deliveryReviewOrder(sql`receipt.metadata`, sql`receipt.id`)} limit 1
+            ) result on true
             where proposal.workspace_id=${workspaceId} and proposal.target_id=${run.connectionId}
               and proposal.action='story.review_requested'
               and proposal.metadata#>>'{delivery,storyId}'=${story.stableId}
               and proposal.metadata->>'sourceGeneration'=${String(row.repo.sourceGeneration)}
               and proposal.id<audit_events.id
-              and not exists (select from audit_events result where result.workspace_id=${workspaceId}
-                and result.target_id=${run.connectionId} and result.action='story.delivery_reviewed'
-                and result.metadata->>'operationId'=proposal.metadata->>'operationId'
-                and (result.metadata->>'mergeRevision' is not null or result.metadata->>'decision'='closed'))
             order by proposal.id desc limit 1
           ) end`,
       })
@@ -9571,10 +9588,7 @@ export function registerPlatformExtensionRoutes(
     const activeMembers = new Set(members);
     const ended = new Map<string, Set<string>>();
     const pending = new Map<string, string>();
-    const decisions = new Map<
-      string,
-      { at: number; closed: boolean; merged: boolean }
-    >();
+    const decisions = new Map<string, Record<string, unknown>>();
     for (const { action, metadata } of events) {
       if (
         action !== "story.delivery_reviewed" ||
@@ -9582,16 +9596,11 @@ export function registerPlatformExtensionRoutes(
         typeof metadata.sourceTimestamp !== "string"
       )
         continue;
-      const at = Date.parse(metadata.sourceTimestamp);
       const prior = decisions.get(metadata.operationId);
-      if (prior && (prior.merged || prior.at > at)) continue;
-      decisions.set(metadata.operationId, {
-        at,
-        closed: metadata.decision === "closed",
-        merged:
-          metadata.merged === true ||
-          typeof metadata.mergeRevision === "string",
-      });
+      decisions.set(
+        metadata.operationId,
+        effectiveDeliveryReview(prior, metadata),
+      );
     }
     const uncertain = new Map<string, Map<string, Record<string, unknown>>>();
     const unavailableLinks = new Map<string, string>();
@@ -9731,7 +9740,10 @@ export function registerPlatformExtensionRoutes(
             : undefined;
         const removed = ended.get(id);
         const decision = decisions.get(pending.get(id) ?? "");
-        const closed = decision?.closed && !decision.merged;
+        const closed =
+          decision?.decision === "closed" &&
+          !decision.merged &&
+          !decision.mergeRevision;
         const assignees =
           explicit?.assignees.map((handle) => handle.toLowerCase()) ?? [];
         const delivery = {
