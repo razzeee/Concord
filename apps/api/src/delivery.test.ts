@@ -32,6 +32,28 @@ test.each([
   },
 );
 
+test.each([
+  [false, true, "verify"],
+  [true, false, "ignore"],
+  [true, true, "apply"],
+] as const)(
+  "first readiness with verified=%s and signedReadiness=%s",
+  (verified, signedReadiness, expected) => {
+    expect(
+      reviewTransition({
+        action: "synchronized",
+        status: "in-progress",
+        previous: null,
+        at: 10,
+        manual: 5,
+        reviewChanged: true,
+        verified,
+        signedReadiness,
+      }),
+    ).toBe(expected);
+  },
+);
+
 test.each([true, false])(
   "a repeated close needs evidence of a new transition: %s",
   (reviewChanged) => {

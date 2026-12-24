@@ -14266,7 +14266,7 @@ Merged in 2024. Tracker: completed.
   async function linkedReviewFixture(
     provider: "github" | "forgejo" | "gitlab",
     draftOnly = false,
-    startWork = false,
+    startWork: boolean | "missed opening" = false,
     external = false,
     designStory?: string,
   ) {
@@ -14501,7 +14501,7 @@ Merged in 2024. Tracker: completed.
         cause: status === "done" ? "done" : "linked-review",
       });
     }
-    if (!external) await send("opened", 0);
+    if (!external && startWork !== "missed opening") await send("opened", 0);
     if (!startWork && !external) await accepted("in-progress");
     pr.draft = false;
     const ready =
@@ -16373,7 +16373,8 @@ Merged in 2024. Tracker: completed.
           },
         ]),
       );
-      await send(ready, 3, pr, undefined, 503);
+      const id = crypto.randomUUID();
+      await send(ready, 3, pr, id, 503);
       expect((await read()).delivery.uncertain).toBe(true);
       if (lag === "head") {
         const retry = await app.inject({
@@ -16385,7 +16386,17 @@ Merged in 2024. Tracker: completed.
         expect(retry.statusCode, retry.body).toBe(204);
         expect(writes()).toBe(2);
       }
-      await vi.waitFor(() => expect(writes()).toBe(2), { timeout: 15000 });
+      await vi.waitFor(
+        async () => {
+          const [delivery] = await database.db
+            .select()
+            .from(gitForgeWebhookDeliveries)
+            .where(eq(gitForgeWebhookDeliveries.deliveryId, id));
+          expect(delivery?.linkedReviewPending).toBe(false);
+        },
+        { timeout: 15000, interval: 250 },
+      );
+      expect(writes()).toBe(2);
       await index(head, "", true);
       expect((await read()).delivery.uncertain).toBeUndefined();
       expect((await read()).delivery.status).toBe("in-review");
@@ -18114,6 +18125,86 @@ Merged in 2024. Tracker: completed.
     expect(writes()).toBe(2);
   }, 60000);
 
+  test.each([
+    ["github", "ready"],
+    ["forgejo", "draft"],
+    ["gitlab", "ready"],
+    ["gitlab", "draft"],
+    ["gitlab", "description"],
+    ["github", "stale"],
+    ["github", "superseded"],
+    ["github", "mismatched"],
+  ] as const)(
+    "first signed %s %s after a missed opening",
+    async (provider, change) => {
+      const {
+        index,
+        read,
+        send,
+        writes,
+        pr,
+        base,
+        path,
+        headers,
+        ready,
+        created,
+      } = await linkedReviewFixture(provider, true, "missed opening");
+      const draft = change === "draft";
+      const reset = async () => {
+        const response = await app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/delivery`,
+          payload: { path, baseRevision: head, action: "not-started" },
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        await index(head, "", true);
+      };
+      if (draft || change === "stale" || change === "mismatched") await reset();
+      const initial = writes();
+      const retry = async () => {
+        const result = await app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/retry-review`,
+          payload: { path },
+        });
+        expect(result.statusCode, result.body).toBe(204);
+      };
+      pr.draft = draft;
+      const action = change === "description" ? "description" : ready;
+      const at =
+        change === "stale"
+          ? 0
+          : change === "superseded"
+            ? (Date.now() - Date.parse(created)) / 1000
+            : 130;
+      await send(action, at);
+      if (change !== "description" && change !== "stale")
+        expect((await read()).delivery.canRetry).toBe(true);
+      if (provider === "gitlab") await send("description", 131);
+      pr.updated_at = new Date(Date.parse(created) + 132000).toISOString();
+      expect(writes()).toBe(initial);
+      if (change === "superseded") await reset();
+      if (change === "mismatched") pr.draft = true;
+      const before = (await read()).delivery.status;
+      const expectedWrites = writes();
+      await retry();
+      await retry();
+      const applies = change === "ready" || draft;
+      expect(writes()).toBe(expectedWrites + Number(applies));
+      if (applies) await index(head, "", true);
+      await send(action, at, { ...pr, draft });
+      await retry();
+      expect((await read()).delivery).toEqual({
+        status: applies ? (draft ? "in-progress" : "in-review") : before,
+        assignees: [],
+      });
+      expect(writes()).toBe(expectedWrites + Number(applies));
+    },
+    60000,
+  );
+
   test.each(
     (["github", "forgejo", "gitlab"] as const).flatMap((provider) =>
       ["ready", "draft", "closed", "reopened"].map((change) => ({
@@ -18263,10 +18354,14 @@ Merged in 2024. Tracker: completed.
       "draft",
       "reopened",
       "reopened after progress",
-    ].flatMap((change) => [0, 5].map((lag) => ({ change, lag }))),
+    ].flatMap((change) =>
+      [0, 5].flatMap((lag) =>
+        [2, 120].map((first) => ({ change, lag, first })),
+      ),
+    ),
   )(
-    "Retry keeps a later signed $change eligible when the live edit is $lag seconds ahead",
-    async ({ change, lag }) => {
+    "Retry keeps a later signed $change eligible when the live edit is $lag seconds ahead and the first action is at $first",
+    async ({ change, lag, first }) => {
       const {
         index,
         read,
@@ -18279,7 +18374,10 @@ Merged in 2024. Tracker: completed.
         mock,
         created,
         ready,
-      } = await linkedReviewFixture("gitlab", change === "ready");
+      } = await linkedReviewFixture(
+        "gitlab",
+        first === 120 ? change === "draft" : change === "ready",
+      );
       const closing = change.startsWith("closed");
       if (change === "closed again") {
         await send("closed", 1.5);
@@ -18316,13 +18414,15 @@ Merged in 2024. Tracker: completed.
         });
         expect(response.statusCode, response.body).toBe(204);
       };
+      if (first === 120) pr.draft = change === "ready";
       await send(
         change === "closed again"
           ? "reopened"
-          : change === "closed"
+          : change === "closed" ||
+              (first === 120 && !change.startsWith("reopened"))
             ? ready
             : "closed",
-        2,
+        first,
       );
       expect((await read()).delivery.canRetry).toBe(true);
       if (lag && change === "ready") {

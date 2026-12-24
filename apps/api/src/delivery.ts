@@ -17,6 +17,7 @@ export function reviewTransition({
   at,
   manual,
   reviewChanged,
+  signedReadiness = false,
   verified = false,
 }: {
   action: GitForgePullRequestEvent["action"];
@@ -25,6 +26,7 @@ export function reviewTransition({
   at: number;
   manual: number | null;
   reviewChanged: boolean;
+  signedReadiness?: boolean;
   verified?: boolean;
 }) {
   if (manual !== null && at < manual) return "ignore";
@@ -34,7 +36,10 @@ export function reviewTransition({
   if (status === "done") return "ignore";
   if (action === "closed") return reviewChanged ? "apply" : "ignore";
   if (previous === "closed") return verified ? "apply" : "verify";
-  if (!previous && manual !== null) return verified ? "ignore" : "verify";
+  if (!previous && manual !== null) {
+    if (!verified) return "verify";
+    return signedReadiness ? "apply" : "ignore";
+  }
   return reviewChanged ? "apply" : "ignore";
 }
 

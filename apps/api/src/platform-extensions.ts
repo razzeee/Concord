@@ -9243,7 +9243,7 @@ export function registerPlatformExtensionRoutes(
     }
     let sourceTimestamp =
       "snapshot" in event ? event.snapshot.updatedAt : event.sourceTimestamp;
-    let action: GitForgePullRequestEvent["action"] =
+    const action: GitForgePullRequestEvent["action"] =
       "snapshot" in event
         ? current.state === "closed"
           ? "closed"
@@ -9271,9 +9271,6 @@ export function registerPlatformExtensionRoutes(
       )
         return "write_failed";
       sourceTimestamp = live.updatedAt;
-      if (current.state === "closed") action = "closed";
-      else if (action !== "opened" && action !== "reopened")
-        action = "synchronized";
     }
     const [prior] = await db
       .select()
@@ -9316,42 +9313,45 @@ export function registerPlatformExtensionRoutes(
         ? event.readinessChange
         : undefined;
     if (
-      manual !== null &&
-      last &&
+      (manual !== null || !last) &&
       action === "synchronized" &&
       !readinessChange &&
       !recheck
     )
       return "unchanged";
-    const staleRetry = last && "settledState" in last;
-    const previousState = staleRetry ? last.settledState : last?.state;
+    const hasSettledState = last && "settledState" in last;
+    const previousState = hasSettledState ? last.settledState : last?.state;
     const lastSignedAt = last?.signedTimestamp
       ? Date.parse(String(last.signedTimestamp))
       : lastAt;
-    const signedAfterReset =
-      manual !== null &&
-      lastSignedAt < manual &&
-      signedAt > manual &&
+    const signedReadiness =
+      readinessChange !== undefined && readinessChange === current.readiness;
+    const matchesAction =
+      !("pullRequest" in event) ||
+      (event.pullRequest.state === current.state &&
+        (!readinessChange || signedReadiness));
+    const newerAction =
       "pullRequest" in event &&
-      event.pullRequest.state === current.state &&
-      (event.action === "closed" || readinessChange === current.readiness);
+      matchesAction &&
+      (signedReadiness || action === "closed" || action === "reopened") &&
+      (manual === null || signedAt > manual) &&
+      (!last || signedAt > lastSignedAt);
     const reviewChanged =
-      signedAfterReset ||
+      newerAction ||
       previousState !== current.state ||
       (action !== "closed" &&
-        !staleRetry &&
+        !hasSettledState &&
         last?.readiness !== current.readiness);
     const laterAction =
       last?.rechecked &&
-      "pullRequest" in event &&
-      manual !== null &&
-      signedAt > manual &&
-      (!last.signedTimestamp || signedAt > lastSignedAt) &&
-      (reviewChanged || action === "reopened") &&
-      event.pullRequest.state === current.state &&
+      newerAction &&
       last.state === current.state &&
       listedAt >= lastAt;
     if (at < lastAt && !laterAction) return "unchanged";
+    if (recheck && !matchesAction) {
+      await observe(sourceTimestamp, false, !!retained, previousState ?? null);
+      return "unchanged";
+    }
     const tied = at === lastAt && !laterAction;
     if (tied && !reviewChanged && !recheck) return "unchanged";
     if (
@@ -9378,6 +9378,7 @@ export function registerPlatformExtensionRoutes(
       previous: previousState ? String(previousState) : null,
       manual,
       reviewChanged,
+      signedReadiness,
       verified: recheck,
     });
     const mismatch =
@@ -9385,7 +9386,7 @@ export function registerPlatformExtensionRoutes(
       (!recheck &&
         "pullRequest" in event &&
         (current.headSha !== event.pullRequest.head.revision ||
-          current.state !== pullRequest.state)) ||
+          !matchesAction)) ||
       listedAt !== at;
     const uncertain =
       transition === "verify" || (!!tied && !recheck) || mismatch;
