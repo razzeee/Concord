@@ -6852,11 +6852,14 @@ async function recordExternalDelivery(
       : added.filter((ref) => reassigned.has(ref.toLowerCase()));
     const externalRemoved = !published
       ? removed
-      : (statusPublication || assignmentPublication) &&
-          changes &&
-          !priorPublication
+      : (statusPublication || assignmentPublication) && changes
         ? removed.filter(
-            (handle) => !hasAssignee(publishedChange.removed, handle),
+            (handle) =>
+              !hasAssignee(publishedChange.removed, handle) &&
+              (!priorPublication ||
+                changes.some((change) =>
+                  hasAssignee(change.removed ?? [], handle),
+                )),
           )
         : [];
     const changed = old && storyScopeChanged(old, story);
@@ -6937,22 +6940,29 @@ async function recordExternalDelivery(
             history?.some(
               (entry) => entry.revision === story.assignmentStatusRevision,
             )));
+      const decision = published ? story.storyRevision : story.fileRevision;
+      const decisionIndex =
+        changes?.findIndex(
+          (_, index) =>
+            (index ? changes[index - 1]!.revision : story.fileRevision) ===
+            decision,
+        ) ?? -1;
       const priorTeam =
         !publication &&
         (statusChanged || statusPublication || assignmentPublication) &&
         !separateTeam &&
-        story.fileRevision &&
-        (assignmentPublication ||
-          story.statusRevision === story.fileRevision) &&
+        decision &&
+        decisionIndex >= 0 &&
+        (assignmentPublication || story.statusRevision === decision) &&
         changes &&
-        changes.length > 1;
+        changes.length > decisionIndex + 1;
       const earlier = (field: "added" | "removed", handles: string[]) =>
         priorTeam
           ? handles.filter(
               (handle) =>
-                !hasAssignee(changes[0]![field] ?? [], handle) &&
+                !hasAssignee(changes[decisionIndex]![field] ?? [], handle) &&
                 changes
-                  .slice(1)
+                  .slice(decisionIndex + 1)
                   .some((change) => hasAssignee(change[field] ?? [], handle)),
             )
           : [];
@@ -6961,8 +6971,9 @@ async function recordExternalDelivery(
       const priorStatus =
         assignmentPublication &&
         statusChanged &&
+        decisionIndex >= 0 &&
         changes
-          ?.slice(0, -1)
+          ?.slice(decisionIndex, -1)
           .some((entry) => entry.revision === story.assignmentStatusRevision);
       const beforeDeliveryId =
         (statusPublication ||
@@ -6970,7 +6981,7 @@ async function recordExternalDelivery(
         !changed &&
         !restoredStatus &&
         latest &&
-        latest.revision === story.fileRevision &&
+        latest.revision === decision &&
         matchesStory(latest) &&
         (priorStatus || priorAdded.length || priorRemoved.length) &&
         priorAdded.length === externalAdded.length &&
@@ -6990,7 +7001,7 @@ async function recordExternalDelivery(
             actor: null,
             ...(beforeDeliveryId && {
               beforeDeliveryId,
-              revision: story.fileRevision,
+              revision: decision,
             }),
             from: statusPublication ? publishedChange.from : before.status,
             to: statusPublication

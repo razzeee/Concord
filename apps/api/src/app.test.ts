@@ -21682,6 +21682,9 @@ Merged in 2024. Tracker: completed.
     "placed",
     "README",
     "placed README",
+    "owner",
+    "owner missing evidence",
+    "prior assignment",
     "stale placement",
   ])(
     "Undo a status change after a Git team edit: %s",
@@ -21700,12 +21703,9 @@ Merged in 2024. Tracker: completed.
         );
       let revision = await indexHead();
       const empty = initial.replace(`["${sam}"]`, "[]");
-      await commit(empty);
-      if (start) revision = await indexHead();
-      if (mode === "incomplete")
-        await commit(initial.replace("not-started", "invalid"));
-      if (mode !== "removed") await commit(initial);
-      if (!placed) await stageHead(true);
+      const owner = mode.startsWith("owner");
+      const prior = mode === "prior assignment";
+      const removal = mode === "removed" || owner || prior;
       const card = async () =>
         (
           await app.inject({
@@ -21730,11 +21730,22 @@ Merged in 2024. Tracker: completed.
             path,
             baseRevision,
             action,
+            ...(action === "assign" && { assignees: [sam, ada] }),
             ...((placed || mode === "stale placement") && {
               placement: { version },
             }),
           },
         });
+      if (prior) {
+        const assigned = await change("assign", revision, "");
+        expect(assigned.statusCode, assigned.body).toBe(200);
+      }
+      await commit(prior ? initial.replace(sam, ada) : empty);
+      if (start) revision = await indexHead();
+      if (mode === "incomplete")
+        await commit(initial.replace("not-started", "invalid"));
+      if (!removal) await commit(initial);
+      if (!placed) await stageHead(true);
       const result = await change(
         start ? "start" : "in-review",
         revision,
@@ -21749,11 +21760,23 @@ Merged in 2024. Tracker: completed.
       expect(result.statusCode, result.body).toBe(200);
       const version = result.json().placementVersion;
       const published = head;
-      if (mode.endsWith("README")) {
+      if (owner) {
+        if (mode === "owner missing evidence")
+          await commit(
+            repositoryFiles[0]!.content.replace("in-review", "invalid"),
+          );
+        await commit(repositoryFiles[0]!.content.replace("Product", "Design"));
+        await indexHead();
+      } else if (mode.endsWith("README")) {
         await unrelated();
         await indexHead();
       } else await processRevision(await stageHead(false, true), true);
       const detail = await read();
+      if (mode === "owner missing evidence") {
+        expect((await change("undo", published, version)).statusCode).toBe(409);
+        expect(writes).toBe(1);
+        return;
+      }
       if (mode === "departure") {
         const publish = publishStory;
         await leave();
@@ -21788,7 +21811,7 @@ Merged in 2024. Tracker: completed.
         ).toHaveLength(0);
         return;
       }
-      const team = mode === "removed" ? [] : [sam];
+      const team = prior ? [ada] : removal ? [] : [sam];
       expect(detail.delivery.assignees).toEqual(start ? [sam, ada] : team);
       const listed = await card();
       expect(listed.delivery.assignees).toEqual(detail.delivery.assignees);
@@ -21813,11 +21836,18 @@ Merged in 2024. Tracker: completed.
           actor: null,
           from: "not-started",
           to: "not-started",
-          added: team,
-          removed: mode === "removed" ? [sam] : [],
+          added: removal ? [] : team,
+          removed: removal ? [sam] : [],
         },
       ]);
-      expect(writes).toBe(2);
+      if (prior)
+        expect(detail.deliveryHistory[2]).toMatchObject({
+          cause: "assign",
+          added: [ada],
+          removed: [],
+        });
+      if (owner) expect(repositoryFiles[0]!.content).toContain("Design");
+      expect(writes).toBe(prior ? 3 : 2);
       await processRevision(await stageHead(false, true), true);
       expect((await read()).delivery).toMatchObject({
         status: "not-started",
