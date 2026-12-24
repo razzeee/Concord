@@ -531,6 +531,31 @@ async function trackWork(
     name: "Delivery status",
     exact: true,
   });
+  async function confirmScope() {
+    const keep = page.getByRole("button", { name: "Keep Done" });
+    const edit = page.getByRole("button", { name: "Edit Assignees" });
+    const sam = page.getByRole("checkbox", { name: /Sam Lee/ });
+    await expect(keep).toBeEnabled();
+    await edit.click();
+    const assigned = await sam.isChecked();
+    await sam.press("Space");
+    await expect(keep).toBeDisabled();
+    await expect(sam).toBeChecked({ checked: !assigned });
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(keep).toBeEnabled();
+    await edit.click();
+    await expect(sam).toBeChecked({ checked: assigned });
+    await sam.click();
+    await expect(keep).toBeDisabled();
+    await page.getByRole("button", { name: "Save Assignees" }).click();
+    await expect(keep).toBeEnabled();
+    await edit.click();
+    await expect(sam).toBeChecked({ checked: !assigned });
+    await sam.click();
+    await page.getByRole("button", { name: "Save Assignees" }).click();
+    await expect(keep).toBeEnabled();
+    await keep.click();
+  }
   if (collaborate === "undo") {
     const reviewed = mode === "forge_review";
     await page.bringToFront();
@@ -927,7 +952,7 @@ async function trackWork(
     await page.reload();
     await expect(row).toContainText("Specification changed");
     await manage.click();
-    await page.getByRole("button", { name: "Keep Done" }).click();
+    await confirmScope();
     await expect(row).toHaveCount(0);
     await progress.selectOption("done");
     await manage.click();
@@ -1056,7 +1081,7 @@ async function trackWork(
   await page.reload();
   await expect(status).toHaveValue("done");
   await expect(page.getByText(/The specification changed/)).toBeVisible();
-  await page.getByRole("button", { name: "Keep Done" }).click();
+  await confirmScope();
   await expect(page.getByText(/The specification changed/)).toHaveCount(0);
   await page.getByRole("button", { name: "Reopen", exact: true }).click();
   await expect(status).toHaveValue("in-progress");

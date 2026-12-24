@@ -4936,7 +4936,7 @@ function StoryDelivery({
         <Button
           variant="outline"
           size="sm"
-          disabled={disabled}
+          disabled={disabled || !!selection}
           onClick={() => change("done")}
         >
           Keep Done
