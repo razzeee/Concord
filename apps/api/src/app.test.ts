@@ -14076,6 +14076,7 @@ integration("walking-skeleton API", () => {
       owner = "Product",
       renamed?: string,
       storyRevision?: string,
+      content?: string,
     ) {
       head = revision;
       if (!accepted) {
@@ -14099,7 +14100,9 @@ integration("walking-skeleton API", () => {
         repositoryFiles = [
           {
             path,
-            content: `---
+            content:
+              content ??
+              `---
 id: internal-0
 type: story
 title: Checkout
@@ -18894,6 +18897,23 @@ Merged in 2024. Tracker: completed.
     30000,
   );
 
+  async function storyRepository(path: string) {
+    const root = await mkdtemp(join(tmpdir(), "story-"));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    const git = (...args: string[]) =>
+      execFileSync(
+        "git",
+        ["-c", "user.name=Ada", "-c", "user.email=ada@example.com", ...args],
+        { cwd: root, encoding: "utf8" },
+      ).trim();
+    git("init", "-q", "-b", "main");
+    await mkdir(join(root, "context/product/stories"), { recursive: true });
+    await writeFile(join(root, path), repositoryFiles[0]!.content);
+    git("add", path);
+    git("commit", "-qm", "Initial Story");
+    return { root, git };
+  }
+
   test.each([false, true, "revert", "revert placed"] as const)(
     "a lost push response places a Story once and Undo restores its neighbors, skipped revision: %s",
     async (skip) => {
@@ -18921,19 +18941,7 @@ Merged in 2024. Tracker: completed.
       const initial = await list();
       const version = (id: string) =>
         initial.find((row) => row.id === id)!.priority.version;
-      const root = await mkdtemp(join(tmpdir(), "placement-"));
-      onTestFinished(() => rm(root, { recursive: true, force: true }));
-      const git = (...args: string[]) =>
-        execFileSync(
-          "git",
-          ["-c", "user.name=Ada", "-c", "user.email=ada@example.com", ...args],
-          { cwd: root, encoding: "utf8" },
-        ).trim();
-      git("init", "-q", "-b", "main");
-      await mkdir(join(root, "context/product/stories"), { recursive: true });
-      await writeFile(join(root, path), repositoryFiles[0]!.content);
-      git("add", path);
-      git("commit", "-qm", "Initial Story");
+      const { root, git } = await storyRepository(path);
       let pushes = 0;
       publishStory = async (input) => {
         pushes++;
@@ -21201,10 +21209,15 @@ Merged in 2024. Tracker: completed.
     expect(pushes).toBe(6);
   }, 60000);
 
-  test.each(["keep-done", "reopen"])(
-    "a Done Story requires a publication decision: %s",
-    async (decision) => {
-      const { read, index, headers, base, path } = await deliveryFixture();
+  test.each(
+    ["keep-done", "reopen"].flatMap((decision) =>
+      ["exact", "unrelated", "edited"].map((mode) => ({ decision, mode })),
+    ),
+  )(
+    "a Done Story requires a publication decision: $decision $mode",
+    async ({ decision, mode }) => {
+      const { read, index, headers, base, path, stage, processRevision } =
+        await deliveryFixture();
       await index(
         pinnedRevision,
         'delivery: {status: done, assignees: ["@ada@team.example"]}',
@@ -21293,7 +21306,7 @@ Merged in 2024. Tracker: completed.
         .select()
         .from(jobOutbox)
         .where(eq(jobOutbox.id, change.requestId));
-      const revision = "c".repeat(40);
+      const { root, git } = await storyRepository(path);
       const published = execFileSync(
         process.execPath,
         [
@@ -21305,15 +21318,23 @@ Merged in 2024. Tracker: completed.
       import {createDatabase} from "@werkli/database";
       import {processContextDraftPublication} from "./src/service.ts";
       const {db,pool}=createDatabase(process.env.TEST_DATABASE_URL);
-      const {job,files,revision}=JSON.parse(process.argv[1]);
+      import {writeFileSync} from "node:fs";
+      import {execFileSync} from "node:child_process";
+      const {job,files,root}=JSON.parse(process.argv[1]);
       await processContextDraftPublication(db,job,"publish",async input=>({revision:input.revision,files}),
-        async input=>{process.stdout.write(input.content);return {branch:"main",revision,path:input.path,content:input.content}},"unused");
+        async input=>{
+          writeFileSync(root+"/"+input.path,input.content);
+          execFileSync("git",["-C",root,"-c","user.name=Ada","-c","user.email=ada@example.com","commit","-qam","Publish Story"]);
+          const revision=execFileSync("git",["-C",root,"rev-parse","HEAD"],{encoding:"utf8"}).trim();
+          process.stdout.write(input.content);
+          return {branch:"main",revision,path:input.path,content:input.content}
+        },"unused");
       await pool.end();
     `,
           JSON.stringify({
             job: queued!.payload,
             files: repositoryFiles,
-            revision,
+            root,
           }),
         ],
         {
@@ -21323,9 +21344,50 @@ Merged in 2024. Tracker: completed.
         },
       );
       expect(published).toContain("Refunded");
+      const revision = git("rev-parse", "HEAD");
       repositoryFiles = [{ path, content: published }];
-      await index(revision, "", true);
+      if (mode === "exact") await index(revision, "", true);
+      else {
+        if (mode === "edited")
+          await writeFile(
+            join(root, path),
+            published.replace("Refunded", "Cancelled"),
+          );
+        git("commit", "--allow-empty", "-qam", "Later change");
+        const current = git("rev-parse", "HEAD");
+        const fileRevision = git(
+          "log",
+          "--first-parent",
+          "-1",
+          "--format=%H",
+          "--",
+          path,
+        );
+        expect(fileRevision).toBe(mode === "edited" ? current : revision);
+        await stage(
+          current,
+          "",
+          false,
+          "Paid",
+          "approved",
+          "Product",
+          undefined,
+          fileRevision,
+          git("show", `HEAD:${path}`) + "\n",
+        );
+        await processRevision(current);
+      }
       const detail = await read();
+      if (mode === "edited") {
+        expect(detail.deliveryHistory[0]).toMatchObject({
+          cause: "git",
+          actor: null,
+        });
+        expect(detail.delivery.scopeChanged).toBe(
+          decision === "keep-done" ? true : undefined,
+        );
+        return;
+      }
       expect(detail.deliveryHistory[0]).toMatchObject({
         cause: decision === "reopen" ? "reopen" : "done",
         actor: expect.any(String),

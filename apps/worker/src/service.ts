@@ -6554,6 +6554,27 @@ async function recordExternalDelivery(
       value === undefined ? { status: "not-started" } : value,
     ).data;
   }
+  const publications = new Map(
+    (
+      await tx.execute<{
+        story: string;
+        actorId: string | null;
+        actor: string | null;
+      }>(sql`
+      select distinct on (s.stable_id) s.stable_id as story,a.actor_id as "actorId",u.name as actor
+      from indexed_context_artifacts s
+      join context_drafts d on d.workspace_id=${data.workspaceId} and d.connection_id=${data.connectionId}
+        and d.base_source_generation=${sourceGeneration} and d.path=s.path and d.artifact->>'id'=s.stable_id
+        and d.status='published' and d.rendered_markdown=d.published_markdown
+        and d.published_revision in (${data.revision},s.story_revision)
+      join audit_events a on a.workspace_id=d.workspace_id and a.action='context_draft.publication_requested'
+        and a.metadata->>'deliveryDraftId'=d.id::text
+        and a.metadata->>'deliveryHash'=encode(sha256(convert_to(d.published_markdown,'UTF8')),'hex')
+      left join users u on u.id=a.actor_id
+      where s.run_id=${runId} and s.authoritative and s.type='story'
+      order by s.stable_id,a.id desc`)
+    ).rows.map((row) => [row.story, row]),
+  );
   const materialized: SQL[] = [];
   for (const story of stories) {
     if (story.run !== runId || !story.id) continue;
@@ -6662,40 +6683,10 @@ async function recordExternalDelivery(
     )
       continue;
     if (old && (!published || scopeChanged)) {
-      const [publication] =
+      const publication =
         changed && before.status === "done"
-          ? await tx
-              .select({
-                actorId: auditEvents.actorId,
-                actor: users.name,
-              })
-              .from(contextDrafts)
-              .innerJoin(
-                auditEvents,
-                and(
-                  eq(auditEvents.workspaceId, contextDrafts.workspaceId),
-                  eq(auditEvents.action, "context_draft.publication_requested"),
-                  sql`${auditEvents.metadata}->>'deliveryDraftId' = ${contextDrafts.id}::text`,
-                  sql`${auditEvents.metadata}->>'deliveryHash' = encode(sha256(convert_to(${contextDrafts.publishedMarkdown},'UTF8')),'hex')`,
-                ),
-              )
-              .leftJoin(users, eq(users.id, auditEvents.actorId))
-              .where(
-                and(
-                  eq(contextDrafts.workspaceId, data.workspaceId),
-                  eq(contextDrafts.connectionId, data.connectionId),
-                  eq(contextDrafts.path, story.path),
-                  eq(contextDrafts.status, "published"),
-                  eq(contextDrafts.publishedRevision, data.revision),
-                  eq(
-                    contextDrafts.renderedMarkdown,
-                    contextDrafts.publishedMarkdown,
-                  ),
-                ),
-              )
-              .orderBy(desc(auditEvents.id))
-              .limit(1)
-          : [];
+          ? publications.get(story.id)
+          : undefined;
       if (
         !publication &&
         !scopeChanged &&
