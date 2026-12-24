@@ -6822,13 +6822,13 @@ async function recordExternalDelivery(
     const statusPublication =
       publishedChange &&
       publishedChange.from !== publishedChange.to &&
-      publishedChange.to === after.status &&
-      !publishedChange.added.length &&
-      !publishedChange.removed.length;
+      publishedChange.to === after.status;
     const reassigned = new Set<string>();
     if ((!published || statusPublication) && changes)
       for (const entry of changes)
-        for (const handle of entry.added) reassigned.add(handle.toLowerCase());
+        for (const handle of entry.added)
+          if (!publishedChange || !hasAssignee(publishedChange.added, handle))
+            reassigned.add(handle.toLowerCase());
     const added = after.assignees.filter(
       (ref) =>
         !original.has(ref.toLowerCase()) || reassigned.has(ref.toLowerCase()),
@@ -6846,9 +6846,12 @@ async function recordExternalDelivery(
     const externalAdded = !published
       ? added
       : added.filter((ref) => reassigned.has(ref.toLowerCase()));
-    const externalRemoved =
-      !published || (statusPublication && changes && !priorPublication)
-        ? removed
+    const externalRemoved = !published
+      ? removed
+      : statusPublication && changes && !priorPublication
+        ? removed.filter(
+            (handle) => !hasAssignee(publishedChange.removed, handle),
+          )
         : [];
     const changed = old && storyScopeChanged(old, story);
     const restored =
@@ -6929,19 +6932,39 @@ async function recordExternalDelivery(
               (entry) => entry.revision === story.assignmentStatusRevision,
             )));
       const priorTeam =
-        !published &&
         !publication &&
         statusChanged &&
         !separateTeam &&
+        story.fileRevision &&
         story.statusRevision === story.fileRevision &&
-        added.length &&
         changes &&
-        added.every(
-          (handle) =>
-            reassigned.has(handle.toLowerCase()) &&
-            !hasAssignee(changes[0]!.added, handle),
-        );
-      if (priorTeam)
+        changes.length > 1;
+      const earlier = (field: "added" | "removed", handles: string[]) =>
+        priorTeam
+          ? handles.filter(
+              (handle) =>
+                !hasAssignee(changes[0]![field] ?? [], handle) &&
+                changes
+                  .slice(1)
+                  .some((change) => hasAssignee(change[field] ?? [], handle)),
+            )
+          : [];
+      const priorAdded = earlier("added", externalAdded);
+      const priorRemoved = earlier("removed", externalRemoved);
+      const beforeDeliveryId =
+        statusPublication &&
+        !scopeChanged &&
+        latest?.revision === data.revision &&
+        matchesStory(latest) &&
+        (priorAdded.length || priorRemoved.length) &&
+        priorAdded.length === externalAdded.length &&
+        priorRemoved.length === externalRemoved.length
+          ? recorded[0]!.eventId
+          : undefined;
+      if (
+        beforeDeliveryId ||
+        (!published && (priorAdded.length || priorRemoved.length))
+      )
         await recordAudit(tx, {
           ...deliveryAudit,
           actorId: null,
@@ -6949,31 +6972,41 @@ async function recordExternalDelivery(
             ...indexedEvent,
             cause: "git",
             actor: null,
+            ...(beforeDeliveryId && { beforeDeliveryId }),
             from: before.status,
             to: before.status,
-            added,
-            removed: [],
+            added: priorAdded,
+            removed: priorRemoved,
           },
         });
-      await recordAudit(tx, {
-        ...deliveryAudit,
-        actorId: publication?.actorId ?? null,
-        metadata: {
-          ...indexedEvent,
-          cause: publication
-            ? after.status === "done"
-              ? "done"
-              : "reopen"
-            : "git",
-          ...(scopeChanged && { scopeChanged: !publication }),
-          ...(restoredStatus && { scopeChanged: false }),
-          actor: publication?.actor ?? null,
-          from:
-            statusPublication && !scopeChanged ? after.status : before.status,
-          added: priorTeam || separateTeam ? [] : externalAdded,
-          removed: separateTeam ? [] : externalRemoved,
-        },
-      });
+      if (!beforeDeliveryId)
+        await recordAudit(tx, {
+          ...deliveryAudit,
+          actorId: publication?.actorId ?? null,
+          metadata: {
+            ...indexedEvent,
+            cause: publication
+              ? after.status === "done"
+                ? "done"
+                : "reopen"
+              : "git",
+            ...(scopeChanged && { scopeChanged: !publication }),
+            ...(restoredStatus && { scopeChanged: false }),
+            actor: publication?.actor ?? null,
+            from:
+              statusPublication && !scopeChanged ? after.status : before.status,
+            added: separateTeam
+              ? []
+              : externalAdded.filter(
+                  (handle) => published || !hasAssignee(priorAdded, handle),
+                ),
+            removed: separateTeam
+              ? []
+              : externalRemoved.filter(
+                  (handle) => published || !hasAssignee(priorRemoved, handle),
+                ),
+          },
+        });
       if (separateTeam)
         await recordAudit(tx, {
           ...deliveryAudit,

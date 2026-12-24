@@ -1,5 +1,6 @@
 import {
   matchesReviewedChange,
+  orderDeliveryEvents,
   sameHandles,
   placementFeedback,
   type PlacementDecision,
@@ -6491,8 +6492,13 @@ export function registerPlatformExtensionRoutes(
     if (action === "undo") {
       if (placement?.side || placement?.anchor || placement?.anchorVersion)
         throw conflict;
-      const [last] = await db
-        .select()
+      const recent = await db
+        .select({
+          eventId: auditEvents.id,
+          action: auditEvents.action,
+          metadata: auditEvents.metadata,
+          actorId: auditEvents.actorId,
+        })
         .from(auditEvents)
         .where(
           and(
@@ -6506,7 +6512,8 @@ export function registerPlatformExtensionRoutes(
           ),
         )
         .orderBy(desc(auditEvents.id))
-        .limit(1);
+        .limit(2);
+      const last = orderDeliveryEvents(recent.reverse()).at(-1);
       let accepted = last?.metadata.placement;
       if (last?.metadata.cause === "git") {
         const result = await db.execute<{
@@ -9824,7 +9831,7 @@ export function registerPlatformExtensionRoutes(
       legacyEvent,
       removed,
       eventId,
-    } of events) {
+    } of orderDeliveryEvents(events)) {
       if (
         action === "story.delivery_reviewed" &&
         typeof metadata.mergeRevision === "string"

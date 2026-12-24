@@ -21443,6 +21443,158 @@ Merged in 2024. Tracker: completed.
     return { initial, commit, stageHead, indexHead, unrelated, git };
   }
 
+  test.each([
+    "removed",
+    "reassigned",
+    "start",
+    "departure",
+    "later edit",
+    "incomplete",
+    "placed",
+    "stale placement",
+  ])(
+    "Undo a status change after a Git team edit: %s",
+    async (mode) => {
+      const fixture = await deliveryFixture();
+      const { base, path, headers, read, processRevision } = fixture;
+      const sam = "@sam@team.example";
+      const ada = "@ada@team.example";
+      const leave = await addSam(fixture);
+      const start = mode === "start" || mode === "departure";
+      const { initial, commit, indexHead, stageHead, git } = await storyHistory(
+        fixture,
+        `delivery: {status: not-started, assignees: ["${sam}"]}`,
+      );
+      let revision = await indexHead();
+      const empty = initial.replace(`["${sam}"]`, "[]");
+      await commit(empty);
+      if (start) revision = await indexHead();
+      if (mode === "incomplete")
+        await commit(initial.replace("not-started", "invalid"));
+      if (mode !== "removed") await commit(initial);
+      if (mode !== "placed") await stageHead(true);
+      const card = async () =>
+        (
+          await app.inject({
+            headers,
+            url: `${base}/artifacts?type=story&storyWork=true`,
+          })
+        ).json().artifacts[0];
+      let writes = 0;
+      publishStory = async (input) => {
+        writes++;
+        await commit(input.files[0]!.content);
+        repositoryFiles = input.files;
+        head = git("rev-parse", "HEAD");
+        return { revision: head, branch: input.branch, filesWritten: 1 };
+      };
+      const change = (action: string, baseRevision: string, version: string) =>
+        app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/delivery`,
+          payload: {
+            path,
+            baseRevision,
+            action,
+            ...((mode === "placed" || mode === "stale placement") && {
+              placement: { version },
+            }),
+          },
+        });
+      const result = await change(
+        start ? "start" : "in-review",
+        revision,
+        (await card()).priority.version,
+      );
+      if (mode === "stale placement") {
+        expect(result.statusCode).toBe(409);
+        expect(result.json().error.code).toBe("priority_conflict");
+        expect(writes).toBe(0);
+        return;
+      }
+      expect(result.statusCode, result.body).toBe(200);
+      const version = result.json().placementVersion;
+      const published = await stageHead(false, true);
+      await processRevision(published, true);
+      const detail = await read();
+      if (mode === "departure") {
+        const publish = publishStory;
+        await leave();
+        publishStory = publish;
+        const departed = await read();
+        expect(departed.delivery.assignees).toEqual([ada]);
+        expect(departed.deliveryCleanup).toEqual([sam]);
+        expect((await card()).delivery.assignees).toEqual([ada]);
+        expect((await change("undo", published, version)).statusCode).toBe(409);
+        const cleanup = await change("reconcile", published, version);
+        expect(cleanup.statusCode, cleanup.body).toBe(200);
+        await processRevision(await stageHead(false, true), true);
+        const cleaned = await read();
+        expect(cleaned.deliveryCleanup).toBeUndefined();
+        expect(cleaned.delivery.assignees).toEqual([ada]);
+        expect(repositoryFiles[0]!.content).not.toContain(sam);
+        expect(writes).toBe(2);
+        return;
+      }
+      if (mode === "later edit") {
+        await commit(empty.replace("not-started", "in-review"));
+        const later = await indexHead();
+        expect((await card()).priority.reviewedPlacement).toBeUndefined();
+        expect((await change("undo", later, version)).statusCode).toBe(409);
+        return;
+      }
+      if (mode === "incomplete") {
+        expect(
+          detail.deliveryHistory.filter(
+            (e: { cause: string }) => e.cause === "git",
+          ),
+        ).toHaveLength(0);
+        return;
+      }
+      const team = mode === "removed" ? [] : [sam];
+      expect(detail.delivery.assignees).toEqual(start ? [sam, ada] : team);
+      const listed = await card();
+      expect(listed.delivery.assignees).toEqual(detail.delivery.assignees);
+      const undo = await change("undo", published, version);
+      expect.soft(undo.statusCode, undo.body).toBe(200);
+      if (mode === "placed")
+        expect
+          .soft(listed.priority.reviewedPlacement)
+          .toMatchObject({ version, applied: true });
+      expect
+        .soft(detail.reviewedPlacement)
+        .toEqual(listed.priority.reviewedPlacement);
+      expect(detail.deliveryHistory.slice(0, 2)).toMatchObject([
+        {
+          cause: start ? "start" : "in-review",
+          actor: "Administrator",
+          added: start ? [ada] : [],
+          removed: [],
+        },
+        {
+          cause: "git",
+          actor: null,
+          from: "not-started",
+          to: "not-started",
+          added: team,
+          removed: mode === "removed" ? [sam] : [],
+        },
+      ]);
+      expect(writes).toBe(2);
+      await processRevision(await stageHead(false, true), true);
+      expect((await read()).delivery).toMatchObject({
+        status: "not-started",
+        assignees: team,
+      });
+      expect((await card()).delivery).toMatchObject({
+        status: "not-started",
+        assignees: team,
+      });
+    },
+    60000,
+  );
+
   test.each(["reset", "no reset", "reassigned", "unchanged", "removed"])(
     "a direct publication preserves skipped Git changes: %s",
     async (mode) => {
@@ -21519,18 +21671,18 @@ Merged in 2024. Tracker: completed.
       if (mode === "removed") {
         expect(detail.deliveryHistory).toMatchObject([
           {
-            cause: "git",
-            actor: null,
-            added: [],
-            removed: [sam],
-            from: "in-review",
-            to: "in-review",
-          },
-          {
             cause: "in-review",
             actor: "Administrator",
             added: [],
             removed: [],
+          },
+          {
+            cause: "git",
+            actor: null,
+            added: [],
+            removed: [sam],
+            from: "not-started",
+            to: "not-started",
           },
           { cause: "git", added: [sam] },
         ]);
@@ -23927,6 +24079,10 @@ Merged in 2024. Tracker: completed.
     ["forge_review", "assign", "after Git reset"],
     ["forge_review", "assign", "after Git restoration"],
     ["forge_review", "in-review", "after Git reassignment"],
+    ["forge_review", "in-review", "after Git removal"],
+    ["forge_review", "in-review", "placed removal"],
+    ["forge_review", "in-review", "after Git replacement"],
+    ["forge_review", "in-review", "unproven removal"],
     ["forge_review", "assign", "implicit"],
     ["forge_review", "start", "superseded"],
     ["forge_review", "start", "unplaced"],
@@ -23962,7 +24118,9 @@ Merged in 2024. Tracker: completed.
           "combined",
           "after Git reset",
           "after Git restoration",
-          "after Git reassignment",
+          "after Git removal",
+          "after Git replacement",
+          "unproven removal",
           "superseded",
           "delayed",
           "scope",
@@ -24026,7 +24184,20 @@ Merged in 2024. Tracker: completed.
       const afterReset = timing === "after Git reset";
       const restored = timing === "after Git restoration";
       const reassigned = timing === "after Git reassignment";
-      if (restored || reassigned)
+      const replacement = timing === "after Git replacement";
+      const unproven = timing === "unproven removal";
+      const gitRemoval =
+        timing === "after Git removal" ||
+        timing === "placed removal" ||
+        replacement ||
+        unproven;
+      const gitTeam = reassigned || gitRemoval;
+      const previousHandle = gitRemoval
+        ? "@sam@team.example"
+        : "@ada@team.example";
+      const currentTeam =
+        reassigned || replacement ? ["@ada@team.example"] : [];
+      if (restored || gitTeam)
         decisionRevisions[pinnedRevision] = pinnedRevision;
       const nextStatus = completing
         ? "done"
@@ -24043,12 +24214,17 @@ Merged in 2024. Tracker: completed.
             ? `delivery: {status: not-started, assignees: ["@sam@team.example"]}`
             : removed
               ? 'delivery: {status: not-started, assignees: ["@ada@team.example"]}'
-              : assigning || reassigned
-                ? `delivery: {status: ${afterReset ? "in-progress" : "not-started"}, assignees: ["${timing === "unplaced" ? "@Ada@Team.Example" : "@ada@team.example"}"]}`
+              : assigning || gitTeam
+                ? `delivery: {status: ${afterReset ? "in-progress" : "not-started"}, assignees: ["${timing === "unplaced" ? "@Ada@Team.Example" : previousHandle}"]}`
                 : "delivery: {status: not-started}",
       );
       const resetRevision = "8".repeat(40);
-      if (afterReset || restored || reassigned)
+      if (gitRemoval && !placed) {
+        await stage(
+          resetRevision,
+          `delivery: {status: not-started, assignees: ${JSON.stringify(currentTeam)}}`,
+        );
+      } else if (afterReset || restored)
         await stage(
           resetRevision,
           'delivery: {status: not-started, assignees: ["@ada@team.example"]}',
@@ -24197,7 +24373,11 @@ Merged in 2024. Tracker: completed.
           expect(input.files[0]!.content).toContain("Independent Git edit");
         expect(input.files[0]!.content).toContain(`status: ${nextStatus}`);
         expect(input.files[0]!.content.includes("@ada@team.example")).toBe(
-          action === "start" || implicit || removed || reassigned,
+          action === "start" ||
+            implicit ||
+            removed ||
+            reassigned ||
+            replacement,
         );
         return { revision, branch: input.branch, filesWritten: 1 };
       };
@@ -24345,14 +24525,14 @@ Merged in 2024. Tracker: completed.
       }
       expect(submissions).toBe(1);
       expect(writes).toBe(1);
-      if (afterReset || restored || reassigned) {
+      if (afterReset || restored || gitTeam) {
         closed = merged = true;
         expect((await read()).deliveryReview.state).toBe("merged");
         await notifyReview(forge!.id, reviewPayload, true);
         await stage(
           acceptedRevision,
-          reassigned
-            ? 'delivery: {status: in-review, assignees: ["@ada@team.example"]}'
+          gitTeam
+            ? `delivery: {status: in-review, assignees: ${JSON.stringify(currentTeam)}}`
             : "delivery: {status: not-started, assignees: []}",
           false,
           "Paid",
@@ -24362,11 +24542,11 @@ Merged in 2024. Tracker: completed.
           acceptedRevision,
           undefined,
           undefined,
-          reassigned ? undefined : resetRevision,
+          gitTeam ? undefined : resetRevision,
           undefined,
           [
             { revision: resetRevision, added: [] },
-            ...(!afterReset
+            ...(!afterReset && !gitRemoval
               ? [
                   {
                     revision: "7".repeat(40),
@@ -24374,12 +24554,30 @@ Merged in 2024. Tracker: completed.
                   },
                 ]
               : []),
-            { revision: pinnedRevision, added: [] },
+            {
+              revision: pinnedRevision,
+              added: replacement ? currentTeam : [],
+              ...(gitRemoval && !unproven && { removed: [previousHandle] }),
+            },
           ],
         );
         await processRevision(acceptedRevision);
         const detail = await read();
-        if (reassigned) {
+        if (gitTeam) {
+          if (unproven) {
+            expect(detail.reviewedUndoUntil).toBeUndefined();
+            expect(detail.deliveryHistory[0].cause).toBe("git");
+            return;
+          }
+          expect.soft(detail.reviewedUndoUntil).toBeTruthy();
+          if (placed) expect.soft(detail.reviewedPlacement?.applied).toBe(true);
+          const listed = (await positions()).find(
+            (row) => row.id === "internal-0",
+          );
+          if (placed)
+            expect
+              .soft(listed?.priority)
+              .toMatchObject({ reviewedPlacement: detail.reviewedPlacement });
           expect(detail.deliveryHistory).toMatchObject([
             {
               cause: "in-review",
@@ -24394,10 +24592,38 @@ Merged in 2024. Tracker: completed.
               actor: null,
               from: "not-started",
               to: "not-started",
-              added: ["@ada@team.example"],
-              removed: [],
+              added: currentTeam,
+              removed: gitRemoval ? [previousHandle] : [],
             },
           ]);
+          await database.db
+            .update(workspaces)
+            .set({ contextPublicationMode: "direct" })
+            .where(eq(workspaces.id, workspaceId));
+          publishStory = async (input) => {
+            repositoryFiles = input.files;
+            head = "e".repeat(40);
+            return { revision: head, branch: input.branch, filesWritten: 1 };
+          };
+          const undo = await app.inject({
+            method: "POST",
+            headers,
+            url: `${base}/stories/delivery`,
+            payload: {
+              path,
+              action: "undo",
+              baseRevision: acceptedRevision,
+              ...(placed && {
+                placement: { version: response.json().placementVersion },
+              }),
+            },
+          });
+          expect(undo.statusCode, undo.body).toBe(200);
+          await index(head, "", true);
+          expect((await read()).delivery).toMatchObject({
+            status: "not-started",
+            assignees: currentTeam,
+          });
           return;
         }
         expect(detail.delivery).toEqual({

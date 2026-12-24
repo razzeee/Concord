@@ -1,5 +1,6 @@
 import {
   matchesReviewedChange,
+  orderDeliveryEvents,
   placementFeedback,
   reviewedChangeUntil,
 } from "./delivery-review.js";
@@ -11654,10 +11655,11 @@ export async function createApp(options: AppOptions) {
               .rows[0]
           : undefined;
       const priorityVersion = priority?.version;
-      const history =
+      const deliveryEvents =
         delivery && artifact.stableId && context.run.current
           ? await db
               .select({
+                eventId: auditEvents.id,
                 action: auditEvents.action,
                 metadata: auditEvents.metadata,
                 actorId: auditEvents.actorId,
@@ -11693,8 +11695,10 @@ export async function createApp(options: AppOptions) {
                   ),
                 ),
               )
-              .orderBy(desc(auditEvents.id))
+              .orderBy(asc(auditEvents.id))
           : undefined;
+      const history =
+        deliveryEvents && orderDeliveryEvents(deliveryEvents).reverse();
       const merged = new Map(
         history
           ?.filter(

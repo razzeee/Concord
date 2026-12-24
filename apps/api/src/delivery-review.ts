@@ -9,6 +9,46 @@ import type { z } from "zod";
 
 type Event = z.infer<typeof deliveryEventSchema>;
 
+export function orderDeliveryEvents<
+  T extends {
+    eventId: number;
+    action: string;
+    metadata: Record<string, unknown>;
+  },
+>(events: T[]) {
+  if (
+    !events.some((event) => typeof event.metadata.beforeDeliveryId === "number")
+  )
+    return events;
+  const prior = new Map<number, T>();
+  const publications = new Map(events.map((event) => [event.eventId, event]));
+  for (const event of events) {
+    const { beforeDeliveryId, cause, revision, sourceGeneration } =
+      event.metadata;
+    if (
+      event.action !== "story.delivery" ||
+      cause !== "git" ||
+      typeof beforeDeliveryId !== "number"
+    )
+      continue;
+    const publication = publications.get(beforeDeliveryId);
+    if (
+      publication?.action === "story.delivery" &&
+      publication.eventId < event.eventId &&
+      publication.metadata.revision === revision &&
+      publication.metadata.sourceGeneration === sourceGeneration &&
+      publication.metadata.from !== publication.metadata.to
+    )
+      prior.set(beforeDeliveryId, event);
+  }
+  if (!prior.size) return events;
+  const moved = new Set(prior.values());
+  return events.flatMap((event) => {
+    const earlier = prior.get(event.eventId);
+    return earlier ? [earlier, event] : moved.has(event) ? [] : [event];
+  });
+}
+
 export function sameHandles(left: string[], right: string[]) {
   return (
     left.every((ref) => hasAssignee(right, ref)) &&
