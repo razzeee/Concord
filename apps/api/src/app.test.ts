@@ -17009,6 +17009,9 @@ Merged in 2024. Tracker: completed.
   test.each([
     "stale index",
     "legacy accepted",
+    "legacy historical",
+    "legacy historical updated",
+    "legacy historical pending",
     "legacy accepted reset",
     "legacy accepted unlink",
     "legacy accepted replacement",
@@ -17106,7 +17109,9 @@ Merged in 2024. Tracker: completed.
         draft: true,
         html_url: pr.html_url.replace("/3", "/4"),
       };
-      if (partial)
+      const historical = scenario === "legacy historical";
+      const updated = scenario === "legacy historical updated";
+      if (partial || historical)
         await linkSecondRequest(
           workspaceId,
           adminId,
@@ -17146,12 +17151,14 @@ Merged in 2024. Tracker: completed.
       mock.mockImplementation(async (input, init) => {
         const endpoint = new URL(String(input)).pathname;
         if (endpoint.endsWith("/pulls/3")) return Response.json(pr);
+        if (historical && endpoint.endsWith("/pulls/4"))
+          return Response.json(other);
         if (unavailable && endpoint.includes("/team/app/"))
           throw new Error("offline");
         if (omitted && endpoint.includes("/team/app/"))
           return Response.json([]);
         if (endpoint.includes("/team/app/"))
-          return Response.json(partial ? [pr, other] : [pr]);
+          return Response.json(partial || historical ? [pr, other] : [pr]);
         if (endpoint.endsWith("/branches/main"))
           return Response.json({ name: "main", protected: true });
         if (init?.method === "POST") {
@@ -17339,8 +17346,105 @@ Merged in 2024. Tracker: completed.
       const id = crypto.randomUUID();
       if (legacy) {
         pr.merged_at = new Date().toISOString();
+        if (historical || updated) {
+          const [original] = await database.db
+            .insert(auditEvents)
+            .values({
+              workspaceId,
+              actorId: adminId,
+              action: "pull_request.merged_in_tandem",
+              targetType: "repository_connection",
+              targetId: repo.id,
+              requestId: "historical",
+              outcome: "succeeded",
+              metadata: {
+                merged: true,
+                connectionId: repo.id,
+                sourceGeneration: repo.sourceGeneration,
+                repositoryFullName: repo.fullName,
+                pullRequestUrl: pr.html_url,
+                reviewedHead: pr.head.sha,
+                pullRequestNumber: 3,
+                mergeCommitSha: pr.merge_commit_sha,
+                contextUpdated: updated,
+                updatedStoryPath: updated ? path : null,
+                linkedStoryPath: path,
+                linkedStoryId: "internal-0",
+                storyOutcome: updated ? "updated" : "requires_review",
+                storyUpdateRequiresReview: !updated,
+                strategy: "merge",
+              },
+            })
+            .returning();
+          const list = async () =>
+            (
+              await app.inject({
+                headers,
+                url: `${base}/artifacts?type=story&storyWork=true`,
+              })
+            ).json().artifacts[0].delivery;
+          pr.state = "closed";
+          if (updated) {
+            await index("7".repeat(40), "delivery: {status: done}");
+            await index("8".repeat(40), "delivery: {status: not-started}");
+            await index("f".repeat(40), "");
+          }
+          expect((await read()).delivery.uncertain).toBe(true);
+          await send("closed", 130, pr, id);
+          await send("closed", 130);
+          expect(submissions).toBe(0);
+          for (const delivery of [(await read()).delivery, await list()]) {
+            expect(delivery.uncertain).toBeFalsy();
+            expect(delivery.status).not.toBe("done");
+          }
+          const times = await database.db
+            .select()
+            .from(auditEvents)
+            .where(
+              and(
+                eq(auditEvents.workspaceId, workspaceId),
+                eq(auditEvents.action, "pull_request.merge_time_verified"),
+              ),
+            );
+          expect(times).toMatchObject([
+            { metadata: { receiptId: original!.id, mergedAt: pr.merged_at } },
+          ]);
+          if (updated) return;
+          other.merged = true;
+          other.merge_commit_sha = "9".repeat(40);
+          other.merged_at = new Date().toISOString();
+          await send("closed", 131, other);
+          expect(submissions).toBe(1);
+          expect((await read()).deliveryReview).toMatchObject({
+            state: "pending",
+            status: "done",
+          });
+          expect((await list()).pending).toBe(true);
+          await send("closed", 130);
+          expect(submissions).toBe(1);
+          const merges = await database.db
+            .select()
+            .from(auditEvents)
+            .where(
+              and(
+                eq(auditEvents.workspaceId, workspaceId),
+                eq(auditEvents.action, "pull_request.merged_in_tandem"),
+                sql`metadata->>'pullRequestUrl'=${pr.html_url}`,
+              ),
+            );
+          expect(merges).toEqual([original]);
+          return;
+        }
         await send("closed", 65, pr, id);
         expect(submissions).toBe(1);
+        if (scenario === "legacy historical pending") {
+          await database.db.execute(
+            sql`update audit_events set metadata=metadata-'mergedAt' where workspace_id=${workspaceId} and action='pull_request.merged_in_tandem'`,
+          );
+          await send("closed", 65);
+          expect(submissions).toBe(1);
+          expect((await read()).delivery.uncertain).toBeFalsy();
+        }
         const detail = await read();
         if (partial) {
           expect(detail.delivery.status).toBe("in-review");
@@ -17386,7 +17490,9 @@ Merged in 2024. Tracker: completed.
           uncertain: true,
           pending: true,
         });
-        accepted = scenario.startsWith("legacy accepted");
+        accepted =
+          scenario.startsWith("legacy accepted") ||
+          scenario === "legacy historical pending";
         rejected = !accepted;
         expect((await read()).deliveryReview.state).toBe(
           accepted ? "merged" : "closed",
@@ -17415,7 +17521,10 @@ Merged in 2024. Tracker: completed.
               .update(repositoryConnections)
               .set({ sourceGeneration: 2 })
               .where(eq(repositoryConnections.id, repo.id));
-          if (scenario !== "legacy accepted") {
+          if (
+            scenario !== "legacy accepted" &&
+            scenario !== "legacy historical pending"
+          ) {
             expect((await read()).delivery.status).not.toBe("done");
             expect((await list()).status).not.toBe("done");
             await index("9".repeat(40), "", false, "Refunded");

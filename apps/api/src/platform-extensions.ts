@@ -7498,6 +7498,7 @@ export function registerPlatformExtensionRoutes(
           inArray(auditEvents.action, [
             "story.implementation_pr_opened",
             "pull_request.merged_in_tandem",
+            "pull_request.merge_time_verified",
           ]),
           or(
             inArray(url, urls),
@@ -7521,6 +7522,16 @@ export function registerPlatformExtensionRoutes(
       if (typeof metadata.pullRequestUrl !== "string") continue;
       if (eventGeneration === null) {
         unverifiedReceipts.add(metadata.pullRequestUrl);
+        continue;
+      }
+      if (action === "pull_request.merge_time_verified") {
+        const latest = latestMerges.get(metadata.pullRequestUrl);
+        if (
+          latest &&
+          metadata.receiptId === latest.id &&
+          requestTimestamp(metadata.mergedAt)
+        )
+          undatedMerges.delete(metadata.pullRequestUrl);
         continue;
       }
       if (action === "pull_request.merged_in_tandem") {
@@ -11831,13 +11842,41 @@ export function registerPlatformExtensionRoutes(
           "The earlier receipt does not match this merge.",
         );
       const partial = previous.partialMerges.has(prDetail.url);
+      const retain = async (receipt: MergeReceipt) => {
+        if (
+          previous.undatedMerges.has(prDetail.url) &&
+          receipt.receiptId &&
+          receipt.merged &&
+          commitShaSchema.safeParse(mergeCommitSha).success &&
+          prDetail.mergedAt &&
+          !previous.unverifiedReceipts.has(prDetail.url)
+        )
+          await db.transaction(async (tx) => {
+            await recordAudit(tx, {
+              workspaceId: ctx.workspaceId,
+              actorId: ctx.user.id,
+              requestId,
+              action: "pull_request.merge_time_verified",
+              targetType: "repository_connection",
+              targetId: codeRepo.id,
+              outcome: "succeeded",
+              metadata: {
+                receiptId: receipt.receiptId,
+                sourceGeneration: codeRepo.pin.sourceGeneration,
+                pullRequestUrl: prDetail.url,
+                mergedAt: prDetail.mergedAt,
+              },
+            });
+          });
+        return receipt;
+      };
       if (
         recorded &&
         !partial &&
         recorded.storyOutcome !== "write_failed" &&
         recorded.storyOutcome !== "unchanged"
       )
-        return recorded;
+        return retain(recorded);
       if (strategy === "host" && previous.unverifiedReceipts.has(prDetail.url))
         throw new ExtensionHttpError(
           409,
@@ -11885,7 +11924,8 @@ export function registerPlatformExtensionRoutes(
           { receipt, detail: prDetail },
           { linkId: matchingThread ? undefined : implementation?.linkId },
         ).catch(() => "write_failed" as const);
-        if (partial && outcome === "unchanged" && recorded) return recorded;
+        if (partial && outcome === "unchanged" && recorded)
+          return retain(recorded);
         openWork = typeof outcome === "object";
         receipt.storyOutcome =
           typeof outcome === "object"
@@ -11902,10 +11942,9 @@ export function registerPlatformExtensionRoutes(
         receipt.storyOutcome === "requires_review";
       if (
         recorded?.storyOutcome === receipt.storyOutcome &&
-        !(prDetail.mergedAt && previous.undatedMerges.has(prDetail.url)) &&
         partial === openWork
       )
-        return recorded;
+        return retain(recorded);
       const event = await db.transaction(async (tx) => {
         const [created] = await recordAudit(tx, {
           workspaceId: ctx.workspaceId,
