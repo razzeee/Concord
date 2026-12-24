@@ -580,6 +580,7 @@ import {
   pendingReviewActions,
   type PendingReviewAction,
   reviewTransition,
+  verifiedReviewAction,
 } from "./delivery.js";
 import {
   createWorkspaceContextLookup,
@@ -9363,15 +9364,17 @@ export function registerPlatformExtensionRoutes(
           (before.status === "done" ? run.createdAt.getTime() : null);
         const listedAt = Date.parse(current.updatedAt);
         const lastAt = Date.parse(String(last?.sourceTimestamp));
-        const verifiedAction = recheck
-          ? alternatives?.find(({ action: value }) =>
-              current.state === "closed"
-                ? value === "closed"
-                : value === "reopened" ||
-                  value === "opened" ||
-                  value === current.readiness,
-            )
-          : undefined;
+        const hasSettledState = last && "settledState" in last;
+        const previousState = hasSettledState ? last.settledState : last?.state;
+        const previous = previousState ? String(previousState) : null;
+        const verifiedAction =
+          recheck && alternatives
+            ? verifiedReviewAction(
+                alternatives,
+                current.state === "closed" ? "closed" : current.readiness,
+                previous,
+              )
+            : undefined;
         if (verifiedAction) signedTimestamp = verifiedAction.timestamp;
         const signedAt =
           "sourceTimestamp" in event ? Date.parse(signedTimestamp) : at;
@@ -9389,14 +9392,15 @@ export function registerPlatformExtensionRoutes(
           !recheck
         )
           return "unchanged";
-        const hasSettledState = last && "settledState" in last;
-        const previousState = hasSettledState ? last.settledState : last?.state;
-        previousSignedTime = requestTimestamp(
+        const lastSignedTime = requestTimestamp(
           last?.previousSignedTime ??
             last?.signedTimestamp ??
             last?.sourceTimestamp,
         );
-        const lastSignedAt = Date.parse(previousSignedTime);
+        previousSignedTime = (alternatives ?? []).reduce(
+          (latest, { timestamp }) => (timestamp > latest ? timestamp : latest),
+          lastSignedTime,
+        );
         const signedReadiness =
           readinessChange !== undefined &&
           readinessChange === current.readiness;
@@ -9413,7 +9417,7 @@ export function registerPlatformExtensionRoutes(
             action === "reopened" ||
             (action === "opened" && !previousState)) &&
           (manual === null || signedAt > manual) &&
-          (!previousSignedTime || signedAt > lastSignedAt);
+          (!lastSignedTime || signedAt > Date.parse(lastSignedTime));
         const reviewChanged =
           newerAction ||
           previousState !== current.state ||
@@ -9467,7 +9471,7 @@ export function registerPlatformExtensionRoutes(
           at: decisionTime,
           action,
           status: before.status,
-          previous: previousState ? String(previousState) : null,
+          previous,
           manual,
           reviewChanged,
           signedReadiness,

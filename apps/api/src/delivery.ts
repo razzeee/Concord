@@ -67,6 +67,24 @@ export function pendingReviewActions(
   );
 }
 
+export function verifiedReviewAction(
+  alternatives: PendingReviewAction[],
+  live: "closed" | "ready" | "draft" | "unknown",
+  previous: string | null,
+) {
+  const matching = alternatives.filter(({ action }) =>
+    live === "closed"
+      ? action === "closed"
+      : action === "reopened" || action === "opened" || action === live,
+  );
+  return (
+    matching.find(
+      ({ action, timestamp }) =>
+        action !== "opened" || previous === null || !timestamp,
+    ) ?? matching[0]
+  );
+}
+
 export function reviewTransition({
   action,
   status,

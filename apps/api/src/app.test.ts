@@ -18407,6 +18407,133 @@ Merged in 2024. Tracker: completed.
     60000,
   );
 
+  test.each([
+    ["opened", "in-progress"],
+    ["ready", "in-progress"],
+    ["opened", "not-started"],
+    ["ready", "done"],
+  ] as const)(
+    "Retry skips a duplicate opening when %s arrives first after %s",
+    async (first, status) => {
+      const {
+        send,
+        ready,
+        created,
+        pr,
+        retry,
+        writes,
+        index,
+        read,
+        boardDelivery,
+        base,
+        headers,
+        path,
+      } = await linkedReviewFixture("gitlab", true);
+      const manual = status !== "in-progress";
+      if (manual) {
+        const change = await app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/delivery`,
+          payload: {
+            path,
+            baseRevision: head,
+            action: status,
+            confirmOpenWork: true,
+          },
+        });
+        expect(change.statusCode, change.body).toBe(200);
+        await index(head, "", true);
+      }
+      const initial = writes();
+      pr.updated_at = new Date(Date.parse(created) + 140000).toISOString();
+      const duplicate = () =>
+        send("opened", manual ? 130 : 0, { ...pr, draft: true });
+      if (first === "opened") await duplicate();
+      await send(ready, "", { ...pr });
+      if (first === "ready") await duplicate();
+      expect((await read()).delivery).toMatchObject({
+        status,
+        uncertain: true,
+        canRetry: true,
+      });
+      await retry();
+      expect(writes()).toBe(initial + Number(!manual));
+      if (!manual) await index(head, "", true);
+      await duplicate();
+      await retry();
+      expect(writes()).toBe(initial + Number(!manual));
+      for (const delivery of [(await read()).delivery, await boardDelivery()])
+        expect(delivery).toEqual({
+          status: manual ? status : "in-review",
+          assignees: [],
+        });
+    },
+    60000,
+  );
+
+  test.each(["draft", "ready"])(
+    "Retry retains the newest signed alternative after %s arrives first",
+    async (first) => {
+      const {
+        send,
+        ready,
+        created,
+        pr,
+        retry,
+        writes,
+        index,
+        read,
+        boardDelivery,
+        base,
+        headers,
+        path,
+      } = await linkedReviewFixture("gitlab", true);
+      const reset = await app.inject({
+        method: "POST",
+        headers,
+        url: `${base}/stories/delivery`,
+        payload: { path, baseRevision: head, action: "not-started" },
+      });
+      expect(reset.statusCode, reset.body).toBe(200);
+      await index(head, "", true);
+      const initial = writes();
+      pr.updated_at = new Date(Date.parse(created) + 140000).toISOString();
+      const draft = () => send(ready, 130, { ...pr, draft: true });
+      const markReady = (time: number | string) => send(ready, time, { ...pr });
+      if (first === "draft") await draft();
+      await markReady("");
+      if (first === "ready") await draft();
+      expect((await read()).delivery).toMatchObject({
+        status: "not-started",
+        uncertain: true,
+        canRetry: true,
+      });
+      const unchanged = async () => {
+        await retry();
+        expect(writes()).toBe(initial);
+        for (const delivery of [(await read()).delivery, await boardDelivery()])
+          expect(delivery).toEqual({ status: "not-started", assignees: [] });
+      };
+      await unchanged();
+      for (const time of [120, 130, "", 130]) {
+        await markReady(time);
+        await unchanged();
+      }
+      await markReady(135);
+      expect((await read()).delivery.canRetry).toBe(true);
+      await retry();
+      expect(writes()).toBe(initial + 1);
+      await index(head, "", true);
+      await markReady(135);
+      await retry();
+      expect(writes()).toBe(initial + 1);
+      for (const delivery of [(await read()).delivery, await boardDelivery()])
+        expect(delivery).toEqual({ status: "in-review", assignees: [] });
+    },
+    60000,
+  );
+
   test("undated verification retains the last valid signed boundary", async () => {
     const { send, ready, pr, created, retry, writes, read, index } =
       await linkedReviewFixture("gitlab", true, "missed opening");

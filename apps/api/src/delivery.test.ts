@@ -4,6 +4,7 @@ import {
   forgejoDelivery,
   pendingReviewActions,
   reviewTransition,
+  verifiedReviewAction,
 } from "./delivery.js";
 
 test.each([
@@ -69,6 +70,26 @@ test("pending actions retain only the latest dated ties and distinct undated evi
     { action: "closed", timestamp: "" },
   ]);
 });
+
+test.each([
+  [null, "opened"],
+  ["open", "ready"],
+  ["closed", "ready"],
+] as const)(
+  "verified opening with previous state %s selects %s",
+  (previous, expected) => {
+    const opened = {
+      action: "opened",
+      timestamp: "2026-01-01T00:00:00.000Z",
+    } as const;
+    const ready = { action: "ready", timestamp: "" } as const;
+    const selected = verifiedReviewAction([opened, ready], "ready", previous);
+    expect(selected).toEqual(expected === "ready" ? ready : opened);
+    expect(
+      verifiedReviewAction([opened, ready], "closed", previous),
+    ).toBeUndefined();
+  },
+);
 
 test.each([
   ["opened", "done", null, 10, 5, "apply"],
