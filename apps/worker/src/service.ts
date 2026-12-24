@@ -6361,7 +6361,8 @@ function pendingDepartures(
     .orderBy(asc(auditEvents.id));
 }
 
-type DepartureSnapshots = Map<string, Map<string, Set<string>>>;
+type DepartureTeam = { handles: Set<string>; fileRevision: string | undefined };
+type DepartureSnapshots = Map<string, Map<string, DepartureTeam>>;
 
 async function confirmFastForwards(
   tx: Transaction,
@@ -6406,6 +6407,7 @@ async function recordExternalDelivery(
   jobId: string,
   sourceGeneration: number,
   snapshots: DepartureSnapshots,
+  firstParents: string[] | null | undefined,
 ) {
   const [previous] = await tx
     .select({ id: contextIndexRuns.id })
@@ -6807,12 +6809,24 @@ async function recordExternalDelivery(
           original.add(ref.toLowerCase());
     const current = new Set(after.assignees.map((ref) => ref.toLowerCase()));
     const history = story.assignmentHistory;
+    const priorPublication = published
+      ? recorded.slice(1).find(({ metadata }) => matchesStory(metadata))
+          ?.metadata
+      : skipped;
     const changes = storyAssignmentChanges(
       history,
-      skipped?.revision ?? old?.fileRevision,
+      priorPublication?.revision ?? old?.fileRevision,
     );
+    const publishedChange =
+      published && latest && deliveryEventSchema.parse(latest);
+    const statusPublication =
+      publishedChange &&
+      publishedChange.from !== publishedChange.to &&
+      publishedChange.to === after.status &&
+      !publishedChange.added.length &&
+      !publishedChange.removed.length;
     const reassigned = new Set<string>();
-    if (!published && changes)
+    if ((!published || statusPublication) && changes)
       for (const entry of changes)
         for (const handle of entry.added) reassigned.add(handle.toLowerCase());
     const added = after.assignees.filter(
@@ -6829,21 +6843,30 @@ async function recordExternalDelivery(
             hasAssignee(deliveryEventSchema.parse(row.metadata).removed, ref),
         ),
     );
+    const externalAdded = !published
+      ? added
+      : added.filter((ref) => reassigned.has(ref.toLowerCase()));
+    const externalRemoved =
+      !published || (statusPublication && changes && !priorPublication)
+        ? removed
+        : [];
     const changed = old && storyScopeChanged(old, story);
     const restored =
-      !published &&
+      (!published || teamPublication) &&
       !changed &&
       !!story.storyRevision &&
-      !!(skipped?.revision ?? old?.storyRevision) &&
-      story.storyRevision !== (skipped?.revision ?? old?.storyRevision) &&
+      !!(priorPublication?.revision ?? old?.storyRevision) &&
+      story.storyRevision !==
+        (priorPublication?.revision ?? old?.storyRevision) &&
       before.status === after.status &&
       story.properties.delivery !== undefined;
     const restoredStatus =
       restored &&
       changes &&
       changes.length > 1 &&
-      story.statusRevision !== (skipped?.revision ?? old?.statusRevision) &&
-      (story.statusRevision === story.fileRevision ||
+      story.statusRevision !==
+        (priorPublication?.revision ?? old?.statusRevision) &&
+      ((!published && story.statusRevision === story.fileRevision) ||
         changes
           .slice(0, -1)
           .some((entry) => entry.revision === story.statusRevision));
@@ -6863,7 +6886,12 @@ async function recordExternalDelivery(
     const statusChanged = before.status !== after.status;
     if (
       old &&
-      (!published || scopeChanged || (teamPublication && statusChanged))
+      (!published ||
+        scopeChanged ||
+        restoredStatus ||
+        (teamPublication && statusChanged) ||
+        externalAdded.length ||
+        externalRemoved.length)
     ) {
       const publication =
         changed && before.status === "done"
@@ -6872,6 +6900,7 @@ async function recordExternalDelivery(
       if (
         !publication &&
         !scopeChanged &&
+        !statusPublication &&
         before.status !== after.status &&
         after.status !== "not-started"
       )
@@ -6895,10 +6924,37 @@ async function recordExternalDelivery(
         !published &&
         (added.length || removed.length) &&
         (publication ||
-          (statusChanged &&
+          ((statusChanged || restoredStatus) &&
             history?.some(
               (entry) => entry.revision === story.assignmentStatusRevision,
             )));
+      const priorTeam =
+        !published &&
+        !publication &&
+        statusChanged &&
+        !separateTeam &&
+        story.statusRevision === story.fileRevision &&
+        added.length &&
+        changes &&
+        added.every(
+          (handle) =>
+            reassigned.has(handle.toLowerCase()) &&
+            !hasAssignee(changes[0]!.added, handle),
+        );
+      if (priorTeam)
+        await recordAudit(tx, {
+          ...deliveryAudit,
+          actorId: null,
+          metadata: {
+            ...indexedEvent,
+            cause: "git",
+            actor: null,
+            from: before.status,
+            to: before.status,
+            added,
+            removed: [],
+          },
+        });
       await recordAudit(tx, {
         ...deliveryAudit,
         actorId: publication?.actorId ?? null,
@@ -6912,9 +6968,10 @@ async function recordExternalDelivery(
           ...(scopeChanged && { scopeChanged: !publication }),
           ...(restoredStatus && { scopeChanged: false }),
           actor: publication?.actor ?? null,
-          from: before.status,
-          added: published || separateTeam ? [] : added,
-          removed: published || separateTeam ? [] : removed,
+          from:
+            statusPublication && !scopeChanged ? after.status : before.status,
+          added: priorTeam || separateTeam ? [] : externalAdded,
+          removed: separateTeam ? [] : externalRemoved,
         },
       });
       if (separateTeam)
@@ -6938,9 +6995,13 @@ async function recordExternalDelivery(
       if (revision !== data.revision) {
         const previousTeam = snapshots.get(`${sourceGeneration}:${revision}`);
         if (!previousTeam) throw new Error("context_index_superseded");
-        if (!previousTeam.get(story.id)?.has(handle)) continue;
+        const team = previousTeam.get(story.id);
+        if (!team?.handles.has(handle)) continue;
         if (
-          storyAssignmentChanges(history, revision)?.some((change) =>
+          typeof revision === "string" &&
+          (team.fileRevision === revision ||
+            firstParents?.includes(revision)) &&
+          storyAssignmentChanges(history, team.fileRevision)?.some((change) =>
             hasAssignee(change.added, handle),
           )
         )
@@ -7094,6 +7155,7 @@ export async function processContextIndex(
           jobId,
           connection.sourceGeneration,
           snapshots,
+          latestRun.firstParents,
         );
         await tx
           .update(contextIndexRuns)
@@ -7202,10 +7264,18 @@ export async function processContextIndex(
         : undefined;
       for (const sha of missing) {
         const snapshot = await reader(
-          omitUndefined({ url: revision.url, revision: sha, credential }),
+          omitUndefined({
+            url: revision.url,
+            revision: sha,
+            credential,
+            includeStoryDates: true,
+          }),
         );
         if (snapshot.revision !== sha) throw new Error("revision_mismatch");
-        const teams = new Map<string, Set<string>>();
+        const teams = new Map<string, DepartureTeam>();
+        const revisions = new Map(
+          snapshot.files.map((file) => [file.path, file.storyRevision]),
+        );
         for (const story of parseContextSnapshot(
           snapshot.files,
           workspace.capabilities as Capability[],
@@ -7216,10 +7286,12 @@ export async function processContextIndex(
             story.properties.delivery,
           ).data;
           if (delivery)
-            teams.set(
-              story.id,
-              new Set(delivery.assignees.map((ref) => ref.toLowerCase())),
-            );
+            teams.set(story.id, {
+              handles: new Set(
+                delivery.assignees.map((ref) => ref.toLowerCase()),
+              ),
+              fileRevision: revisions.get(story.path),
+            });
         }
         snapshots.set(`${connection.sourceGeneration}:${sha}`, teams);
       }
@@ -7427,6 +7499,7 @@ export async function processContextIndex(
             jobId,
             connection.sourceGeneration,
             snapshots,
+            snapshot.firstParents,
           )
         : [];
       if (current)
