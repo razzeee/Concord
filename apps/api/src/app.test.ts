@@ -18150,6 +18150,87 @@ Merged in 2024. Tracker: completed.
     60000,
   );
 
+  test.each(
+    ["closed", "ready", "draft"].flatMap((change) =>
+      [0, 5].map((lag) => ({ change, lag })),
+    ),
+  )(
+    "Retry keeps a later signed $change eligible when the live edit is $lag seconds ahead",
+    async ({ change, lag }) => {
+      const {
+        index,
+        read,
+        send,
+        writes,
+        pr,
+        base,
+        path,
+        headers,
+        mock,
+        created,
+        ready,
+      } = await linkedReviewFixture("gitlab", change === "ready");
+      const reset = await app.inject({
+        method: "POST",
+        headers,
+        url: `${base}/stories/delivery`,
+        payload: { path, baseRevision: head, action: "not-started" },
+      });
+      expect(reset.statusCode, reset.body).toBe(200);
+      await index(head, "", true);
+      const initial = writes();
+      const live = {
+        ...pr,
+        state: change === "closed" ? "closed" : "opened",
+        draft: change === "draft",
+        updated_at: new Date(
+          Date.parse(created) + (130 + lag) * 1000,
+        ).toISOString(),
+      };
+      mock.mockImplementation(async (input) =>
+        Response.json(String(input).endsWith("/3") ? live : [live]),
+      );
+      const retry = async () => {
+        const response = await app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/retry-review`,
+          payload: { path },
+        });
+        expect(response.statusCode, response.body).toBe(204);
+      };
+      await send(change === "closed" ? ready : "closed", 2);
+      expect((await read()).delivery.canRetry).toBe(true);
+      await retry();
+      await retry();
+      expect((await read()).delivery).toEqual({
+        status: "not-started",
+        assignees: [],
+      });
+      expect(writes()).toBe(initial);
+      const action = change === "closed" ? "closed" : ready;
+      await send(action, 3);
+      expect((await read()).delivery.uncertain).toBeUndefined();
+      expect(writes()).toBe(initial);
+      pr.draft = live.draft;
+      await send(action, 130);
+      if (lag) {
+        expect((await read()).delivery.canRetry).toBe(true);
+        await retry();
+      }
+      expect(writes()).toBe(initial + 1);
+      await index(head, "", true);
+      await send(action, 130);
+      await retry();
+      expect((await read()).delivery).toEqual({
+        status: change === "ready" ? "in-review" : "in-progress",
+        assignees: [],
+      });
+      expect(writes()).toBe(initial + 1);
+    },
+    60000,
+  );
+
   test("a closed GitLab edit cannot reverse a reset after a delayed close", async () => {
     const { index, read, send, writes, pr, base, path, headers } =
       await linkedReviewFixture("gitlab");
@@ -18312,6 +18393,7 @@ Merged in 2024. Tracker: completed.
           Date.parse(created)) /
         1000;
       const reopened = manual + 10;
+      const observed = provider === "github" ? reopened + 2 : reopened;
       const retryCurrent = async () => {
         const response = await app.inject({
           method: "POST",
@@ -18328,7 +18410,7 @@ Merged in 2024. Tracker: completed.
             ...pr,
             state: provider === "gitlab" ? "opened" : "open",
             updated_at: new Date(
-              Date.parse(created) + reopened * 1000,
+              Date.parse(created) + observed * 1000,
             ).toISOString(),
           },
         ]),
@@ -18347,20 +18429,20 @@ Merged in 2024. Tracker: completed.
       expect(writes()).toBe(manualWrites);
       pr.state = provider === "gitlab" ? "opened" : "open";
       pr.updated_at = new Date(
-        Date.parse(created) + 1000 * reopened,
+        Date.parse(created) + 1000 * observed,
       ).toISOString();
       await retryCurrent();
       expect((await read()).delivery.status).toBe("done");
       if (provider === "github") {
-        pr.updated_at = new Date(
-          Date.parse(created) + (reopened + 2) * 1000,
-        ).toISOString();
+        await retryCurrent();
+        expect(writes()).toBe(manualWrites);
         mock.mockResolvedValueOnce(Response.json([{ ...pr }]));
         await send("reopened", reopened + 1);
         expect((await read()).delivery.uncertain).toBe(true);
         pr.updated_at = new Date(
           Date.parse(created) + (reopened + 2) * 1000,
         ).toISOString();
+        await retryCurrent();
         await retryCurrent();
       } else await send("reopened", reopened);
       await accepted("in-review");
@@ -18377,6 +18459,17 @@ Merged in 2024. Tracker: completed.
       pr.state = provider === "gitlab" ? "opened" : "open";
       await retryCurrent();
       expect(writes()).toBe(manualWrites + 1);
+      if (provider === "github") {
+        await send("closed", observed + 1);
+        await accepted("in-progress");
+        await send("reopened", reopened + 1);
+        expect(writes()).toBe(manualWrites + 2);
+        await send("reopened", observed + 2);
+        await accepted("in-review");
+        await send("reopened", observed + 2);
+        await retryCurrent();
+        expect(writes()).toBe(manualWrites + 3);
+      }
     },
     60000,
   );

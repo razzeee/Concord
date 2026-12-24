@@ -9199,6 +9199,7 @@ export function registerPlatformExtensionRoutes(
       sourceTimestamp: string,
       uncertain: boolean,
       hold = false,
+      baseline?: { state: unknown; readiness: unknown },
     ) =>
       db.insert(auditEvents).values({
         workspaceId,
@@ -9219,7 +9220,15 @@ export function registerPlatformExtensionRoutes(
           ...(legacy && hold && { legacyStatus: before.status }),
           uncertain,
           ...(uncertain && { receiptId }),
-          ...(recheck && { rechecked: true }),
+          ...(recheck &&
+            "sourceTimestamp" in event && {
+              rechecked: true,
+              signedTimestamp: event.sourceTimestamp,
+              ...(baseline && {
+                settledState: baseline.state,
+                settledReadiness: baseline.readiness,
+              }),
+            }),
           ...(linkId && { linkId }),
         },
       });
@@ -9298,24 +9307,36 @@ export function registerPlatformExtensionRoutes(
             ? "in-progress"
             : "not-started";
     }
-    if (last && at < Date.parse(String(last.sourceTimestamp)))
-      return "unchanged";
-    const unchanged =
-      last?.readiness === current.readiness && last.state === current.state;
-    const tied =
-      last &&
-      at === Date.parse(String(last.sourceTimestamp)) &&
-      !(
-        last.rechecked &&
-        unchanged &&
-        action === "reopened" &&
-        before.status === "done"
-      );
-    if (tied && unchanged && !recheck) return "unchanged";
     const manual =
       decision?.createdAt.getTime() ??
       (before.status === "done" ? run.createdAt.getTime() : null);
     const listedAt = Date.parse(current.updatedAt);
+    const lastAt = Date.parse(String(last?.sourceTimestamp));
+    const signedAt =
+      "sourceTimestamp" in event ? Date.parse(event.sourceTimestamp) : at;
+    const previousState =
+      last && "settledState" in last ? last.settledState : last?.state;
+    const previousReadiness =
+      last && "settledReadiness" in last
+        ? last.settledReadiness
+        : last?.readiness;
+    const unchanged =
+      previousReadiness === current.readiness &&
+      previousState === current.state;
+    const laterAction =
+      last?.rechecked &&
+      "pullRequest" in event &&
+      manual !== null &&
+      signedAt > manual &&
+      (!last.signedTimestamp ||
+        signedAt > Date.parse(String(last.signedTimestamp))) &&
+      (!unchanged || (action === "reopened" && before.status === "done")) &&
+      event.pullRequest.state === current.state &&
+      last.state === current.state &&
+      listedAt >= lastAt;
+    if (at < lastAt && !laterAction) return "unchanged";
+    const tied = at === lastAt && !laterAction;
+    if (tied && unchanged && !recheck) return "unchanged";
     if (
       !recheck &&
       !("snapshot" in event) &&
@@ -9324,7 +9345,7 @@ export function registerPlatformExtensionRoutes(
       listedAt < manual
     )
       return "unchanged";
-    let decisionTime = at;
+    let decisionTime = signedAt;
     if ("snapshot" in event && action === "opened")
       decisionTime =
         before.status === "done"
@@ -9333,13 +9354,11 @@ export function registerPlatformExtensionRoutes(
               Date.parse(event.snapshot.createdAt),
             )
           : event.linkedAt.getTime();
-    else if (recheck && "sourceTimestamp" in event)
-      decisionTime = Date.parse(event.sourceTimestamp);
     const transition = reviewTransition({
       at: decisionTime,
       action,
       status: before.status,
-      previous: last ? String(last.state) : null,
+      previous: previousState ? String(previousState) : null,
       manual,
       readinessChanged: !unchanged,
       verified: recheck,
@@ -9449,6 +9468,9 @@ export function registerPlatformExtensionRoutes(
       sourceTimestamp,
       uncertain,
       !completion && (target !== before.status || !!retained),
+      recheck && manual !== null && signedAt < manual
+        ? { state: previousState ?? null, readiness: previousReadiness ?? null }
+        : undefined,
     );
     if (
       mismatch &&
