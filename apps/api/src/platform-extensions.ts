@@ -9325,24 +9325,35 @@ export function registerPlatformExtensionRoutes(
       return "unchanged";
     const staleRetry = last && "settledState" in last;
     const previousState = staleRetry ? last.settledState : last?.state;
-    const readinessChanged = staleRetry
-      ? readinessChange === current.readiness
-      : last?.readiness !== current.readiness;
-    const unchanged = !readinessChanged && previousState === current.state;
+    const lastSignedAt = last?.signedTimestamp
+      ? Date.parse(String(last.signedTimestamp))
+      : lastAt;
+    const signedAfterReset =
+      manual !== null &&
+      lastSignedAt < manual &&
+      signedAt > manual &&
+      "pullRequest" in event &&
+      event.pullRequest.state === current.state &&
+      (event.action === "closed" || readinessChange === current.readiness);
+    const reviewChanged =
+      signedAfterReset ||
+      previousState !== current.state ||
+      (action !== "closed" &&
+        !staleRetry &&
+        last?.readiness !== current.readiness);
     const laterAction =
       last?.rechecked &&
       "pullRequest" in event &&
       manual !== null &&
       signedAt > manual &&
-      (!last.signedTimestamp ||
-        signedAt > Date.parse(String(last.signedTimestamp))) &&
-      (!unchanged || action === "reopened") &&
+      (!last.signedTimestamp || signedAt > lastSignedAt) &&
+      (reviewChanged || action === "reopened") &&
       event.pullRequest.state === current.state &&
       last.state === current.state &&
       listedAt >= lastAt;
     if (at < lastAt && !laterAction) return "unchanged";
     const tied = at === lastAt && !laterAction;
-    if (tied && unchanged && !recheck) return "unchanged";
+    if (tied && !reviewChanged && !recheck) return "unchanged";
     if (
       !recheck &&
       !("snapshot" in event) &&
@@ -9366,7 +9377,7 @@ export function registerPlatformExtensionRoutes(
       status: before.status,
       previous: previousState ? String(previousState) : null,
       manual,
-      readinessChanged: !unchanged,
+      reviewChanged,
       verified: recheck,
     });
     const mismatch =

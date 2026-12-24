@@ -16,7 +16,7 @@ export function reviewTransition({
   previous,
   at,
   manual,
-  readinessChanged,
+  reviewChanged,
   verified = false,
 }: {
   action: GitForgePullRequestEvent["action"];
@@ -24,7 +24,7 @@ export function reviewTransition({
   previous: string | null;
   at: number;
   manual: number | null;
-  readinessChanged: boolean;
+  reviewChanged: boolean;
   verified?: boolean;
 }) {
   if (manual !== null && at < manual) return "ignore";
@@ -32,10 +32,10 @@ export function reviewTransition({
   if (action === "opened") return previous === null ? "apply" : "ignore";
   if (action === "reopened") return "apply";
   if (status === "done") return "ignore";
-  if (action === "closed") return previous === "closed" ? "ignore" : "apply";
+  if (action === "closed") return reviewChanged ? "apply" : "ignore";
   if (previous === "closed") return verified ? "apply" : "verify";
   if (!previous && manual !== null) return verified ? "ignore" : "verify";
-  return readinessChanged ? "apply" : "ignore";
+  return reviewChanged ? "apply" : "ignore";
 }
 
 export class DeliveryError extends Error {

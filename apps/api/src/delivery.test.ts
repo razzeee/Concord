@@ -26,9 +26,25 @@ test.each([
         previous,
         at,
         manual,
-        readinessChanged: true,
+        reviewChanged: true,
       }),
     ).toBe(expected);
+  },
+);
+
+test.each([true, false])(
+  "a repeated close needs evidence of a new transition: %s",
+  (reviewChanged) => {
+    expect(
+      reviewTransition({
+        action: "closed",
+        status: "not-started",
+        previous: "closed",
+        at: 10,
+        manual: 5,
+        reviewChanged,
+      }),
+    ).toBe(reviewChanged ? "apply" : "ignore");
   },
 );
 
