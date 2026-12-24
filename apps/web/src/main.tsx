@@ -5221,7 +5221,11 @@ function StoryDelivery({
                   {event.scopeChanged ? (
                     "The specification changed."
                   ) : event.scopeChanged === false ? (
-                    `${event.actor ?? "An editor"} kept the Story Done.`
+                    event.cause === "git" ? (
+                      `Git restored ${deliveryLabels[event.to]}.`
+                    ) : (
+                      `${event.actor ?? "An editor"} kept the Story Done.`
+                    )
                   ) : event.mergeOutcome ? (
                     `${event.actor}: ${mergeOutcomes[event.mergeOutcome]}`
                   ) : (

@@ -1099,6 +1099,16 @@ async function trackWork(
   await reader.getByText("Delivery history", { exact: true }).click();
   await expect(reader.getByText(/Sam reopened/)).toBeVisible();
   history.unshift({
+    cause: "git",
+    actor: null,
+    at: "2026-12-01T10:04:30Z",
+    from: "not-started",
+    to: "not-started",
+    added: [],
+    removed: [],
+    scopeChanged: false,
+  });
+  history.unshift({
     cause: "linked-review",
     actor: "Merged request #8",
     at: "2026-12-01T10:05:00Z",
@@ -1110,6 +1120,7 @@ async function trackWork(
   });
   await reader.reload();
   await reader.getByText("Delivery history", { exact: true }).click();
+  await expect(reader.getByText("Git restored Not started.")).toBeVisible();
   await expect(
     reader.getByText(
       "Merged request #8: Other implementation work is still open.",
