@@ -48,7 +48,7 @@
     "archunit": "^2.5.5",
     "culori": "^4.0.2",
     "knip": "^6.56.2",
-    "oxlint": "1.96.0",
+    "oxlint": "1.99.0",
     "prettier": "3.10.2",
     "typescript": "^5.9.2",
     "vitest": "^5.1.2",
