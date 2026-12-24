@@ -21787,6 +21787,8 @@ Merged in 2024. Tracker: completed.
         "source",
         "restored",
         "assignment",
+        "rename",
+        "rename competing",
       ].map((mode) => ({ decision, mode })),
     ),
   )(
@@ -21922,8 +21924,19 @@ Merged in 2024. Tracker: completed.
       expect(published).toContain("Refunded");
       const revision = git("rev-parse", "HEAD");
       repositoryFiles = [{ path, content: published }];
+      const renamed = mode.startsWith("rename")
+        ? "context/product/stories/other.md"
+        : undefined;
       if (mode === "exact") await index(revision, "", true);
       else {
+        if (renamed) {
+          git("mv", path, renamed);
+          if (mode === "rename competing")
+            await writeFile(
+              join(root, renamed),
+              published.replace("Refunded", "Cancelled"),
+            );
+        }
         if (mode === "assignment")
           await writeFile(
             join(root, path),
@@ -21954,7 +21967,7 @@ Merged in 2024. Tracker: completed.
           "-1",
           "--format=%H",
           "--",
-          path,
+          renamed ?? path,
         );
         expect(fileRevision).toBe(mode === "unrelated" ? revision : current);
         await stage(
@@ -21964,10 +21977,10 @@ Merged in 2024. Tracker: completed.
           "Paid",
           "approved",
           "Product",
-          undefined,
+          renamed,
           fileRevision,
-          git("show", `HEAD:${path}`) + "\n",
-          mode === "owner" || mode === "source" ? revision : undefined,
+          git("show", `HEAD:${renamed ?? path}`) + "\n",
+          ["owner", "source", "rename"].includes(mode) ? revision : undefined,
           mode === "assignment" ? revision : undefined,
         );
         if (mode === "source") {
@@ -21982,7 +21995,7 @@ Merged in 2024. Tracker: completed.
         }
         await processRevision(current);
       }
-      const detail = await read();
+      const detail = await read(renamed);
       if (mode === "assignment") {
         const status = decision === "keep-done" ? "done" : "in-progress";
         expect(detail.delivery.scopeChanged).toBeUndefined();
@@ -22006,7 +22019,7 @@ Merged in 2024. Tracker: completed.
         ]);
         return;
       }
-      if (["edited", "source", "restored"].includes(mode)) {
+      if (["edited", "source", "restored", "rename competing"].includes(mode)) {
         expect(detail.deliveryHistory[0]).toMatchObject({
           cause: "git",
           actor: null,

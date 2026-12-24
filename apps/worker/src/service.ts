@@ -6569,7 +6569,12 @@ async function recordExternalDelivery(
       select distinct on (s.stable_id) s.stable_id as story,a.actor_id as "actorId",u.name as actor
       from indexed_context_artifacts s
       join context_drafts d on d.workspace_id=${data.workspaceId} and d.connection_id=${data.connectionId}
-        and d.base_source_generation=${sourceGeneration} and d.path=s.path and d.artifact->>'id'=s.stable_id
+        and d.base_source_generation=${sourceGeneration} and d.artifact->>'id'=s.stable_id
+        and (d.path=s.path or (
+          d.published_revision=coalesce(s.story_status_revision,s.story_decision_revision)
+          and exists(select from indexed_context_artifacts original
+            where original.run_id=${previous?.id ?? null} and original.authoritative
+              and original.type='story' and original.stable_id=s.stable_id and original.path=d.path)))
         and d.status='published' and d.rendered_markdown=d.published_markdown
         and d.published_revision in (${data.revision},coalesce(s.story_status_revision,s.story_decision_revision,s.story_revision))
       join audit_events a on a.workspace_id=d.workspace_id and a.action='context_draft.publication_requested'
