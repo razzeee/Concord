@@ -373,6 +373,7 @@ import {
   draftSourceMatches,
   contextIndexRuns,
   reviewedStoryRevision,
+  reviewedStoryStatusRevision,
   contextReviews,
   createDatabase,
   diffFilesSeen,
@@ -11671,6 +11672,9 @@ export async function createApp(options: AppOptions) {
                 indexedReview: sql<
                   string | null
                 >`case when ${auditEvents.action}='story.delivery_reviewed' then ${reviewedStoryRevision(context.run.connectionId, sql`${auditEvents.metadata}`)} end`,
+                statusReview: sql<
+                  string | null
+                >`case when ${auditEvents.action}='story.delivery_reviewed' then ${reviewedStoryStatusRevision(context.run.connectionId, sql`${auditEvents.metadata}`)} end`,
               })
               .from(auditEvents)
               .where(
@@ -11703,10 +11707,10 @@ export async function createApp(options: AppOptions) {
         history
           ?.filter(
             (row) =>
-              row.action === "story.delivery_reviewed" && row.indexedReview,
+              row.action === "story.delivery_reviewed" && row.statusReview,
           )
-          .map(({ metadata, indexedReview, originalScope }) => [
-            indexedReview!,
+          .map(({ metadata, indexedReview, statusReview, originalScope }) => [
+            statusReview!,
             { delivery: metadata.delivery, originalScope, indexedReview },
           ]),
       );
@@ -11737,7 +11741,7 @@ export async function createApp(options: AppOptions) {
             acceptedPlacementSchema.safeParse(row.metadata.placement).data
               ?.acceptedVersion === (priority.failed ?? priority.version),
         );
-      const originalScope = review?.originalScope;
+      const originalScope = review?.indexedReview && review.originalScope;
       const reviewedPlacement =
         priority && platformExtensions.deliveryAction(context.access)
           ? placementFeedback(

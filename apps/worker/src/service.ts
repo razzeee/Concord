@@ -6932,42 +6932,56 @@ async function recordExternalDelivery(
         at: new Date().toISOString(),
         to: after.status,
       };
-      const separateTeam =
-        !published &&
-        (added.length || removed.length) &&
-        (publication ||
-          ((statusChanged || restoredStatus) &&
-            history?.some(
-              (entry) => entry.revision === story.assignmentStatusRevision,
-            )));
-      const decision = published ? story.storyRevision : story.fileRevision;
+      const decision = published ? story.storyRevision : story.statusRevision;
       const decisionIndex =
         changes?.findIndex(
           (_, index) =>
             (index ? changes[index - 1]!.revision : story.fileRevision) ===
             decision,
         ) ?? -1;
+      const laterChanges =
+        !published && (statusChanged || restoredStatus)
+          ? storyAssignmentChanges(history, story.assignmentStatusRevision)
+          : undefined;
       const priorTeam =
         !publication &&
         (statusChanged || statusPublication || assignmentPublication) &&
-        !separateTeam &&
         decision &&
         decisionIndex >= 0 &&
         (assignmentPublication || story.statusRevision === decision) &&
         changes &&
         changes.length > decisionIndex + 1;
-      const earlier = (field: "added" | "removed", handles: string[]) =>
-        priorTeam
-          ? handles.filter(
-              (handle) =>
-                !hasAssignee(changes[decisionIndex]![field] ?? [], handle) &&
-                changes
-                  .slice(decisionIndex + 1)
-                  .some((change) => hasAssignee(change[field] ?? [], handle)),
-            )
-          : [];
-      const priorAdded = earlier("added", externalAdded);
-      const priorRemoved = earlier("removed", externalRemoved);
+      const partition = (field: "added" | "removed", handles: string[]) => {
+        const prior: string[] = [];
+        const atDecision: string[] = [];
+        const later: string[] = [];
+        for (const handle of handles) {
+          const matches = (entry?: NonNullable<typeof history>[number]) =>
+            hasAssignee(entry?.[field] ?? [], handle);
+          if ((!published && publication) || laterChanges?.some(matches))
+            later.push(handle);
+          else if (
+            priorTeam &&
+            !matches(changes[decisionIndex]!) &&
+            changes.slice(decisionIndex + 1).some(matches)
+          )
+            prior.push(handle);
+          else if (laterChanges && !matches(history?.[laterChanges.length]))
+            later.push(handle);
+          else atDecision.push(handle);
+        }
+        return { prior, atDecision, later };
+      };
+      const {
+        prior: priorAdded,
+        atDecision: decisionAdded,
+        later: laterAdded,
+      } = partition("added", externalAdded);
+      const {
+        prior: priorRemoved,
+        atDecision: decisionRemoved,
+        later: laterRemoved,
+      } = partition("removed", externalRemoved);
       const priorStatus =
         assignmentPublication &&
         statusChanged &&
@@ -7029,19 +7043,11 @@ async function recordExternalDelivery(
             actor: publication?.actor ?? null,
             from:
               statusPublication && !scopeChanged ? after.status : before.status,
-            added: separateTeam
-              ? []
-              : externalAdded.filter(
-                  (handle) => published || !hasAssignee(priorAdded, handle),
-                ),
-            removed: separateTeam
-              ? []
-              : externalRemoved.filter(
-                  (handle) => published || !hasAssignee(priorRemoved, handle),
-                ),
+            added: published ? externalAdded : decisionAdded,
+            removed: published ? externalRemoved : decisionRemoved,
           },
         });
-      if (separateTeam)
+      if (laterAdded.length || laterRemoved.length)
         await recordAudit(tx, {
           ...deliveryAudit,
           actorId: null,
@@ -7050,8 +7056,8 @@ async function recordExternalDelivery(
             cause: "git",
             actor: null,
             from: after.status,
-            added,
-            removed,
+            added: laterAdded,
+            removed: laterRemoved,
           },
         });
     }

@@ -17085,6 +17085,10 @@ Merged in 2024. Tracker: completed.
     "legacy closed",
     "pending review",
     "assignment before index",
+    "Git addition before acceptance",
+    "Git removal before acceptance",
+    "Git edits around acceptance",
+    "Git removal after acceptance",
     "partial",
     "late acceptance",
     "reopened acceptance",
@@ -17350,6 +17354,22 @@ Merged in 2024. Tracker: completed.
         expect((await list()).delivery.status).toBe(accepted ? first : from);
         return;
       }
+      const ada = "@ada@team.example";
+      const sam = "@sam@team.example";
+      const removed = scenario === "Git removal before acceptance";
+      const removeLater = scenario === "Git removal after acceptance";
+      const both = scenario === "Git edits around acceptance" || removeLater;
+      const initialTeam = removed ? [ada] : removeLater ? [sam] : [];
+      const acceptedTeam = removed ? [] : [ada, ...(removeLater ? [sam] : [])];
+      const finalTeam =
+        both && !removeLater ? [ada, sam] : removed ? [] : [ada];
+      const gitHistory = scenario.startsWith("Git ")
+        ? await storyHistory(
+            { path, stage, processRevision, firstParents },
+            `delivery: {status: in-progress, assignees: ${JSON.stringify(initialTeam)}}`,
+          )
+        : undefined;
+      if (gitHistory) await gitHistory.indexHead();
       if (first === "in-review") await send("ready_for_review", 1);
       if (["draft", "closed", "rejected", "ready again"].includes(scenario)) {
         const id = crypto.randomUUID();
@@ -17404,7 +17424,24 @@ Merged in 2024. Tracker: completed.
         }
         return;
       }
-      const assigned = scenario === "assignment before index";
+      const assigned = scenario === "assignment before index" || !!gitHistory;
+      if (gitHistory) {
+        const { initial, commit, git } = gitHistory;
+        const team = initial.replace(
+          JSON.stringify(initialTeam),
+          JSON.stringify(acceptedTeam),
+        );
+        await commit(team);
+        const accepted = team.replace("in-progress", "in-review");
+        await commit(accepted);
+        acceptedRevision = git("rev-parse", "HEAD");
+        const current = accepted.replace(
+          JSON.stringify(acceptedTeam),
+          JSON.stringify(finalTeam),
+        );
+        if (both) await commit(current);
+        await commit(current.replace("Product", "Design"));
+      }
       if (assigned) await acceptReview(acceptedRevision);
       pr.merged = true;
       pr.merge_commit_sha = "b".repeat(40);
@@ -17635,7 +17672,43 @@ Merged in 2024. Tracker: completed.
           expect((await read()).deliveryReview.state).toBe("merged");
           await notifyReview(forge.id, reviewPayload, true);
         }
-        if (assigned) {
+        if (gitHistory) {
+          await gitHistory.indexHead();
+          const events = (await read()).deliveryHistory.filter(
+            (event: { cause: string }) =>
+              event.cause === "git" || event.cause === "linked-review",
+          );
+          expect.soft(events.slice(0, both ? 3 : 2)).toMatchObject([
+            ...(both
+              ? [
+                  {
+                    cause: "git",
+                    actor: null,
+                    from: "in-review",
+                    to: "in-review",
+                    added: removeLater ? [] : [sam],
+                    removed: removeLater ? [sam] : [],
+                  },
+                ]
+              : []),
+            {
+              cause: "linked-review",
+              actor: "Linked review",
+              from: "in-progress",
+              to: "in-review",
+              added: [],
+              removed: [],
+            },
+            {
+              cause: "git",
+              actor: null,
+              from: "in-progress",
+              to: "in-progress",
+              added: removed ? [] : [ada],
+              removed: removed ? [ada] : [],
+            },
+          ]);
+        } else if (assigned) {
           const current = "7".repeat(40);
           firstParents[current] = [acceptedRevision, head];
           await stage(
@@ -17673,7 +17746,7 @@ Merged in 2024. Tracker: completed.
         expect((await read()).deliveryReview).toMatchObject({
           state: "pending",
           status: "done",
-          ...(assigned && { assignees: ["@ada@team.example"] }),
+          ...(assigned && { assignees: finalTeam }),
         });
         expect(submissions).toBe(2);
         if (reopened) {
@@ -24301,6 +24374,8 @@ Merged in 2024. Tracker: completed.
     ["forge_review", "start", "skipped restored scope"],
     ["forge_review", "start", "skipped administrative"],
     ["forge_review", "start", "skipped assignment"],
+    ["forge_review", "in-review", "skipped assignment"],
+    ["forge_review", "start", "skipped assignment incomplete"],
     ["forge_review", "start", "skipped assignment scope"],
     ["forge_review", "start", "skipped assignment unrelated"],
     ["forge_review", "start", "skipped assignment reset"],
@@ -24453,7 +24528,7 @@ Merged in 2024. Tracker: completed.
         : "@ada@team.example";
       const currentTeam =
         reassigned || replacement ? ["@ada@team.example"] : [];
-      if (restored || gitTeam)
+      if (restored || gitTeam || timing.startsWith("skipped assignment"))
         decisionRevisions[pinnedRevision] = pinnedRevision;
       const nextStatus = completing
         ? "done"
@@ -25045,11 +25120,13 @@ Merged in 2024. Tracker: completed.
         if (timing !== "late" && timing !== "modified late" && !delayed)
           await notify(true);
         if (timing.startsWith("skipped assignment")) {
+          const starter = action === "start" ? ["@ada@team.example"] : [];
+          const sam = "@sam@team.example";
           if (timing.endsWith("unrelated"))
             firstParents[acceptedRevision] = [pinnedRevision];
           await stage(
             acceptedRevision,
-            'delivery: {status: in-progress, assignees: ["@ada@team.example","@sam@team.example"]}',
+            `delivery: {status: ${nextStatus}, assignees: ${JSON.stringify([...starter, sam])}}`,
             false,
             timing.endsWith("scope") ? "Refunded" : "Paid",
             "approved",
@@ -25060,7 +25137,12 @@ Merged in 2024. Tracker: completed.
             undefined,
             timing.endsWith("reset") ? "8".repeat(40) : mergeSha,
             timing.endsWith("scope") ? mergeSha : undefined,
-            [{ revision: mergeSha, added: ["@sam@team.example"] }],
+            [
+              { revision: mergeSha, added: [sam] },
+              ...(!timing.endsWith("incomplete")
+                ? [{ revision: pinnedRevision, added: starter }]
+                : []),
+            ],
           );
           await processRevision(acceptedRevision);
           const rows = await positions(headers);
@@ -25081,7 +25163,10 @@ Merged in 2024. Tracker: completed.
             },
           });
           expect(undo.statusCode, undo.body).toBe(409);
-          if (timing === "skipped assignment") {
+          if (
+            timing === "skipped assignment" ||
+            timing.endsWith("incomplete")
+          ) {
             expect(rows.map((row) => row.id)).toEqual([
               "alpha",
               "internal-0",
@@ -25090,6 +25175,31 @@ Merged in 2024. Tracker: completed.
             expect(card.priority.version).toBe(
               response.json().placementVersion,
             );
+            if (timing === "skipped assignment")
+              expect(detail.deliveryHistory).toMatchObject([
+                {
+                  cause: "git",
+                  actor: null,
+                  from: nextStatus,
+                  to: nextStatus,
+                  added: [sam],
+                  removed: [],
+                },
+                {
+                  cause: action,
+                  actor: "Administrator",
+                  from: "not-started",
+                  to: nextStatus,
+                  added: starter,
+                  removed: [],
+                },
+              ]);
+            else
+              expect(
+                detail.deliveryHistory.every(
+                  (event: { actor: string | null }) => event.actor === null,
+                ),
+              ).toBe(true);
           } else
             expect(card.priority.version).not.toBe(
               response.json().placementVersion,
