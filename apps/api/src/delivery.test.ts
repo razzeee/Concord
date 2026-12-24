@@ -13,9 +13,11 @@ test.each([
   ["draft", 130, "ready", 130, ["ready", "draft"]],
   ["ready", 130, "ready", 130, undefined],
   ["ready", 130, "synchronized", 140, "keep"],
-  ["ready", 130, "draft", "invalid", "keep"],
-  ["ready", 130, "draft", "", "keep"],
-  ["ready", "invalid", "draft", 120, undefined],
+  ["ready", 130, "draft", "invalid", ["ready", "draft"]],
+  ["ready", 130, "draft", "", ["ready", "draft"]],
+  ["ready", "invalid", "draft", 120, ["draft", "ready"]],
+  ["closed", "", "draft", "", ["closed", "draft"]],
+  ["closed", 130, "closed", "", "keep"],
   ["ready", 130, "closed", 140, undefined],
   ["closed", 130, "ready", 130, ["closed", "ready"]],
   ["ready", 130, "closed", 130, ["closed", "ready"]],
@@ -24,15 +26,49 @@ test.each([
   (prior, at, next, time, expected) => {
     const timestamp = (value: string | number) =>
       typeof value === "string" ? value : new Date(value * 1000).toISOString();
-    expect(
-      pendingReviewActions(
-        { signedAction: prior, sourceTimestamp: timestamp(at) },
-        next,
-        timestamp(time),
-      ),
-    ).toEqual(expected);
+    const result = pendingReviewActions(
+      { signedAction: prior, sourceTimestamp: timestamp(at) },
+      next,
+      timestamp(time),
+    );
+    expect(result).toEqual(
+      Array.isArray(expected)
+        ? expected.map((action) => {
+            const value = action === prior ? at : time;
+            return {
+              action,
+              timestamp: typeof value === "number" ? timestamp(value) : "",
+            };
+          })
+        : expected,
+    );
   },
 );
+
+test("pending actions retain only the latest dated ties and distinct undated evidence", () => {
+  const timestamp = "2026-01-01T00:00:00.000Z";
+  const pending = {
+    signedAction: "ready",
+    sourceTimestamp: timestamp,
+    tiedActions: ["ready", "draft"],
+  };
+  const alternatives = pendingReviewActions(pending, "closed", "");
+  expect(alternatives).toEqual([
+    { action: "ready", timestamp },
+    { action: "draft", timestamp },
+    { action: "closed", timestamp: "" },
+  ]);
+  const latest = { signedAction: "closed", sourceTimestamp: "", alternatives };
+  expect(pendingReviewActions(latest, "closed", "")).toEqual(alternatives);
+  expect(pendingReviewActions(latest, "opened", "2025-01-01T00:00:00Z")).toBe(
+    "keep",
+  );
+  const newer = "2026-01-02T00:00:00.000Z";
+  expect(pendingReviewActions(latest, "reopened", newer)).toEqual([
+    { action: "reopened", timestamp: newer },
+    { action: "closed", timestamp: "" },
+  ]);
+});
 
 test.each([
   ["opened", "done", null, 10, 5, "apply"],
@@ -62,6 +98,11 @@ test.each([
 );
 
 test.each([
+  ["opened", "not-started", false, null, "apply"],
+  ["reopened", "in-progress", false, null, "apply"],
+  ["opened", "done", false, null, "ignore"],
+  ["reopened", "done", false, 5, "ignore"],
+  ["reopened", "in-progress", false, 5, "ignore"],
   ["closed", "in-review", false, null, "apply"],
   ["synchronized", "in-review", true, null, "apply"],
   ["synchronized", "in-progress", true, null, "apply"],

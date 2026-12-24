@@ -19,6 +19,11 @@ const reviewActions = [
   "draft",
 ] as const;
 
+export type PendingReviewAction = {
+  action: (typeof reviewActions)[number];
+  timestamp: string;
+};
+
 export function pendingReviewActions(
   pending: Record<string, unknown>,
   action: string,
@@ -31,16 +36,35 @@ export function pendingReviewActions(
     pending.signedTimestamp ?? pending.sourceTimestamp,
   );
   const incoming = requestTimestamp(timestamp);
-  if (previous > incoming) return "keep";
-  if (!incoming || previous !== incoming) return;
-  const tied = reviewActions.filter(
-    (value) =>
+  const saved = Array.isArray(pending.alternatives)
+    ? pending.alternatives.slice(0, reviewActions.length)
+    : [];
+  const times = new Map<string, string>();
+  for (const value of reviewActions) {
+    const entry = saved.find((candidate) => candidate?.action === value);
+    if (entry) times.set(value, requestTimestamp(entry.timestamp));
+    else if (
       value === prior ||
-      value === action ||
       (Array.isArray(pending.tiedActions) &&
-        pending.tiedActions.includes(value)),
+        pending.tiedActions.includes(value))
+    )
+      times.set(value, previous);
+  }
+  const latest = [...times.values()].sort().at(-1) ?? previous;
+  if (incoming && incoming < latest) return "keep";
+  if (!incoming && times.get(action)) return "keep";
+  times.set(action, incoming);
+  const newest = incoming > latest ? incoming : latest;
+  const alternatives: PendingReviewAction[] = [];
+  for (const value of reviewActions) {
+    const time = times.get(value);
+    if (time === newest || time === "")
+      alternatives.push({ action: value, timestamp: time });
+  }
+  if (alternatives.length < 2) return;
+  return alternatives.sort(
+    (a, b) => Number(!!b.timestamp) - Number(!!a.timestamp),
   );
-  return tied.length > 1 ? tied : undefined;
 }
 
 export function reviewTransition({
@@ -66,7 +90,7 @@ export function reviewTransition({
   if (!Number.isFinite(at) || at === manual) {
     if (!verified) return "verify";
     if (manual !== null || status === "done") return "ignore";
-    return action === "closed" || signedReadiness ? "apply" : "ignore";
+    return action !== "synchronized" || signedReadiness ? "apply" : "ignore";
   }
   if (action === "opened") return previous === null ? "apply" : "ignore";
   if (action === "reopened") return "apply";

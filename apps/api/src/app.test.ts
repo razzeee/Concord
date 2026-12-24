@@ -14265,7 +14265,7 @@ Merged in 2024. Tracker: completed.
 
   async function linkedReviewFixture(
     provider: "github" | "forgejo" | "gitlab",
-    draftOnly = false,
+    draftOnly: boolean | "unobserved" = false,
     startWork: boolean | "missed opening" = false,
     external = false,
     designStory?: string,
@@ -14502,8 +14502,10 @@ Merged in 2024. Tracker: completed.
         cause: status === "done" ? "done" : "linked-review",
       });
     }
-    if (!external && startWork !== "missed opening") await send("opened", 0);
-    if (!startWork && !external) await accepted("in-progress");
+    if (!external && draftOnly !== "unobserved") {
+      if (startWork !== "missed opening") await send("opened", 0);
+      if (!startWork) await accepted("in-progress");
+    }
     pr.draft = false;
     const ready =
       provider === "github"
@@ -18144,6 +18146,113 @@ Merged in 2024. Tracker: completed.
     expect(writes()).toBe(2);
   }, 60000);
 
+  test.each(["opened", "reopened"])(
+    "Retry reconciles a verified undated GitLab %s action",
+    async (action) => {
+      const {
+        send,
+        pr,
+        created,
+        retry,
+        writes,
+        index,
+        read,
+        boardDelivery,
+        accepted,
+      } = await linkedReviewFixture(
+        "gitlab",
+        action === "opened" ? "unobserved" : false,
+      );
+      if (action === "reopened") {
+        await send("closed", 2);
+        await accepted("in-progress");
+      }
+      const initial = writes();
+      pr.state = "opened";
+      pr.updated_at = new Date(Date.parse(created) + 140000).toISOString();
+      const deliveryId = crypto.randomUUID();
+      await send(action, "", { ...pr }, deliveryId);
+      expect((await read()).delivery).toMatchObject({
+        status: initial ? "in-progress" : "not-started",
+        uncertain: true,
+        canRetry: true,
+      });
+      await retry();
+      expect(writes()).toBe(initial + 1);
+      await index(head, "", true);
+      await send(action, "", { ...pr }, deliveryId);
+      await retry();
+      expect(writes()).toBe(initial + 1);
+      for (const delivery of [(await read()).delivery, await boardDelivery()])
+        expect(delivery).toEqual({ status: "in-review", assignees: [] });
+    },
+    60000,
+  );
+
+  test.each([
+    ["draft", 130, "", false],
+    ["closed", 130, "", false],
+    ["draft", "", "", false],
+    ["closed", "", "", false],
+    ["draft", 130, "", true],
+    ["closed", 130, "", true],
+    ["draft", "", 130, true],
+    ["closed", "", 130, true],
+  ] as const)(
+    "Retry selects a verified close after %s first, draft at %s, close at %s, manual=%s",
+    async (first, draftTime, closeTime, manual) => {
+      const {
+        send,
+        ready,
+        pr,
+        created,
+        retry,
+        writes,
+        index,
+        read,
+        boardDelivery,
+      } = await linkedReviewFixture("gitlab", false, manual);
+      const initial = writes();
+      pr.updated_at = new Date(Date.parse(created) + 140000).toISOString();
+      pr.draft = true;
+      const firstId = crypto.randomUUID();
+      const deliver = (action: string, id = crypto.randomUUID()) => {
+        const time = action === "draft" ? draftTime : closeTime;
+        return send(action === "draft" ? ready : "closed", time, { ...pr }, id);
+      };
+      await deliver(first, firstId);
+      await deliver(first === "draft" ? "closed" : "draft");
+      expect((await read()).delivery).toMatchObject({
+        status: "in-review",
+        uncertain: true,
+        canRetry: true,
+      });
+      expect(writes()).toBe(initial);
+      pr.state = "closed";
+      const apply = !manual || !!closeTime;
+      if (first === "draft" && manual && !closeTime) {
+        const latest = pr.updated_at;
+        pr.updated_at = new Date(Date.parse(created) + 120000).toISOString();
+        await retry(503);
+        expect((await read()).delivery.uncertain).toBe(true);
+        expect(writes()).toBe(initial);
+        pr.updated_at = latest;
+      }
+      await retry();
+      expect(writes()).toBe(initial + Number(apply));
+      if (apply) await index(head, "", true);
+      await deliver(first, firstId);
+      await retry();
+      expect(writes()).toBe(initial + Number(apply));
+      for (const delivery of [(await read()).delivery, await boardDelivery()])
+        expect(delivery).toEqual({
+          status: apply ? "in-progress" : "in-review",
+          assignees: [],
+        });
+    },
+    60000,
+  );
+
   test.each(["closed", "malformed close", "draft", "ready", "manual close"])(
     "Retry reconciles undated GitLab %s against live evidence",
     async (mode) => {
@@ -18159,19 +18268,8 @@ Merged in 2024. Tracker: completed.
         retry,
         writes,
         index,
+        accepted,
       } = await linkedReviewFixture("gitlab", mode === "ready", manual);
-      const checkPublication = async (status: string) => {
-        await index(head, "", true);
-        const detail = await read();
-        expect(detail.delivery.status).toBe(status);
-        expect(detail.deliveryHistory[0]).toMatchObject({
-          cause: "linked-review",
-          to: status,
-        });
-        expect(detail.deliveryHistory).toContainEqual(
-          expect.objectContaining({ mergeOutcome: "write-failed" }),
-        );
-      };
       const initial = writes();
       const before = mode === "ready" ? "in-progress" : "in-review";
       const after = manual || mode === "ready" ? "in-review" : "in-progress";
@@ -18183,8 +18281,6 @@ Merged in 2024. Tracker: completed.
         closing ? "closed" : ready,
         mode === "malformed close" ? "bad-date" : "",
         { ...pr },
-        crypto.randomUUID(),
-        manual ? 202 : 503,
       );
       expect((await read()).delivery).toMatchObject({
         status: before,
@@ -18198,7 +18294,7 @@ Merged in 2024. Tracker: completed.
       expect(writes()).toBe(initial);
       await retry();
       expect(writes()).toBe(initial + Number(!manual));
-      if (!manual) await checkPublication(after);
+      if (!manual) await accepted(after);
       await retry();
       expect(writes()).toBe(initial + Number(!manual));
       for (const delivery of [(await read()).delivery, await boardDelivery()])
@@ -18213,10 +18309,10 @@ Merged in 2024. Tracker: completed.
       }
       if (mode === "ready") {
         pr.draft = true;
-        await send(ready, "", { ...pr }, crypto.randomUUID(), 503);
+        await send(ready, "", { ...pr });
         await retry();
         expect(writes()).toBe(initial + 2);
-        await checkPublication("in-progress");
+        await accepted("in-progress");
       }
     },
     60000,
