@@ -19874,9 +19874,16 @@ Merged in 2024. Tracker: completed.
     ).toEqual({ status: "done", assignees: ["@ada@team.example"] });
   }, 30000);
 
-  test.each(["ada", "sam"])(
-    "a Git restoration only reassigns %s after Sam rejoins",
-    async (restored) => {
+  test.each([
+    { restored: "ada" },
+    { restored: "sam" },
+    { restored: "sam", add: true },
+    { restored: "sam", remove: true, scope: true },
+    { restored: "ada", add: true, scope: true },
+    { restored: "sam", add: true, status: true, scope: true },
+  ])(
+    "a Git restoration only reassigns verified Handles after Sam rejoins: %j",
+    async ({ restored, add, remove, scope, status }) => {
       const { stage, processRevision, workspaceId, headers, path, base, read } =
         await deliveryFixture();
       const ada = "@ada@team.example",
@@ -19928,35 +19935,41 @@ Merged in 2024. Tracker: completed.
       expect((await read()).deliveryCleanup).toEqual([sam]);
       const current = "c".repeat(40);
       const handle = restored === "ada" ? ada : sam;
+      const extra = "@lee@team.example";
+      const team = [...(remove ? [] : [ada]), sam, ...(add ? [extra] : [])];
       await stage(
         current,
-        content,
+        `delivery: {status: ${status ? "in-progress" : "in-review"}, assignees: ${JSON.stringify(team)}}`,
         false,
-        "Paid",
+        scope ? "Refunded" : "Paid",
         "approved",
         "Product",
         undefined,
         current,
         undefined,
         undefined,
-        pinnedRevision,
-        undefined,
+        status || scope ? undefined : pinnedRevision,
+        scope && !status ? pinnedRevision : undefined,
         [
-          { revision: "b".repeat(40), added: [handle] },
+          {
+            revision: "b".repeat(40),
+            added: [handle, ...(add ? [extra] : [])],
+          },
           { revision: pinnedRevision, added: [] },
         ],
       );
       await processRevision(current);
       const detail = await read();
       expect(detail.delivery.assignees).toEqual(
-        restored === "ada" ? [ada] : [ada, sam],
+        restored === "ada" ? [ada] : remove ? [sam] : [ada, sam],
       );
       expect(detail.deliveryCleanup).toEqual(
         restored === "ada" ? [sam] : undefined,
       );
       expect(detail.deliveryHistory[0]).toMatchObject({
         cause: "git",
-        added: [handle],
+        added: [handle, ...(add ? [extra] : [])],
+        removed: remove ? [ada] : [],
       });
       expect(
         (

@@ -168,17 +168,17 @@ export function storyHistoryChange(previous: string, current: string) {
     const newTeam = storyDeliverySchema.safeParse(
       after.properties.delivery,
     ).data;
-    if (
-      oldTeam &&
-      newTeam &&
-      oldTeam.status === newTeam.status &&
-      !isDeepStrictEqual(oldTeam.assignees, newTeam.assignees)
-    ) {
+    if (oldTeam && newTeam && !isDeepStrictEqual(oldTeam, newTeam)) {
       const previousHandles = new Set(
         oldTeam.assignees.map((handle) => handle.toLowerCase()),
       );
       return {
-        kind: scopeChanged ? "scope" : "assignment",
+        kind:
+          oldTeam.status !== newTeam.status
+            ? "status"
+            : scopeChanged
+              ? "scope"
+              : "assignment",
         added: newTeam.assignees.filter(
           (handle) => !previousHandles.has(handle.toLowerCase()),
         ),

@@ -318,7 +318,10 @@ describe("repository runner", () => {
     const admin = await commit();
     await writeFile(
       join(directory, renamed),
-      story.replace("done", "in-progress"),
+      story
+        .replace("done", "in-progress")
+        .replace("@ada", "@lee")
+        .replace("Paid", "Refunded"),
     );
     const changed = await commit();
     await writeFile(join(directory, renamed), story);
@@ -350,6 +353,11 @@ describe("repository runner", () => {
             item.path === path || item.path === renamed,
         );
       expect(file.storyRevision).toBe(revision);
+      if (revision === restored)
+        expect(file.storyAssignmentHistory.slice(0, 2)).toEqual([
+          { revision: changed, added: ["@ada@team.example"] },
+          { revision: admin, added: ["@lee@team.example"] },
+        ]);
       if (revision === admin)
         expect(file.storyAssignmentHistory).toEqual([
           { revision: restoredTeam, added: [] },

@@ -6780,8 +6780,18 @@ async function recordExternalDelivery(
         for (const ref of deliveryEventSchema.parse(metadata).added)
           original.add(ref.toLowerCase());
     const current = new Set(after.assignees.map((ref) => ref.toLowerCase()));
+    const history = story.assignmentHistory;
+    const boundary =
+      history?.findIndex(
+        (entry) => entry.revision === (skipped?.revision ?? old?.fileRevision),
+      ) ?? -1;
+    const reassigned = new Set<string>();
+    if (!published && history && boundary >= 0)
+      for (const entry of history.slice(0, boundary + 1))
+        for (const handle of entry.added) reassigned.add(handle.toLowerCase());
     const added = after.assignees.filter(
-      (ref) => !original.has(ref.toLowerCase()),
+      (ref) =>
+        !original.has(ref.toLowerCase()) || reassigned.has(ref.toLowerCase()),
     );
     const removed = before.assignees.filter(
       (ref) =>
@@ -6801,27 +6811,12 @@ async function recordExternalDelivery(
       !!(skipped?.revision ?? old?.storyRevision) &&
       story.storyRevision !== (skipped?.revision ?? old?.storyRevision) &&
       before.status === after.status &&
-      !added.length &&
+      added.every((ref) => original.has(ref.toLowerCase())) &&
       !removed.length &&
       story.properties.delivery !== undefined;
     const restoredStatus =
       restored &&
       story.statusRevision !== (skipped?.revision ?? old?.statusRevision);
-    if (restored && story.assignmentHistory) {
-      const boundary = story.assignmentHistory.findIndex(
-        (entry) => entry.revision === (skipped?.revision ?? old?.fileRevision),
-      );
-      if (boundary >= 0) {
-        const reassigned = story.assignmentHistory
-          .slice(0, boundary + 1)
-          .flatMap((entry) => entry.added);
-        added.push(
-          ...after.assignees.filter((handle) =>
-            hasAssignee(reassigned, handle),
-          ),
-        );
-      }
-    }
     const scopeChanged =
       changed &&
       ((before.status === "done" && after.status === "done") ||
