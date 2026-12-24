@@ -19061,6 +19061,152 @@ Merged in 2024. Tracker: completed.
     return { root, git };
   }
 
+  test.each([
+    "skipped status",
+    "skipped team",
+    "indexed status",
+    "indexed team",
+    "skipped unplaced",
+    "indexed unplaced",
+    "owner",
+    "source",
+  ])(
+    "direct move after Git restoration: %s",
+    async (mode) => {
+      const {
+        index,
+        stage,
+        processRevision,
+        read,
+        headers,
+        base,
+        path,
+        workspaceId,
+      } = await deliveryFixture("approved", {
+        alpha: "in-progress",
+        beta: "in-progress",
+      });
+      await index(pinnedRevision, "delivery: {status: not-started}");
+      const list = async () =>
+        (
+          await app.inject({
+            headers,
+            url: `${base}/artifacts?type=story&storyWork=true`,
+          })
+        )
+          .json()
+          .artifacts.sort(
+            (
+              a: { priority: { position: number } },
+              b: { priority: { position: number } },
+            ) => a.priority.position - b.priority.position,
+          );
+      const initial = await list();
+      const placed = !mode.includes("unplaced");
+      let writes = 0;
+      publishStory = async (input) => {
+        repositoryFiles = input.files;
+        head = String(++writes).repeat(40);
+        return { revision: head, branch: input.branch, filesWritten: 1 };
+      };
+      const move = await app.inject({
+        headers,
+        method: "POST",
+        url: `${base}/stories/delivery`,
+        payload: {
+          path,
+          action: "start",
+          baseRevision: pinnedRevision,
+          ...(placed && {
+            placement: {
+              version: initial[2].priority.version,
+              side: "after",
+              anchor: "alpha",
+              anchorVersion: initial[0].priority.version,
+            },
+          }),
+        },
+      });
+      expect(move.statusCode, move.body).toBe(200);
+      const published = head;
+      const version = move.json().placementVersion;
+      const indexed = mode.startsWith("indexed");
+      if (indexed) {
+        await stage(
+          published,
+          "",
+          true,
+          "Paid",
+          "approved",
+          "Product",
+          undefined,
+          published,
+        );
+        await processRevision(published, true);
+      }
+      const current = "c".repeat(40);
+      await stage(
+        current,
+        'delivery: {status: in-progress, assignees: ["@ada@team.example"]}',
+        false,
+        "Paid",
+        "approved",
+        mode === "owner" ? "Design" : "Product",
+        undefined,
+        current,
+        undefined,
+        mode === "owner" || mode === "source" ? published : undefined,
+        mode.endsWith("team") ? published : undefined,
+      );
+      if (mode === "source") {
+        await database.db
+          .update(repositoryConnections)
+          .set({ sourceGeneration: 2 })
+          .where(eq(repositoryConnections.workspaceId, workspaceId));
+        await database.db
+          .update(repositoryRevisions)
+          .set({ sourceGeneration: 2 })
+          .where(eq(repositoryRevisions.revision, current));
+      }
+      await processRevision(current);
+      const detail = await read();
+      const rows = await list();
+      const card = rows.find((row: { id: string }) => row.id === "internal-0");
+      const undo = (baseRevision: string) =>
+        app.inject({
+          headers,
+          method: "POST",
+          url: `${base}/stories/delivery`,
+          payload: {
+            path,
+            action: "undo",
+            baseRevision,
+            ...(placed && { placement: { version } }),
+          },
+        });
+      if (mode === "owner") {
+        expect(detail.reviewedPlacement?.applied).toBe(true);
+        expect((await undo(published)).statusCode).toBe(200);
+        return;
+      }
+      expect((await undo(published)).statusCode).toBe(409);
+      expect((await undo(current)).statusCode).toBe(409);
+      expect(detail.reviewedPlacement).toBeUndefined();
+      expect(card.priority.reviewedPlacement).toBeUndefined();
+      expect(detail.deliveryHistory[0]).toMatchObject({
+        cause: "git",
+        actor: null,
+      });
+      expect(rows.map((row: { id: string }) => row.id)).toEqual(
+        indexed && placed
+          ? ["alpha", "internal-0", "beta"]
+          : ["internal-0", "alpha", "beta"],
+      );
+      expect(writes).toBe(1);
+    },
+    60000,
+  );
+
   test.each([false, true, "revert", "revert placed"] as const)(
     "a lost push response places a Story once and Undo restores its neighbors, skipped revision: %s",
     async (skip) => {
@@ -19828,6 +19974,7 @@ Merged in 2024. Tracker: completed.
     "status then Git reversal",
     "changed criteria",
     "indexed before criteria change",
+    "indexed before team restoration",
     "another actor",
     "reverted",
     "changed team",
@@ -19995,6 +20142,19 @@ Merged in 2024. Tracker: completed.
         ]);
         return;
       }
+      if (scenario === "indexed before team restoration") {
+        await stage(
+          assigned,
+          "",
+          true,
+          "Paid",
+          "approved",
+          "Product",
+          undefined,
+          assigned,
+        );
+        await processRevision(assigned, true);
+      }
       if (scenario === "indexed before criteria change")
         await processRevision(assigned, true);
       if (scenario === "multiple" || scenario === "another actor") {
@@ -20040,6 +20200,7 @@ Merged in 2024. Tracker: completed.
         scenario === "owner edit" || scenario === "rename"
           ? assigned
           : undefined,
+        scenario === "indexed before team restoration" ? assigned : undefined,
       );
       if (scenario === "other source")
         await database.db
@@ -20589,6 +20750,9 @@ Merged in 2024. Tracker: completed.
     ["forge_review", "start", "modified late"],
     ["forge_review", "start", "modified recovered"],
     ["forge_review", "start", "restored head"],
+    ["forge_review", "start", "indexed restored status"],
+    ["forge_review", "start", "indexed restored team"],
+    ["forge_review", "start", "indexed restored unplaced"],
     ["forge_review", "start", "skipped restored status"],
     ["forge_review", "start", "skipped restored team"],
     ["forge_review", "start", "skipped restored scope"],
@@ -20647,6 +20811,7 @@ Merged in 2024. Tracker: completed.
         timing &&
         ![
           "later index",
+          "indexed restored unplaced",
           "later skipped unplaced",
           "removed",
           "later source",
@@ -21107,6 +21272,66 @@ Merged in 2024. Tracker: completed.
         if (premerge) await processRevision(beforeMerge);
         if (timing !== "late" && timing !== "modified late" && !delayed)
           await notify(true);
+        if (timing.startsWith("indexed restored")) {
+          const content =
+            'delivery: {status: in-progress, assignees: ["@ada@team.example"]}';
+          await stage(
+            acceptedRevision,
+            content,
+            false,
+            "Paid",
+            "approved",
+            "Product",
+            undefined,
+            acceptedRevision,
+          );
+          await processRevision(acceptedRevision);
+          expect((await read()).reviewedUndoUntil).toBeTruthy();
+          const current = "9".repeat(40);
+          await stage(
+            current,
+            content,
+            false,
+            "Paid",
+            "approved",
+            "Product",
+            undefined,
+            current,
+            undefined,
+            undefined,
+            timing.endsWith("team") ? acceptedRevision : undefined,
+          );
+          await processRevision(current);
+          await notify(true);
+          const detail = await read();
+          expect(detail.deliveryHistory[0]).toMatchObject({
+            cause: "git",
+            actor: null,
+          });
+          expect(detail.reviewedUndoUntil).toBeUndefined();
+          expect(detail.reviewedPlacement).toBeUndefined();
+          expect(
+            (await positions()).find((row) => row.id === "internal-0")
+              ?.priority,
+          ).not.toHaveProperty("reviewedPlacement");
+          for (const baseRevision of [acceptedRevision, current]) {
+            const undo = await app.inject({
+              headers,
+              method: "POST",
+              url: `${base}/stories/delivery`,
+              payload: {
+                path,
+                action: "undo",
+                baseRevision,
+                ...(placed && {
+                  placement: { version: response.json().placementVersion },
+                }),
+              },
+            });
+            expect(undo.statusCode, undo.body).toBe(409);
+          }
+          return;
+        }
         if (
           timing.startsWith("modified") ||
           timing.startsWith("skipped restored")

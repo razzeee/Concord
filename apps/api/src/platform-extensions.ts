@@ -6267,6 +6267,7 @@ export function registerPlatformExtensionRoutes(
               and a.metadata->>'mergeRevision' is not null
               and ${indexedReviewRevision(repo.id, sql`a.metadata`)}=${baseRevision})
             or (a.target_id=${base.stableId} and a.action='story.delivery'
+              and a.metadata->>'sourceGeneration'=${String(repo.sourceGeneration)}
               and a.metadata->>'connectionId'=${repo.id} and a.metadata->>'revision'=r.accepted_revision
               and a.metadata#>>'{placement,acceptedVersion}'=r.requested_version::text))
           order by a.id desc limit 1`);
@@ -6298,10 +6299,18 @@ export function registerPlatformExtensionRoutes(
         (last.metadata.sourceGeneration !== undefined &&
           last.metadata.sourceGeneration !== repo.sourceGeneration) ||
         (!reversal && last.actorId !== ctx.user.id) ||
-        (revision !== baseRevision && revision !== run.revision)
+        (revision !== last.metadata.revision && revision !== run.revision)
       )
         throw conflict;
       reversal ??= deliveryEventSchema.parse(last.metadata);
+      if (
+        last.metadata.cause !== "git" &&
+        reversal.from !== reversal.to &&
+        revision !== last.metadata.revision &&
+        (base.storyDecisionRevision ?? base.storyRevision) !==
+          last.metadata.revision
+      )
+        throw conflict;
       const original = accepted
         ? acceptedPlacementSchema.parse(accepted)
         : undefined;

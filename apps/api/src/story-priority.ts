@@ -56,7 +56,9 @@ export function originalDeliveryScope(
   metadata: SQL,
 ) {
   const revision = sql`coalesce(${metadata}#>>'{delivery,scopeRevision}',${metadata}->>'scopeRevision')`;
-  return sql<boolean>`(${revision} is null or ${unchangedPlacementScope(run, story, revision)})`;
+  return sql<boolean>`(coalesce(${metadata}->>'sourceGeneration','1')=
+    (select source_generation::text from repository_connections where id=${run.connectionId})
+    and (${revision} is null or ${unchangedPlacementScope(run, story, revision)}))`;
 }
 export type PriorityColumns = Map<
   string,

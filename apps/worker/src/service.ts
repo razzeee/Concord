@@ -6482,6 +6482,9 @@ async function recordExternalDelivery(
     .select({
       run: indexedContextArtifacts.runId,
       decisionRevision: indexedContextArtifacts.storyDecisionRevision,
+      statusRevision: sql<
+        string | null
+      >`coalesce(${indexedContextArtifacts.storyReviewStatusRevision},${indexedContextArtifacts.storyStatusRevision},${indexedContextArtifacts.storyDecisionRevision},${indexedContextArtifacts.storyRevision})`,
       storyRevision: sql<
         string | null
       >`coalesce(${indexedContextArtifacts.storyDecisionRevision},${indexedContextArtifacts.storyRevision})`,
@@ -6848,6 +6851,20 @@ async function recordExternalDelivery(
         ),
     );
     const changed = old && storyScopeChanged(old, story);
+    const restored =
+      !published &&
+      !changed &&
+      !!story.storyRevision &&
+      !!(skipped?.revision ?? old?.storyRevision) &&
+      story.storyRevision !== (skipped?.revision ?? old?.storyRevision) &&
+      before.status === after.status &&
+      !added.length &&
+      !removed.length &&
+      story.properties.delivery !== undefined;
+    const restoredStatus =
+      restored &&
+      story.statusRevision !== (skipped?.revision ?? old?.statusRevision);
+    if (restored && !restoredStatus) added.push(...after.assignees);
     const scopeChanged =
       changed &&
       ((before.status === "done" && after.status === "done") ||
@@ -6855,6 +6872,7 @@ async function recordExternalDelivery(
           (after.status === "in-progress" || after.status === "in-review")));
     if (
       !scopeChanged &&
+      !restored &&
       before.status === after.status &&
       !added.length &&
       !removed.length
@@ -6898,6 +6916,7 @@ async function recordExternalDelivery(
               : "reopen"
             : "git",
           ...(scopeChanged && { scopeChanged: !publication }),
+          ...(restoredStatus && { scopeChanged: false }),
           actor: publication?.actor ?? null,
           from: before.status,
           added: published || publication ? [] : added,
