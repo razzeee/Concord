@@ -198,7 +198,7 @@ services:
       default:
         aliases:
           - agentsview-${AGENTSVIEW_WORKSPACE_ID:-disabled}
-    image: ghcr.io/kenn-io/agentsview:0.52.0@sha256:8ecbb9ea39d7837e25a39070d261260f2b711ee636a77f1e3743bdeef7425b33
+    image: ghcr.io/kenn-io/agentsview:0.53.0@sha256:9d80e8e72182d65cc458145bc21aa48254d0fc22ab041ae89855fba5b005155e
     command:
       [
         "serve",
