@@ -20764,6 +20764,7 @@ Merged in 2024. Tracker: completed.
     "changed column",
     "newer assignment",
     "unrelated revision",
+    "missing revision",
     "destination reorder",
     "failed undo",
     "reviewed failed undo",
@@ -20772,14 +20773,18 @@ Merged in 2024. Tracker: completed.
   ])(
     "Board column Undo with an interleaved %s",
     async (mode) => {
-      const { index, headers, path, base, workspaceId, adminId } =
-        await deliveryFixture("approved", {
-          alpha: "done",
-          beta: mode === "first" ? "done" : "in-progress",
-          charlie: mode === "hidden neighbor" ? "in-progress" : "done",
-          delta: "done",
-          echo: "in-progress",
-        });
+      const fixture = await deliveryFixture("approved", {
+        alpha: "done",
+        beta: mode === "first" ? "done" : "in-progress",
+        charlie: mode === "hidden neighbor" ? "in-progress" : "done",
+        delta: "done",
+        echo: "in-progress",
+      });
+      const { index, headers, path, base, workspaceId, adminId } = fixture;
+      const history =
+        mode === "unrelated revision"
+          ? await storyHistory(fixture, "delivery: {status: in-progress}")
+          : undefined;
       await index(pinnedRevision, "delivery: {status: in-progress}");
       const hideNeighbor = async () => {
         if (mode === "hidden neighbor")
@@ -20835,7 +20840,11 @@ Merged in 2024. Tracker: completed.
       let writes = 0;
       publishStory = async (input) => {
         repositoryFiles = input.files;
-        head = String(++writes).repeat(40);
+        writes++;
+        if (history) await history.commit(input.files[0]!.content);
+        head = history
+          ? history.git("rev-parse", "HEAD")
+          : String(writes).repeat(40);
         return { revision: head, branch: input.branch, filesWritten: 1 };
       };
       const change = (undo = false) =>
@@ -20905,8 +20914,26 @@ Merged in 2024. Tracker: completed.
         expect(writes).toBe(1);
         return;
       }
-      if (mode === "unrelated revision") {
+      if (mode === "missing revision") {
         await index("b".repeat(40), "delivery: {status: done}");
+        const undo = await app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/delivery`,
+          payload: {
+            path,
+            baseRevision: accepted,
+            action: "undo",
+            placement: { version: moved.json().placementVersion },
+          },
+        });
+        expect(undo.statusCode).toBe(409);
+        expect(writes).toBe(1);
+        return;
+      }
+      if (history) {
+        await history.unrelated();
+        await history.indexHead();
         expect(
           (await list()).find((s) => s.id === "internal-0")?.priority,
         ).toMatchObject({
@@ -21081,13 +21108,15 @@ Merged in 2024. Tracker: completed.
     60000,
   );
 
-  test.each(["owner edit", "assignment"])(
+  test.each(["owner edit", "assignment", "missing evidence"])(
     "first Board placement survives a later %s before indexing",
     async (scenario) => {
-      const { index, read, headers, path, base } = await deliveryFixture(
-        "approved",
-        { alpha: "in-progress", beta: "in-progress" },
-      );
+      const fixture = await deliveryFixture("approved", {
+        alpha: "in-progress",
+        beta: "in-progress",
+      });
+      const { index, read, headers, path, base } = fixture;
+      const history = await storyHistory(fixture, "");
       await index(pinnedRevision, "");
       const list = async () =>
         (
@@ -21106,7 +21135,8 @@ Merged in 2024. Tracker: completed.
       const [alpha, , story] = await list();
       publishStory = async (input) => {
         repositoryFiles = input.files;
-        head = head === pinnedRevision ? "e".repeat(40) : "f".repeat(40);
+        await history.commit(input.files[0]!.content);
+        head = history.git("rev-parse", "HEAD");
         return { revision: head, branch: input.branch, filesWritten: 1 };
       };
       const move = await app.inject({
@@ -21141,17 +21171,21 @@ Merged in 2024. Tracker: completed.
           },
         });
         expect(assign.statusCode, assign.body).toBe(200);
-        await index(head, "", true);
+        await fixture.processRevision(
+          await history.stageHead(false, true),
+          true,
+        );
+      } else if (scenario === "missing evidence") {
+        await index("c".repeat(40), "delivery: {status: in-progress}");
+        expect((await list())[0].id).toBe("internal-0");
+        expect((await read()).reviewedPlacement).toBeUndefined();
+        return;
       } else {
         expect(repositoryFiles[0]!.content).toContain("@ada@team.example");
-        await index(
-          "c".repeat(40),
-          'delivery: {status: in-progress, assignees: ["@ada@team.example"]}',
-          false,
-          "Paid",
-          "approved",
-          "Design",
+        await history.commit(
+          repositoryFiles[0]!.content.replace("Product", "Design"),
         );
+        await history.indexHead();
       }
       const version = move.json().placementVersion;
       const moved = await list();

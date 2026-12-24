@@ -813,6 +813,13 @@
       "when": 1797349333268,
       "tag": "0115_story_assignment_history",
       "breakpoints": true
+    },
+    {
+      "idx": 116,
+      "version": "7",
+      "when": 1797349333269,
+      "tag": "0116_story_assignment_placement",
+      "breakpoints": true
     }
   ]
 }
