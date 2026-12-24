@@ -315,6 +315,8 @@ describe("repository runner", () => {
     const restoredCriteria = await commit("Product", "Sam");
     await commit("Design", "Sam", "x".repeat(513 * 1024));
     const afterLargeFile = await commit("Design", "Sam");
+    const owners = [];
+    for (let i = 0; i < 9; i++) owners.push(await commit(`Team${i}`, "Sam"));
     app = await createRunnerApp({
       token,
       checkoutRoot: await mkdtemp(join(testRoot, "werkli-runner-")),
@@ -329,6 +331,8 @@ describe("repository runner", () => {
       [final, edited],
       [restoredCriteria, restoredCriteria],
       [afterLargeFile, afterLargeFile],
+      [owners[7], afterLargeFile],
+      [owners[8], owners[0]],
     ]) {
       const response = await app.inject({
         method: "POST",

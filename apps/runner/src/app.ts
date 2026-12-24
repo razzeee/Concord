@@ -648,6 +648,7 @@ async function ensureRevision(
 }
 
 type StoryVersion = { revision: string; object: string };
+const maxPriorStoryVersions = 8;
 
 async function readStoryHistory(
   mirror: string,
@@ -763,7 +764,7 @@ async function readStoryDates(
           } else if (
             !typeChanges.has(field) &&
             object &&
-            versions.get(field)!.length < 8
+            versions.get(field)!.length < maxPriorStoryVersions
           )
             versions.get(field)!.push({ revision: storyRevision, object });
           if (change === "T") typeChanges.add(field);
