@@ -6933,11 +6933,22 @@ async function recordExternalDelivery(
         to: after.status,
       };
       const decision = published ? story.storyRevision : story.statusRevision;
+      const decisionHistory =
+        changes ??
+        (!published &&
+        !priorPublication &&
+        statusChanged &&
+        !changed &&
+        decision &&
+        (decision === data.revision || firstParents?.includes(decision))
+          ? history
+          : undefined);
       const decisionIndex =
-        changes?.findIndex(
+        decisionHistory?.findIndex(
           (_, index) =>
-            (index ? changes[index - 1]!.revision : story.fileRevision) ===
-            decision,
+            (index
+              ? decisionHistory[index - 1]!.revision
+              : story.fileRevision) === decision,
         ) ?? -1;
       const laterChanges =
         !published && (statusChanged || restoredStatus)
@@ -6949,8 +6960,8 @@ async function recordExternalDelivery(
         decision &&
         decisionIndex >= 0 &&
         (assignmentPublication || story.statusRevision === decision) &&
-        changes &&
-        changes.length > decisionIndex + 1;
+        decisionHistory &&
+        decisionHistory.length > decisionIndex + 1;
       const partition = (field: "added" | "removed", handles: string[]) => {
         const prior: string[] = [];
         const atDecision: string[] = [];
@@ -6962,8 +6973,8 @@ async function recordExternalDelivery(
             later.push(handle);
           else if (
             priorTeam &&
-            !matches(changes[decisionIndex]!) &&
-            changes.slice(decisionIndex + 1).some(matches)
+            !matches(decisionHistory[decisionIndex]) &&
+            decisionHistory.slice(decisionIndex + 1).some(matches)
           )
             prior.push(handle);
           else if (laterChanges && !matches(history?.[laterChanges.length]))

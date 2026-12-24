@@ -17086,6 +17086,9 @@ Merged in 2024. Tracker: completed.
     "pending review",
     "assignment before index",
     "Git addition before acceptance",
+    "Git addition without old revision",
+    "Git addition beyond old boundary",
+    "Git addition outside history",
     "Git removal before acceptance",
     "Git edits around acceptance",
     "Git removal after acceptance",
@@ -17369,7 +17372,17 @@ Merged in 2024. Tracker: completed.
             `delivery: {status: in-progress, assignees: ${JSON.stringify(initialTeam)}}`,
           )
         : undefined;
-      if (gitHistory) await gitHistory.indexHead();
+      if (gitHistory) {
+        const revision = await gitHistory.indexHead();
+        if (scenario === "Git addition without old revision")
+          expect(
+            await database.db
+              .update(indexedContextArtifacts)
+              .set({ storyRevision: null })
+              .where(eq(indexedContextArtifacts.storyRevision, revision))
+              .returning({ id: indexedContextArtifacts.id }),
+          ).toHaveLength(1);
+      }
       if (first === "in-review") await send("ready_for_review", 1);
       if (["draft", "closed", "rejected", "ready again"].includes(scenario)) {
         const id = crypto.randomUUID();
@@ -17427,11 +17440,19 @@ Merged in 2024. Tracker: completed.
       const assigned = scenario === "assignment before index" || !!gitHistory;
       if (gitHistory) {
         const { initial, commit, git } = gitHistory;
+        async function rotateOwners(content: string) {
+          for (let i = 0; i < 32; i++)
+            await commit(content.replace("Product", `Team${i}`));
+        }
+        if (scenario === "Git addition beyond old boundary")
+          await rotateOwners(initial);
         const team = initial.replace(
           JSON.stringify(initialTeam),
           JSON.stringify(acceptedTeam),
         );
         await commit(team);
+        if (scenario === "Git addition outside history")
+          await rotateOwners(team);
         const accepted = team.replace("in-progress", "in-review");
         await commit(accepted);
         acceptedRevision = git("rev-parse", "HEAD");
@@ -17674,6 +17695,26 @@ Merged in 2024. Tracker: completed.
         }
         if (gitHistory) {
           await gitHistory.indexHead();
+          if (
+            scenario === "Git addition beyond old boundary" ||
+            scenario === "Git addition outside history"
+          ) {
+            const history = repositoryFiles[0]!.storyAssignmentHistory!;
+            expect(history).toHaveLength(32);
+            expect(history.flatMap((entry) => entry.added)).toEqual(
+              scenario === "Git addition outside history" ? [] : [ada],
+            );
+          }
+          if (scenario === "Git addition outside history") {
+            expect((await read()).deliveryHistory[0]).toMatchObject({
+              cause: "git",
+              added: [ada],
+              to: "in-review",
+            });
+            await send("closed", 2);
+            expect(submissions).toBe(1);
+            return;
+          }
           const events = (await read()).deliveryHistory.filter(
             (event: { cause: string }) =>
               event.cause === "git" || event.cause === "linked-review",
