@@ -11,24 +11,36 @@ import {
   type GitForgePullRequestEvent,
 } from "@werkli/git";
 
-export function keepPendingReview(
+const reviewActions = [
+  "closed",
+  "reopened",
+  "opened",
+  "ready",
+  "draft",
+] as const;
+
+export function pendingReviewActions(
   pending: Record<string, unknown>,
   action: string,
   timestamp: string,
-  live: string,
 ) {
   const prior = pending.signedAction;
-  if (prior === "synchronized") return false;
-  if (action === "synchronized") return true;
+  if (prior === "synchronized") return;
+  if (action === "synchronized") return "keep";
   const previous = requestTimestamp(
     pending.signedTimestamp ?? pending.sourceTimestamp,
   );
   const incoming = requestTimestamp(timestamp);
-  if (previous !== incoming) return previous > incoming;
-  const matches = (value: unknown) =>
-    value === live ||
-    (live !== "closed" && (value === "opened" || value === "reopened"));
-  return matches(prior) && !matches(action);
+  if (previous > incoming) return "keep";
+  if (!incoming || previous !== incoming) return;
+  const tied = reviewActions.filter(
+    (value) =>
+      value === prior ||
+      value === action ||
+      (Array.isArray(pending.tiedActions) &&
+        pending.tiedActions.includes(value)),
+  );
+  return tied.length > 1 ? tied : undefined;
 }
 
 export function reviewTransition({
@@ -51,7 +63,8 @@ export function reviewTransition({
   verified?: boolean;
 }) {
   if (manual !== null && at < manual) return "ignore";
-  if (!Number.isFinite(at) || at === manual) return "verify";
+  if (!Number.isFinite(at) || at === manual)
+    return verified ? "ignore" : "verify";
   if (action === "opened") return previous === null ? "apply" : "ignore";
   if (action === "reopened") return "apply";
   if (status === "done") return "ignore";

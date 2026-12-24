@@ -14516,6 +14516,15 @@ Merged in 2024. Tracker: completed.
       if (startWork) await index(head, "", true);
       else await accepted("in-review");
     }
+    const retry = async (expected = 204) => {
+      const response = await app.inject({
+        method: "POST",
+        headers,
+        url: `${base}/stories/retry-review`,
+        payload: { path },
+      });
+      expect(response.statusCode, response.body).toBe(expected);
+    };
     const boardDelivery = async () =>
       (
         await app.inject({
@@ -14524,6 +14533,7 @@ Merged in 2024. Tracker: completed.
         })
       ).json().artifacts[0].delivery;
     return {
+      retry,
       boardDelivery,
       read,
       index,
@@ -18132,6 +18142,243 @@ Merged in 2024. Tracker: completed.
       scopeChanged: true,
     });
     expect(writes()).toBe(2);
+  }, 60000);
+
+  test.each(["missing", "malformed", "manual tie"])(
+    "Retry settles %s signed readiness without overriding Start work",
+    async (mode) => {
+      const {
+        read,
+        boardDelivery,
+        send,
+        ready,
+        pr,
+        created,
+        retry,
+        writes,
+        index,
+        headers,
+        base,
+        path,
+        workspaceId,
+        mock,
+      } = await linkedReviewFixture("gitlab", true, "missed opening");
+      const [manual] = await database.db
+        .select({ at: auditEvents.createdAt })
+        .from(auditEvents)
+        .where(
+          and(
+            eq(auditEvents.workspaceId, workspaceId),
+            eq(auditEvents.action, "story.delivery"),
+          ),
+        )
+        .limit(1);
+      const time =
+        mode === "manual tie"
+          ? manual!.at.toISOString()
+          : mode === "missing"
+            ? ""
+            : "bad-date";
+      pr.updated_at = new Date(Date.parse(created) + 140000).toISOString();
+      await send(ready, time, { ...pr });
+      expect((await read()).delivery).toMatchObject({
+        status: "in-progress",
+        uncertain: true,
+        canRetry: true,
+      });
+      expect(await boardDelivery()).toMatchObject({
+        status: "in-progress",
+        uncertain: true,
+      });
+      if (mode === "missing") {
+        mock.mockImplementation(async (input) =>
+          Response.json(
+            String(input).endsWith("/3") ? { ...pr, draft: true } : [pr],
+          ),
+        );
+        await retry(503);
+        expect((await read()).delivery).toMatchObject({
+          uncertain: true,
+          canRetry: true,
+        });
+        mock.mockImplementation(async (input) =>
+          Response.json(String(input).endsWith("/3") ? pr : [pr]),
+        );
+      }
+      await retry();
+      await retry();
+      expect(writes()).toBe(1);
+      for (const delivery of [(await read()).delivery, await boardDelivery()])
+        expect(delivery).toEqual({ status: "in-progress", assignees: [] });
+      if (mode === "malformed") {
+        const edit = await app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/delivery`,
+          payload: { path, baseRevision: head, action: "not-started" },
+        });
+        expect(edit.statusCode, edit.body).toBe(200);
+      } else {
+        await send(ready, 130, { ...pr });
+        await retry();
+        expect(writes()).toBe(2);
+        await index(head, "", true);
+        await send(ready, 130, { ...pr });
+        await retry();
+        expect(writes()).toBe(2);
+        for (const delivery of [(await read()).delivery, await boardDelivery()])
+          expect(delivery).toEqual({ status: "in-review", assignees: [] });
+      }
+    },
+    60000,
+  );
+
+  test("undated verification retains the last valid signed boundary", async () => {
+    const { send, ready, pr, created, retry, writes, read, index } =
+      await linkedReviewFixture("gitlab", true, "missed opening");
+    pr.draft = true;
+    await send(ready, 120);
+    await retry();
+    pr.draft = false;
+    pr.updated_at = new Date(Date.parse(created) + 140000).toISOString();
+    await send(ready, "", { ...pr });
+    await retry();
+    await send(ready, 110, { ...pr });
+    await retry();
+    expect(writes()).toBe(1);
+    expect((await read()).delivery).toEqual({
+      status: "in-progress",
+      assignees: [],
+    });
+    await send(ready, 130, { ...pr });
+    await retry();
+    expect(writes()).toBe(2);
+    await index(head, "", true);
+    expect((await read()).delivery).toEqual({
+      status: "in-review",
+      assignees: [],
+    });
+  }, 60000);
+
+  test.each([
+    [true, true],
+    [false, true],
+    [true, false],
+    [false, false],
+  ])(
+    "tied readiness starts draft=%s and verifies draft=%s after listing lag",
+    async (first, draft) => {
+      const {
+        read,
+        boardDelivery,
+        send,
+        ready,
+        pr,
+        created,
+        retry,
+        writes,
+        index,
+        headers,
+        path,
+        base,
+        mock,
+      } = await linkedReviewFixture("gitlab", true, "missed opening");
+      if (draft) {
+        const reset = await app.inject({
+          method: "POST",
+          headers,
+          url: `${base}/stories/delivery`,
+          payload: { path, baseRevision: head, action: "not-started" },
+        });
+        expect(reset.statusCode, reset.body).toBe(200);
+        await index(head, "", true);
+      }
+      const initial = writes();
+      pr.updated_at = new Date(Date.parse(created) + 135000).toISOString();
+      pr.draft = !draft;
+      await send(ready, 130, { ...pr, draft: first });
+      await send(ready, 130, { ...pr, draft: !first });
+      expect((await read()).delivery).toMatchObject({
+        uncertain: true,
+        canRetry: true,
+      });
+      expect(writes()).toBe(initial);
+      pr.draft = draft;
+      if (first && !draft) {
+        let interrupt = true;
+        mock.mockImplementation(async (input) => {
+          if (!String(input).endsWith("/3")) return Response.json([pr]);
+          if (interrupt) {
+            interrupt = false;
+            await send(ready, 130, { ...pr, draft: true });
+          }
+          return Response.json(pr);
+        });
+        await retry();
+        expect(interrupt).toBe(false);
+        expect((await read()).delivery.uncertain).toBe(true);
+        expect(writes()).toBe(initial);
+      }
+      await retry();
+      expect(writes()).toBe(initial + 1);
+      await index(head, "", true);
+      await retry();
+      expect(writes()).toBe(initial + 1);
+      for (const delivery of [(await read()).delivery, await boardDelivery()])
+        expect(delivery).toEqual({
+          status: draft ? "in-progress" : "in-review",
+          assignees: [],
+        });
+    },
+    60000,
+  );
+
+  test("a tied reopen survives a lagging closed listing after Done", async () => {
+    const {
+      read,
+      boardDelivery,
+      send,
+      pr,
+      retry,
+      writes,
+      accepted,
+      headers,
+      base,
+      path,
+    } = await linkedReviewFixture("gitlab");
+    const done = await app.inject({
+      method: "POST",
+      headers,
+      url: `${base}/stories/delivery`,
+      payload: {
+        path,
+        action: "done",
+        baseRevision: head,
+        confirmOpenWork: true,
+      },
+    });
+    expect(done.statusCode, done.body).toBe(200);
+    await accepted("done");
+    await send("closed", 130);
+    await send("reopened", 130, { ...pr });
+    expect((await read()).delivery).toMatchObject({
+      status: "done",
+      uncertain: true,
+      canRetry: true,
+    });
+    expect(await boardDelivery()).toMatchObject({
+      status: "done",
+      uncertain: true,
+    });
+    pr.state = "opened";
+    await retry();
+    await accepted("in-review");
+    await retry();
+    expect(writes()).toBe(4);
+    expect(await boardDelivery()).toEqual({
+      status: "in-review",
+      assignees: [],
+    });
   }, 60000);
 
   test.each([

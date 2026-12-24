@@ -577,7 +577,7 @@ import {
 import {
   DeliveryError,
   forgeDelivery,
-  keepPendingReview,
+  pendingReviewActions,
   reviewTransition,
 } from "./delivery.js";
 import {
@@ -9202,6 +9202,8 @@ export function registerPlatformExtensionRoutes(
     if ("receipt" in event || !current) return "unchanged";
     const signedAction =
       "action" in event ? (event.readinessChange ?? event.action) : undefined;
+    let tiedActions: string[] | undefined;
+    let previousSignedTime = "";
     const observe = (
       sourceTimestamp: string,
       uncertain: boolean,
@@ -9226,11 +9228,18 @@ export function registerPlatformExtensionRoutes(
           readiness: current.readiness,
           ...(legacy && hold && { legacyStatus: before.status }),
           uncertain,
-          ...(uncertain && { receiptId, signedAction }),
+          ...(uncertain && {
+            receiptId,
+            signedAction,
+            ...(tiedActions && { tiedActions }),
+          }),
           ...(recheck &&
             "sourceTimestamp" in event && {
               rechecked: true,
               signedTimestamp: event.sourceTimestamp,
+              ...(previousSignedTime > event.sourceTimestamp && {
+                previousSignedTime,
+              }),
               ...(settledState !== undefined && { settledState }),
             }),
           ...(linkId && { linkId }),
@@ -9250,7 +9259,7 @@ export function registerPlatformExtensionRoutes(
     }
     let sourceTimestamp =
       "snapshot" in event ? event.snapshot.updatedAt : event.sourceTimestamp;
-    const action: GitForgePullRequestEvent["action"] =
+    const originalAction: GitForgePullRequestEvent["action"] =
       "snapshot" in event
         ? current.state === "closed"
           ? "closed"
@@ -9318,18 +9327,13 @@ export function registerPlatformExtensionRoutes(
             ? latest
             : undefined;
         if (recheck && pending?.receiptId !== receiptId) return "unchanged";
-        if (
-          pending &&
-          !recheck &&
-          (!signedAction ||
-            keepPendingReview(
-              pending,
-              signedAction,
-              sourceTimestamp,
-              current.state === "closed" ? "closed" : current.readiness,
-            ))
-        )
+        const conflict =
+          pending && signedAction && "sourceTimestamp" in event
+            ? pendingReviewActions(pending, signedAction, event.sourceTimestamp)
+            : undefined;
+        if (pending && !recheck && (!signedAction || conflict === "keep"))
           return "unchanged";
+        tiedActions = conflict === "keep" ? undefined : conflict;
         const at = Date.parse(sourceTimestamp);
         const last = prior?.metadata;
         if (legacy && !retained) {
@@ -9351,10 +9355,23 @@ export function registerPlatformExtensionRoutes(
         const lastAt = Date.parse(String(last?.sourceTimestamp));
         const signedAt =
           "sourceTimestamp" in event ? Date.parse(event.sourceTimestamp) : at;
+        const verifiedAction =
+          recheck &&
+          conflict !== "keep" &&
+          conflict?.find((value) =>
+            current.state === "closed"
+              ? value === "closed"
+              : value === "reopened" ||
+                value === "opened" ||
+                value === current.readiness,
+          );
+        const selected = verifiedAction || signedAction || originalAction;
         const readinessChange =
-          "action" in event && event.action === "synchronized"
-            ? event.readinessChange
-            : undefined;
+          selected === "ready" || selected === "draft" ? selected : undefined;
+        const action =
+          selected === "ready" || selected === "draft"
+            ? "synchronized"
+            : selected;
         if (before.status === "done" && action === "synchronized" && !recheck)
           return "unchanged";
         if (
@@ -9366,22 +9383,29 @@ export function registerPlatformExtensionRoutes(
           return "unchanged";
         const hasSettledState = last && "settledState" in last;
         const previousState = hasSettledState ? last.settledState : last?.state;
-        const lastSignedAt = last?.signedTimestamp
-          ? Date.parse(String(last.signedTimestamp))
-          : lastAt;
+        previousSignedTime = requestTimestamp(
+          last?.previousSignedTime ??
+            last?.signedTimestamp ??
+            last?.sourceTimestamp,
+        );
+        const lastSignedAt = Date.parse(previousSignedTime);
         const signedReadiness =
           readinessChange !== undefined &&
           readinessChange === current.readiness;
         const matchesAction =
+          !!verifiedAction ||
           !("pullRequest" in event) ||
           (event.pullRequest.state === current.state &&
             (!readinessChange || signedReadiness));
         const newerAction =
           "pullRequest" in event &&
           matchesAction &&
-          (signedReadiness || action === "closed" || action === "reopened") &&
+          (signedReadiness ||
+            action === "closed" ||
+            action === "reopened" ||
+            (action === "opened" && !previousState)) &&
           (manual === null || signedAt > manual) &&
-          (!last || signedAt > lastSignedAt);
+          (!previousSignedTime || signedAt > lastSignedAt);
         const reviewChanged =
           newerAction ||
           previousState !== current.state ||
@@ -9404,7 +9428,16 @@ export function registerPlatformExtensionRoutes(
           return "unchanged";
         }
         const tied = at === lastAt && !laterAction;
-        if (tied && !reviewChanged && !recheck) return "unchanged";
+        if (
+          tied &&
+          !reviewChanged &&
+          matchesAction &&
+          (!("pullRequest" in event) ||
+            current.headSha === event.pullRequest.head.revision) &&
+          !recheck &&
+          !tiedActions
+        )
+          return "unchanged";
         if (
           !recheck &&
           !("snapshot" in event) &&
@@ -9440,7 +9473,9 @@ export function registerPlatformExtensionRoutes(
               !matchesAction)) ||
           listedAt !== at;
         const uncertain =
-          transition === "verify" || (!!tied && !recheck) || mismatch;
+          transition === "verify" ||
+          (!!(tied || tiedActions) && !recheck) ||
+          mismatch;
         let completion: MergeReceipt["storyOutcome"] | undefined;
         if (
           !uncertain &&
@@ -9537,13 +9572,16 @@ export function registerPlatformExtensionRoutes(
           sourceTimestamp,
           uncertain,
           !completion && (target !== before.status || !!retained),
-          recheck && manual !== null && signedAt < manual
+          recheck &&
+            (!Number.isFinite(signedAt) ||
+              (manual !== null && signedAt <= manual))
             ? (previousState ?? null)
             : undefined,
         );
         if (
           mismatch &&
           !tied &&
+          !tiedActions &&
           (manual === null || at > manual) &&
           !(listedAt > at)
         )
