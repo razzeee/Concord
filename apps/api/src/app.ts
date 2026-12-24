@@ -11682,7 +11682,7 @@ export async function createApp(options: AppOptions) {
           ?.filter((row) => row.action === "story.delivery_reviewed")
           .map(
             ({ metadata, indexedPlacement, indexedReview, originalScope }) => [
-              indexedPlacement ?? indexedReview ?? metadata.mergeRevision,
+              indexedReview ?? indexedPlacement ?? metadata.mergeRevision,
               { delivery: metadata.delivery, originalScope },
             ],
           ),

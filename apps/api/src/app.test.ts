@@ -20404,7 +20404,18 @@ Merged in 2024. Tracker: completed.
     ["forge_review", "done", "scope"],
     ["forge_review", "done", "scope skipped"],
     ["forge_review", "done", "delayed"],
+    ["forge_review", "done", "later index"],
+    ["forge_review", "done", "later index placed"],
+    ["forge_review", "done", "rename changed"],
+    ["forge_review", "done", "rename unchanged"],
+    ["forge_review", "done", "added"],
+    ["forge_review", "done", "removed"],
+    ["forge_review", "done", "later index added"],
+    ["forge_review", "done", "later index removed"],
+    ["forge_review", "done", "later override"],
+    ["forge_review", "done", "later source"],
     ["forge_review", "start", "stale"],
+    ["forge_review", "start", "legacy owner edit"],
     ["forge_review", "assign", ""],
     ["forge_review", "assign", "unplaced"],
     ["forge_review", "assign", "combined"],
@@ -20419,12 +20430,26 @@ Merged in 2024. Tracker: completed.
     async (mode, action, timing) => {
       const implicit = timing === "implicit";
       const completing = action === "done";
+      const removed = timing.endsWith("removed");
+      const later = timing.startsWith("later");
+      const renamed = timing.startsWith("rename")
+        ? "context/product/stories/renamed.md"
+        : undefined;
+      const delayed = timing === "delayed" || later || !!renamed;
       const placed =
         !implicit &&
         timing &&
-        !["unplaced", "combined", "superseded", "delayed", "scope"].includes(
-          timing,
-        );
+        ![
+          "later index",
+          "removed",
+          "later source",
+          "later override",
+          "unplaced",
+          "combined",
+          "superseded",
+          "delayed",
+          "scope",
+        ].includes(timing);
       const reset = timing === "reset";
       const { index, workspaceId, headers, path, base, read, adminId } =
         await deliveryFixture(
@@ -20442,11 +20467,12 @@ Merged in 2024. Tracker: completed.
         );
       const assigning = action === "assign";
       const replaceTeam = assigning && timing === "unplaced";
-      const proposedTeam = implicit
-        ? ["@ada@team.example"]
-        : replaceTeam
-          ? ["@sam@team.example"]
-          : [];
+      const proposedTeam =
+        implicit || removed
+          ? ["@ada@team.example"]
+          : replaceTeam
+            ? ["@sam@team.example"]
+            : [];
       if (replaceTeam) {
         await signIn("other@example.com");
         const [peer] = await database.db
@@ -20473,13 +20499,15 @@ Merged in 2024. Tracker: completed.
           : "not-started";
       await index(
         pinnedRevision,
-        reset || implicit
+        reset || implicit || timing === "legacy owner edit"
           ? ""
           : departing
             ? `delivery: {status: not-started, assignees: ["@sam@team.example"]}`
-            : assigning
-              ? `delivery: {status: not-started, assignees: ["${timing === "unplaced" ? "@Ada@Team.Example" : "@ada@team.example"}"]}`
-              : "delivery: {status: not-started}",
+            : removed
+              ? 'delivery: {status: not-started, assignees: ["@ada@team.example"]}'
+              : assigning
+                ? `delivery: {status: not-started, assignees: ["${timing === "unplaced" ? "@Ada@Team.Example" : "@ada@team.example"}"]}`
+                : "delivery: {status: not-started}",
       );
       if (reset || implicit)
         await activeImplementation(workspaceId, adminId, path, "internal-0");
@@ -20560,6 +20588,8 @@ Merged in 2024. Tracker: completed.
             ? [
                 "skipped",
                 "scope skipped",
+                "rename changed",
+                "rename unchanged",
                 "unplaced",
                 "combined",
                 "superseded",
@@ -20600,7 +20630,7 @@ Merged in 2024. Tracker: completed.
           expect(input.files[0]!.content).toContain("Independent Git edit");
         expect(input.files[0]!.content).toContain(`status: ${nextStatus}`);
         expect(input.files[0]!.content.includes("@ada@team.example")).toBe(
-          action === "start" || implicit,
+          action === "start" || implicit || removed,
         );
         return { revision, branch: input.branch, filesWritten: 1 };
       };
@@ -20727,7 +20757,7 @@ Merged in 2024. Tracker: completed.
       expect(await other()).toMatchObject({
         delivery: {
           status: reset ? "in-progress" : "not-started",
-          assignees: assigning ? ["@ada@team.example"] : [],
+          assignees: assigning || removed ? ["@ada@team.example"] : [],
         },
         deliveryReview: {
           state: "pending",
@@ -20798,24 +20828,63 @@ Merged in 2024. Tracker: completed.
           });
           expect(reordered.statusCode, reordered.body).toBe(200);
         }
-        if (timing !== "late" && timing !== "delayed") await notify(true);
+        if (timing !== "late" && !delayed) await notify(true);
         if (completing) {
+          const added = timing.endsWith("added");
+          const delivery = added
+            ? 'delivery: {status: done, assignees: ["@ada@team.example"]}'
+            : "delivery: {status: done}";
           await index(
             acceptedRevision,
-            "delivery: {status: done}",
+            delivery,
             false,
-            "Refunded",
+            timing === "rename unchanged" ? "Paid" : "Refunded",
+            "approved",
+            "Product",
+            renamed,
           );
-          if (timing === "delayed") await notify(true);
-          const detail = await read();
+          if (later)
+            await index(
+              "e".repeat(40),
+              timing === "later override"
+                ? "delivery: {status: in-progress}"
+                : delivery,
+              false,
+              "Refunded",
+            );
+          if (timing === "later source")
+            await database.db
+              .update(repositoryConnections)
+              .set({ sourceGeneration: 2 })
+              .where(eq(repositoryConnections.workspaceId, workspaceId));
+          if (delayed) await notify(true);
+          const detail = await read(renamed);
+          if (renamed)
+            expect((await read()).delivery.scopeChanged).toBeUndefined();
+          if (
+            ["rename unchanged", "later source", "later override"].includes(
+              timing,
+            )
+          ) {
+            expect(detail.delivery.scopeChanged).toBeUndefined();
+            return;
+          }
           expect(detail.delivery).toMatchObject({
             status: "done",
             scopeChanged: true,
           });
           expect(detail.reviewedUndoUntil).toBeUndefined();
+          expect(detail.reviewedPlacement).toBeUndefined();
           expect(detail.deliveryHistory).toMatchObject([
             { cause: "git", from: "done", to: "done", scopeChanged: true },
-            { cause: "done", actor: "Administrator", to: "done" },
+            added || removed
+              ? {
+                  cause: "git",
+                  actor: null,
+                  to: "done",
+                  [added ? "added" : "removed"]: ["@ada@team.example"],
+                }
+              : { cause: "done", actor: "Administrator", to: "done" },
           ]);
           const list = await app.inject({
             headers,
@@ -20828,7 +20897,7 @@ Merged in 2024. Tracker: completed.
               .scopeChanged,
           ).toBe(true);
           await notify(true);
-          expect((await read()).deliveryHistory).toEqual(
+          expect((await read(renamed)).deliveryHistory).toEqual(
             detail.deliveryHistory,
           );
           return;
@@ -20867,6 +20936,10 @@ Merged in 2024. Tracker: completed.
                 : assigning || reset
                   ? `delivery: {status: not-started, assignees: []}`
                   : `delivery: {status: in-progress, assignees: ["@ada@team.example"]}`,
+          false,
+          "Paid",
+          "approved",
+          timing === "legacy owner edit" ? "Design" : "Product",
         );
         if (timing === "late" || timing === "delayed") await notify(true);
         if (!placed && timing) {
