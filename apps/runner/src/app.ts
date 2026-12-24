@@ -1,9 +1,11 @@
 import { reportException } from "@werkli/reporting/node";
 import { isDraftReviewBranch } from "@werkli/git";
+import { administrativeStoryEdit } from "@werkli/context";
 import { registerPreview } from "./preview.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
+import { pipeline } from "node:stream/promises";
 import {
   chmod,
   lstat,
@@ -645,6 +647,61 @@ async function ensureRevision(
   }
 }
 
+type StoryVersion = { revision: string; object: string };
+
+async function readStoryHistory(
+  mirror: string,
+  versions: Map<string, StoryVersion[]>,
+) {
+  const ids = [...versions.values()].flatMap((history) =>
+    history.map((version) => version.object),
+  );
+  const blobs = new Map<string, string>();
+  if (!ids.length) return blobs;
+  const batch = async (option: string, objects: string[]) => {
+    const result = exec("git", ["--git-dir", mirror, "cat-file", option], {
+      env: gitEnvironment(),
+      encoding: "buffer",
+      maxBuffer: repositorySnapshotLimits.maxTotalBytes + objects.length * 96,
+    });
+    const [response] = await Promise.all([
+      result,
+      pipeline([objects.join("\n") + "\n"], result.child.stdin!),
+    ]);
+    return response.stdout;
+  };
+  const sizes = (await batch("--batch-check", ids))
+    .toString()
+    .trim()
+    .split("\n");
+  let remaining: number = repositorySnapshotLimits.maxTotalBytes;
+  const selected = ids.filter((id, index) => {
+    const [object, type, size] = sizes[index]!.split(" ");
+    const bytes = Number(size);
+    if (
+      object !== id ||
+      type !== "blob" ||
+      !Number.isSafeInteger(bytes) ||
+      bytes > Math.min(remaining, repositorySnapshotLimits.maxFileBytes)
+    )
+      return false;
+    remaining -= bytes;
+    return true;
+  });
+  if (!selected.length) return blobs;
+  const data = await batch("--batch", selected);
+  let offset = 0;
+  for (const id of selected) {
+    const end = data.indexOf(10, offset);
+    const [object, type, size] = data.toString("ascii", offset, end).split(" ");
+    if (object !== id || type !== "blob") break;
+    offset = end + 1 + Number(size);
+    blobs.set(id, data.toString("utf8", end + 1, offset));
+    offset++;
+  }
+  return blobs;
+}
+
 async function readStoryDates(
   mirror: string,
   revision: string,
@@ -659,7 +716,8 @@ async function readStoryDates(
       "--first-parent",
       "--no-renames",
       "--format=%ct:%H",
-      "--name-status",
+      "--raw",
+      "--no-abbrev",
       "-z",
       "--diff-filter=AMT",
       revision,
@@ -677,6 +735,8 @@ async function readStoryDates(
     string,
     { updatedAt: string; storyRevision: string }
   >();
+  const versions = new Map<string, StoryVersion[]>();
+  const typeChanges = new Set<string>();
   let timestamp = "";
   let storyRevision = "";
   let status = "";
@@ -696,9 +756,18 @@ async function readStoryDates(
           continue;
         }
         if (paths.has(field) && !dates.has(field)) {
-          if (!updated.has(field))
+          const [, , , object, change] = status.split(" ");
+          if (!updated.has(field)) {
             updated.set(field, { updatedAt: timestamp, storyRevision });
-          if (status === "A")
+            versions.set(field, []);
+          } else if (
+            !typeChanges.has(field) &&
+            object &&
+            versions.get(field)!.length < 8
+          )
+            versions.get(field)!.push({ revision: storyRevision, object });
+          if (change === "T") typeChanges.add(field);
+          if (change === "A")
             dates.set(field, {
               createdAt: timestamp,
               ...updated.get(field)!,
@@ -712,7 +781,27 @@ async function readStoryDates(
   }
   const [code] = await closed;
   if (code !== 0) throw new RepositoryError("repository_unavailable");
-  return dates;
+  const blobs = await readStoryHistory(mirror, versions).catch(
+    () => new Map<string, string>(),
+  );
+  return {
+    dates,
+    decisionRevision(path: string, content: string) {
+      let revision: string | undefined;
+      for (const version of versions.get(path) ?? []) {
+        const previous = blobs.get(version.object);
+        if (previous === undefined || previous.includes("\0")) break;
+        try {
+          if (!administrativeStoryEdit(previous, content)) break;
+        } catch {
+          break;
+        }
+        revision = version.revision;
+        content = previous;
+      }
+      return revision;
+    },
+  };
 }
 
 async function readContextSnapshot(
@@ -824,7 +913,7 @@ async function readContextSnapshot(
     )
       throw new RepositoryError("snapshot_too_large");
     if (content.includes("\0")) throw new RepositoryError("invalid_snapshot");
-    const storyDates = dates?.get(entry.path);
+    const storyDates = dates?.dates.get(entry.path);
     files.push({
       path: entry.path,
       content,
@@ -834,6 +923,7 @@ async function readContextSnapshot(
           updatedAt: storyDates.updatedAt,
         },
         storyRevision: storyDates.storyRevision,
+        storyDecisionRevision: dates?.decisionRevision(entry.path, content),
       }),
     });
   }

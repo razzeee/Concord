@@ -1183,6 +1183,7 @@ const storyDatesSchema = z
   .strict();
 export const repositorySnapshotFileSchema = z
   .object({
+    storyDecisionRevision: runnerCheckoutSchema.shape.revision.optional(),
     storyRevision: runnerCheckoutSchema.shape.revision.optional(),
     storyDates: storyDatesSchema.optional(),
     path: z.string().regex(/^context\/(?:product|design|delivery)\/.+\.md$/),

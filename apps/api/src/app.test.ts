@@ -14077,6 +14077,7 @@ integration("walking-skeleton API", () => {
       renamed?: string,
       storyRevision?: string,
       content?: string,
+      storyDecisionRevision?: string,
     ) {
       head = revision;
       if (!accepted) {
@@ -14134,7 +14135,11 @@ Merged in 2024. Tracker: completed.
       snapshots.set(
         revision,
         structuredClone([
-          ...repositoryFiles.map((file) => ({ ...file, storyRevision })),
+          ...repositoryFiles.map((file) => ({
+            ...file,
+            storyRevision,
+            storyDecisionRevision,
+          })),
           ...Object.entries(neighbors).map(([id, column]) => ({
             path: `context/product/stories/${id}.md`,
             content: checkout.content
@@ -19672,6 +19677,7 @@ Merged in 2024. Tracker: completed.
   test.each([
     "unrelated",
     "matching Git edit",
+    "owner edit",
     "unrelated departure",
     "same departure",
     "later departure",
@@ -19876,13 +19882,15 @@ Merged in 2024. Tracker: completed.
         false,
         scenario.includes("criteria") ? "Refunded" : "Paid",
         "approved",
-        "Product",
+        scenario === "owner edit" ? "Design" : "Product",
         undefined,
         scenario === "multiple" || scenario === "another actor"
           ? head
           : scenario === "unrelated" || scenario === "other source"
             ? assigned
             : current,
+        undefined,
+        scenario === "owner edit" ? assigned : undefined,
       );
       if (scenario === "other source")
         await database.db
@@ -19906,6 +19914,7 @@ Merged in 2024. Tracker: completed.
         expect((await change(peer, "3".repeat(40))).statusCode).toBe(200);
       } else if (
         scenario === "unrelated" ||
+        scenario === "owner edit" ||
         scenario === "indexed before criteria change"
       ) {
         expect(detail.deliveryHistory).toMatchObject([
@@ -21284,7 +21293,9 @@ Merged in 2024. Tracker: completed.
 
   test.each(
     ["keep-done", "reopen"].flatMap((decision) =>
-      ["exact", "unrelated", "edited"].map((mode) => ({ decision, mode })),
+      ["exact", "unrelated", "edited", "owner", "source", "restored"].map(
+        (mode) => ({ decision, mode }),
+      ),
     ),
   )(
     "a Done Story requires a publication decision: $decision $mode",
@@ -21426,6 +21437,18 @@ Merged in 2024. Tracker: completed.
             join(root, path),
             published.replace("Refunded", "Cancelled"),
           );
+        if (mode === "restored") {
+          await writeFile(
+            join(root, path),
+            published.replace("Refunded", "Cancelled"),
+          );
+          git("commit", "-qam", "Change criteria");
+        }
+        if (["owner", "source", "restored"].includes(mode))
+          await writeFile(
+            join(root, path),
+            published.replace("Product", "Design"),
+          );
         git("commit", "--allow-empty", "-qam", "Later change");
         const current = git("rev-parse", "HEAD");
         const fileRevision = git(
@@ -21436,7 +21459,7 @@ Merged in 2024. Tracker: completed.
           "--",
           path,
         );
-        expect(fileRevision).toBe(mode === "edited" ? current : revision);
+        expect(fileRevision).toBe(mode === "unrelated" ? revision : current);
         await stage(
           current,
           "",
@@ -21447,11 +21470,22 @@ Merged in 2024. Tracker: completed.
           undefined,
           fileRevision,
           git("show", `HEAD:${path}`) + "\n",
+          mode === "owner" || mode === "source" ? revision : undefined,
         );
+        if (mode === "source") {
+          await database.db
+            .update(repositoryConnections)
+            .set({ sourceGeneration: 2 })
+            .where(eq(repositoryConnections.currentRevision, current));
+          await database.db
+            .update(repositoryRevisions)
+            .set({ sourceGeneration: 2 })
+            .where(eq(repositoryRevisions.revision, current));
+        }
         await processRevision(current);
       }
       const detail = await read();
-      if (mode === "edited") {
+      if (["edited", "source", "restored"].includes(mode)) {
         expect(detail.deliveryHistory[0]).toMatchObject({
           cause: "git",
           actor: null,

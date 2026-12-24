@@ -6323,7 +6323,9 @@ async function recordExternalDelivery(
   const stories = await tx
     .select({
       run: indexedContextArtifacts.runId,
-      storyRevision: indexedContextArtifacts.storyRevision,
+      storyRevision: sql<
+        string | null
+      >`coalesce(${indexedContextArtifacts.storyDecisionRevision},${indexedContextArtifacts.storyRevision})`,
       id: indexedContextArtifacts.stableId,
       path: indexedContextArtifacts.path,
       markdown: indexedContextArtifacts.markdown,
@@ -6576,7 +6578,7 @@ async function recordExternalDelivery(
       join context_drafts d on d.workspace_id=${data.workspaceId} and d.connection_id=${data.connectionId}
         and d.base_source_generation=${sourceGeneration} and d.path=s.path and d.artifact->>'id'=s.stable_id
         and d.status='published' and d.rendered_markdown=d.published_markdown
-        and d.published_revision in (${data.revision},s.story_revision)
+        and d.published_revision in (${data.revision},coalesce(s.story_decision_revision,s.story_revision))
       join audit_events a on a.workspace_id=d.workspace_id and a.action='context_draft.publication_requested'
         and a.metadata->>'deliveryDraftId'=d.id::text
         and a.metadata->>'deliveryHash'=encode(sha256(convert_to(d.published_markdown,'UTF8')),'hex')
@@ -7034,16 +7036,19 @@ export async function processContextIndex(
     );
     const index = deriveContextIndex(parsed.artifacts);
     const storyDates = new Map(
-      snapshot.files.map(({ path, storyDates, storyRevision }) => [
-        path,
-        {
-          storyRevision,
-          ...(storyDates && {
-            storyCreatedAt: new Date(storyDates.createdAt),
-            storyUpdatedAt: new Date(storyDates.updatedAt),
-          }),
-        },
-      ]),
+      snapshot.files.map(
+        ({ path, storyDates, storyRevision, storyDecisionRevision }) => [
+          path,
+          {
+            storyRevision,
+            storyDecisionRevision,
+            ...(storyDates && {
+              storyCreatedAt: new Date(storyDates.createdAt),
+              storyUpdatedAt: new Date(storyDates.updatedAt),
+            }),
+          },
+        ],
+      ),
     );
 
     await db.transaction(async (tx) => {

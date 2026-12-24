@@ -288,6 +288,62 @@ describe("repository runner", () => {
     );
   });
 
+  test("Story decision history crosses only administrative edits", async () => {
+    const { directory } = await fixtureRepository();
+    const path = "context/product/stories/receipt.md";
+    await mkdir(join(directory, "context/product/stories"), {
+      recursive: true,
+    });
+    const commit = async (owner: string, team: string, criterion = "Paid") => {
+      await writeFile(
+        join(directory, path),
+        `---\nid: receipt\ntype: story\nowners: [${owner}]\ndelivery: {status: done, assignees: [${team}]}\n---\n${criterion}\n`,
+      );
+      await exec("git", ["add", "."], { cwd: directory });
+      await exec("git", ["commit", "-m", "Update Story"], { cwd: directory });
+      return (
+        await exec("git", ["rev-parse", "HEAD"], { cwd: directory })
+      ).stdout.trim();
+    };
+    const original = await commit("Product", "Sam");
+    const admin = await commit("Design", "Sam");
+    const later = await commit("Operations", "Sam");
+    await commit("Operations", "Ada");
+    const restored = await commit("Operations", "Sam");
+    const edited = await commit("Design", "Sam", "Cancelled");
+    const final = await commit("Product", "Sam", "Cancelled");
+    const restoredCriteria = await commit("Product", "Sam");
+    await commit("Design", "Sam", "x".repeat(513 * 1024));
+    const afterLargeFile = await commit("Design", "Sam");
+    app = await createRunnerApp({
+      token,
+      checkoutRoot: await mkdtemp(join(testRoot, "werkli-runner-")),
+      allowLocalRepositories: true,
+      logger: false,
+    });
+    for (const [revision, decision] of [
+      [admin, original],
+      [later, original],
+      [restored, restored],
+      [edited, edited],
+      [final, edited],
+      [restoredCriteria, restoredCriteria],
+      [afterLargeFile, afterLargeFile],
+    ]) {
+      const response = await app.inject({
+        method: "POST",
+        url: "/repositories/snapshot",
+        headers: { authorization: `Bearer ${token}` },
+        payload: { url: directory, revision, includeStoryDates: true },
+      });
+      const file = response
+        .json()
+        .files.find((item: { path: string }) => item.path === path);
+      expect(file.storyRevision).toBe(revision);
+      expect(file.storyDecisionRevision ?? file.storyRevision).toBe(decision);
+    }
+  });
+
   test("a small snapshot retains story dates beyond 8 MiB of Git history", async () => {
     const { directory } = await fixtureRepository();
     const path = "context/product/stories/receipt.md";

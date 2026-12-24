@@ -146,6 +146,20 @@ export function storyScopeChanged(
   );
 }
 
+export function administrativeStoryEdit(previous: string, current: string) {
+  const errors: ArtifactValidationError[] = [];
+  const before = frontMatter(previous, errors);
+  const after = frontMatter(current, errors);
+  return (
+    !errors.length &&
+    before.properties.type === "story" &&
+    !storyScopeChanged(before, after) &&
+    isDeepStrictEqual(before.properties.delivery, after.properties.delivery) &&
+    (!isDeepStrictEqual(before.properties.owners, after.properties.owners) ||
+      before.properties.status !== after.properties.status)
+  );
+}
+
 export function hasAssignee(team: readonly string[], handle: string) {
   return team.some((member) => member.toLowerCase() === handle.toLowerCase());
 }
